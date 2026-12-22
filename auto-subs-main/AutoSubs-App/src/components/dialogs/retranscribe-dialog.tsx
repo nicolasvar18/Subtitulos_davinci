@@ -144,12 +144,18 @@ function RetranscribeForm({ target, isRunning, onRunningChange, onStop, onClose,
       const request = await requestModels(toEnsureModelsRequest(settings, needed));
       if (!request) return;
       const paths = await invoke<EnsureModelsResponse>("ensure_models", { request });
-      const { audioPath, offset } = runInfo;
+      const { audioPath, offset, frameRate } = runInfo;
       const result = await retranscribeRange({
         audioPath,
         ...range,
         offset,
-        options: toTranscriptionOptions(settings, model, { path: audioPath, offset }, paths, getActiveCensorWords(settings)),
+        options: toTranscriptionOptions(
+          settings,
+          model,
+          { path: audioPath, offset, frameRate },
+          paths,
+          getActiveCensorWords(settings),
+        ),
       });
       if (result.segments.length === 0) {
         setFoundNothing(true);

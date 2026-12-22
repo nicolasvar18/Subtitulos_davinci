@@ -85,3 +85,13 @@ test('a transcript remembers the run that made it', () => {
   const fixed = toTranscriptionOptions(settings({ language: 'es' }), model('small', 'whisper'), audio, paths, [])
   assert.deepEqual(toRunInfo(fixed, undefined), { offset: 12.346, model: 'small', language: 'es' })
 })
+
+test('the exact rate of the timeline goes with the run and stays with its transcript', () => {
+  const onTimeline = { ...audio, frameRate: { num: 30000, den: 1001, dropFrame: true } }
+  const options = toTranscriptionOptions(settings(), model('auto', 'auto'), onTimeline, paths, [])
+  assert.deepEqual(options.frameRate, { num: 30000, den: 1001 })
+  assert.deepEqual(toRunInfo(options, undefined).frameRate, { num: 30000, den: 1001 })
+  const fromFile = toTranscriptionOptions(settings(), model('auto', 'auto'), audio, paths, [])
+  assert.equal('frameRate' in fromFile, false)
+  assert.equal('frameRate' in toRunInfo(fromFile, undefined), false)
+})

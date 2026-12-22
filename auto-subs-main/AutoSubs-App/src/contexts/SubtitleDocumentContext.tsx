@@ -524,7 +524,11 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
       transcript.segments ?? [],
       await rustReformatSubtitles(
         editedSource.segments,
-        toFormattingOptions(format, { language: transcript.language, mediaEnd: transcript.mediaEnd }),
+        toFormattingOptions(format, {
+          language: transcript.language,
+          mediaEnd: transcript.mediaEnd,
+          frameRate: transcript.run?.frameRate,
+        }),
       ),
     );
 

@@ -1,6 +1,7 @@
 import type {
     EnsureModelsRequest,
     EnsureModelsResponse,
+    FrameRate,
     Model,
     Settings,
     TranscriptionOptions,
@@ -39,7 +40,7 @@ export function toEnsureModelsRequest(settings: Settings, model: Model): EnsureM
 export function toTranscriptionOptions(
     settings: Settings,
     model: Model,
-    audio: { path: string; offset: number },
+    audio: { path: string; offset: number; frameRate?: Pick<FrameRate, 'num' | 'den'> },
     modelPaths: EnsureModelsResponse,
     censoredWords: string[],
 ): TranscriptionOptions {
@@ -60,6 +61,7 @@ export function toTranscriptionOptions(
         diarizeBackend: settings.diarizeBackend,
         density: textDensity,
         ...layout,
+        ...(audio.frameRate ? { frameRate: { num: audio.frameRate.num, den: audio.frameRate.den } } : {}),
         textCase: settings.textCase,
         removePunctuation: settings.removePunctuation,
         censoredWords,
@@ -83,5 +85,6 @@ export function toRunInfo(options: TranscriptionOptions, sessionAudio: string | 
         language: options.lang,
         ...(options.languageMode ? { languageMode: options.languageMode } : {}),
         ...(options.allowedLanguages?.length ? { allowedLanguages: options.allowedLanguages } : {}),
+        ...(options.frameRate ? { frameRate: options.frameRate } : {}),
     };
 }

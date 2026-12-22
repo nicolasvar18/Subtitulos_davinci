@@ -109,6 +109,8 @@ export interface TranscriptionRunInfo {
     language: string;
     languageMode?: "single" | "multi";
     allowedLanguages?: string[];
+    /** Rate of the timeline the captions are for, so their gaps stay whole frames. */
+    frameRate?: Pick<FrameRate, "num" | "den">;
 }
 
 /**
@@ -366,6 +368,8 @@ export interface TranscriptionOptions {
     maxCueDuration?: number,
     minCueGap?: number,
     captionStyle?: FormatStyleId,
+    /** Rate of the timeline the captions are for. Missing for a file. */
+    frameRate?: Pick<FrameRate, "num" | "den">,
     // Content formatting applied in the Rust backend.
     textCase: "none" | "uppercase" | "lowercase" | "titlecase",
     removePunctuation: boolean,

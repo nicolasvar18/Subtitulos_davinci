@@ -449,7 +449,13 @@ export function TranscriptionRunProvider({
         return;
       }
 
-      const options = toTranscriptionOptions(settings, model, audioInfo, modelPaths, getActiveCensorWords(settings));
+      const options = toTranscriptionOptions(
+        settings,
+        model,
+        { ...audioInfo, frameRate: effectiveMode === "timeline" ? timelineInfo.frameRate : undefined },
+        modelPaths,
+        getActiveCensorWords(settings),
+      );
 
       const transcript = await invoke<TranscriptionResult>("transcribe_audio", { options });
 
