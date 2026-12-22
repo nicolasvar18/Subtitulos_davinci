@@ -296,7 +296,7 @@
       "description": "Spezialisierte englische Modelle mit höherer Genauigkeit anzeigen."
     },
     "manage": {
-      "title": "Heruntergeladene Modelle verwalten",
+      "title": "Modelle",
       "supportingModels": "Zusatzmodelle",
       "empty": "Keine heruntergeladenen Modelle gefunden",
       "deleteModel": "Modell löschen",
@@ -507,14 +507,14 @@
     },
     "omni_asr_1b_ctc": {
       "label": "Omni-ASR",
-      "description": "On-device Multilingual",
-      "details": "Larger and more accurate multilingual model for 1600+ languages. Outputs lowercase text without punctuation or capitalization.",
-      "badge": "Multilingual"
+      "description": "Über 1600 Sprachen",
+      "details": "Größeres und genaueres mehrsprachiges Modell für über 1600 Sprachen. Schreibt klein und ohne Satzzeichen.",
+      "badge": "Mehrsprachig"
     },
-    "bestPick": "Beste Wahl",
+    "bestPick": "Empfohlen",
     "orukeet": {
       "label": "Orukeet",
-      "description": "Lokal, 25 europäische Sprachen",
+      "description": "25 europäische Sprachen",
       "details": "Schneller und genauer als Parakeet. CC BY-SA 4.0.",
       "badge": "CC BY-SA 4.0"
     },
@@ -547,7 +547,7 @@
     "inUse": "In Verwendung",
     "auto": {
       "label": "Automatisch",
-      "description": "Wählt je Abschnitt Parakeet oder Whisper",
+      "description": "Parakeet + Whisper",
       "details": "Erkennt die Sprache selbst. Schreibt mit Parakeet, und mit Whisper, wenn Parakeet die Sprache nicht kennt.",
       "badge": "Mehrsprachig"
     },

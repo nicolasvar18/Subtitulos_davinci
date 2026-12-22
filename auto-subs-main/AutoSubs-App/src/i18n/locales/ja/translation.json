@@ -451,14 +451,14 @@
     },
     "omni_asr_1b_ctc": {
       "label": "Omni-ASR",
-      "description": "On-device Multilingual",
-      "details": "Larger and more accurate multilingual model for 1600+ languages. Outputs lowercase text without punctuation or capitalization.",
-      "badge": "Multilingual"
+      "description": "1600以上の言語",
+      "details": "1600以上の言語に対応した、より大きく高精度な多言語モデルです。句読点なしの小文字で出力します。",
+      "badge": "多言語"
     },
     "bestPick": "おすすめ",
     "orukeet": {
       "label": "Orukeet",
-      "description": "ローカル処理、欧州25言語",
+      "description": "欧州25言語",
       "details": "Parakeet より高速で高精度。CC BY-SA 4.0。",
       "badge": "CC BY-SA 4.0"
     },
@@ -491,7 +491,7 @@
     "inUse": "使用中",
     "auto": {
       "label": "自動",
-      "description": "区間ごとに Parakeet か Whisper を選択",
+      "description": "Parakeet + Whisper",
       "details": "言語を自動で判定します。Parakeet で文字にし、Parakeet が対応しない言語は Whisper を使います。",
       "badge": "多言語"
     },

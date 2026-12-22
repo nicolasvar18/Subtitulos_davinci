@@ -289,7 +289,7 @@
       "description": "显示专用的英语模型，英语转录准确性更高。"
     },
     "manage": {
-      "title": "管理已下载的模型",
+      "title": "模型",
       "supportingModels": "辅助模型",
       "empty": "未找到已下载的模型",
       "deleteModel": "删除模型",
@@ -500,14 +500,14 @@
     },
     "omni_asr_1b_ctc": {
       "label": "Omni-ASR",
-      "description": "On-device Multilingual",
-      "details": "Larger and more accurate multilingual model for 1600+ languages. Outputs lowercase text without punctuation or capitalization.",
-      "badge": "Multilingual"
+      "description": "1600 多种语言",
+      "details": "更大、更准确的多语言模型，支持 1600 多种语言。输出小写文本，没有标点。",
+      "badge": "多语言"
     },
     "bestPick": "最佳选择",
     "orukeet": {
       "label": "Orukeet",
-      "description": "本地处理，支持25种欧洲语言",
+      "description": "25 种欧洲语言",
       "details": "比 Parakeet 更快、更准确。CC BY-SA 4.0。",
       "badge": "CC BY-SA 4.0"
     },
@@ -540,7 +540,7 @@
     "inUse": "使用中",
     "auto": {
       "label": "自动",
-      "description": "逐段选择 Parakeet 或 Whisper",
+      "description": "Parakeet + Whisper",
       "details": "自动识别语言。使用 Parakeet 转写，遇到 Parakeet 不支持的语言时使用 Whisper。",
       "badge": "多语言"
     },

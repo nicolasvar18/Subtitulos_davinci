@@ -507,14 +507,14 @@
     },
     "omni_asr_1b_ctc": {
       "label": "Omni-ASR",
-      "description": "On-device Multilingual",
+      "description": "1600+ languages",
       "details": "Larger and more accurate multilingual model for 1600+ languages. Outputs lowercase text without punctuation or capitalization.",
       "badge": "Multilingual"
     },
     "bestPick": "Best pick",
     "orukeet": {
       "label": "Orukeet",
-      "description": "Local, 25 European languages",
+      "description": "25 European languages",
       "details": "Faster and more accurate than Parakeet. CC BY-SA 4.0.",
       "badge": "CC BY-SA 4.0"
     },
@@ -547,7 +547,7 @@
     "inUse": "In use",
     "auto": {
       "label": "Automatic",
-      "description": "Picks Parakeet or Whisper for each section",
+      "description": "Parakeet + Whisper",
       "details": "Finds the language by itself. Writes with Parakeet, and with Whisper when Parakeet does not know the language.",
       "badge": "Multilingual"
     },

@@ -2,7 +2,7 @@ import * as React from "react";
 import { Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/kit";
-import { languageOptions } from "@/lib/language-names";
+import { languageOptions, matchesLanguage } from "@/lib/language-names";
 import { cn } from "@/lib/utils";
 
 interface LanguageListProps {
@@ -40,15 +40,25 @@ export function LanguageList({
   className,
 }: LanguageListProps) {
   const { t, i18n } = useTranslation();
+  const field = React.useRef<HTMLInputElement>(null);
+  React.useImperativeHandle(inputRef, () => field.current as HTMLInputElement);
   const options = React.useMemo(() => languageOptions(i18n.language, codes), [i18n.language, codes]);
   const all = withAuto
     ? [{ value: "auto", label: t("actionBar.common.auto"), keywords: ["auto"] }, ...options]
     : options;
 
   return (
-    <Command className={className} onAction={onPick}>
+    <Command
+      className={className}
+      filter={matchesLanguage}
+      onAction={(code) => {
+        onPick(code);
+        // The next name typed replaces this one.
+        field.current?.select();
+      }}
+    >
       <CommandInput
-        ref={inputRef}
+        ref={field}
         placeholder={searchLabel ?? t("actionBar.language.searchSourcePlaceholder")}
         endControl={endControl}
       />

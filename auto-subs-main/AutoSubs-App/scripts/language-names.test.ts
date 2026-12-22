@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { languageName, languageOptions } from '../src/lib/language-names.ts'
+import { languageName, languageOptions, matchesLanguage } from '../src/lib/language-names.ts'
 import { languageSummary, translationSummary } from '../src/lib/language-summary.ts'
 import { languages } from '../src/lib/languages.ts'
 
@@ -42,6 +42,18 @@ test('a language is found by its name in English, in the app and in itself', () 
 test('accents do not send a language to the end of the list', () => {
   const labels = languageOptions('es').map((o) => o.label)
   assert.ok(labels.indexOf('Árabe') < labels.indexOf('Bretón'))
+})
+
+test('typing the start of a name in any of its spellings finds the language', () => {
+  const found = (query: string) => languageOptions('es').filter((o) => matchesLanguage(o, query)).map((o) => o.value)
+  assert.deepEqual(found('ing'), ['en'])
+  assert.deepEqual(found('ale'), ['de'])
+  assert.deepEqual(found('aleman'), ['de'])
+  assert.deepEqual(found('Deutsch '), ['de'])
+  assert.deepEqual(found('日本'), ['ja'])
+  assert.deepEqual(found('hait'), ['ht'])
+  assert.deepEqual(found('xyz'), [])
+  assert.equal(found('').length, languages.length - 1)
 })
 
 test('the language button says what the automatic model will do', () => {

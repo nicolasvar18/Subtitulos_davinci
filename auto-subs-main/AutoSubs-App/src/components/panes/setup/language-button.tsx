@@ -5,10 +5,12 @@ import { cn } from "@/lib/utils";
 import { PillButton, Popover, PopoverContent, PopoverTrigger } from "@/components/kit";
 import { LanguageSelector } from "@/components/panes/setup/language-selector";
 import { useLanguageSummary } from "@/hooks/use-language-summary";
+import { useWorkspaceStore } from "@/stores/workspace-store";
 
 export function LanguageButton({ className }: { className?: string } = {}) {
   const { t } = useTranslation();
   const { source, target } = useLanguageSummary();
+  const isNarrow = useWorkspaceStore((s) => s.isNarrow);
   const [open, setOpen] = React.useState(false);
 
   return (
@@ -32,7 +34,8 @@ export function LanguageButton({ className }: { className?: string } = {}) {
       <PopoverContent
         className="w-80 p-0"
         align="end"
-        side="top"
+        // Beside its row the list gets the whole height of the window.
+        side={isNarrow ? "top" : "right"}
         aria-label={t("actionBar.language.title")}
       >
         <LanguageSelector />

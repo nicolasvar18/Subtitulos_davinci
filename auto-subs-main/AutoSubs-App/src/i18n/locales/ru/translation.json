@@ -500,14 +500,14 @@
     },
     "omni_asr_1b_ctc": {
       "label": "Omni-ASR",
-      "description": "Локальная многоязычная",
+      "description": "Более 1600 языков",
       "details": "Более крупная и точная многоязычная модель для 1600+ языков. Выдаёт текст строчными буквами, без пунктуации и заглавных.",
       "badge": "Многоязычная"
     },
-    "bestPick": "Лучший выбор",
+    "bestPick": "Советуем",
     "orukeet": {
       "label": "Orukeet",
-      "description": "Локально, 25 европейских языков",
+      "description": "25 европейских языков",
       "details": "Быстрее и точнее, чем Parakeet. CC BY-SA 4.0.",
       "badge": "CC BY-SA 4.0"
     },
@@ -551,8 +551,8 @@
       "badge": "Многоязычная"
     },
     "auto": {
-      "label": "Автоматически",
-      "description": "Выбирает Parakeet или Whisper",
+      "label": "Автовыбор",
+      "description": "Parakeet + Whisper",
       "details": "Сам определяет язык. Пишет с Parakeet, а если Parakeet не знает язык, с Whisper.",
       "badge": "Многоязычная"
     },

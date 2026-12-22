@@ -37,6 +37,17 @@ export interface LanguageOption {
     keywords: string[];
 }
 
+const folded = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+/**
+ * Whether a word in one of the language's names starts with what was typed.
+ * Enter takes the first match, so "ing" must not offer Cingalés before Inglés.
+ */
+export function matchesLanguage({ label, keywords = [] }: Pick<LanguageOption, 'label'> & { keywords?: string[] }, query: string): boolean {
+    const wanted = ` ${folded(query.trim())}`;
+    return [label, ...keywords].some(name => ` ${folded(name).replace(/[^\p{L}]+/gu, ' ')}`.includes(wanted));
+}
+
 /** Every language a model can be told to expect, in the order of the app's language. */
 export function languageOptions(uiLanguage: string, codes?: readonly string[]): LanguageOption[] {
     const values = codes ?? languages.map(language => language.value).filter(value => value !== 'auto');
