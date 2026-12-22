@@ -275,6 +275,11 @@ fn main() {
         config.define("CMAKE_BUILD_TYPE", "Release");
     }
 
+    // AutoSubs patch: the installers set these (scripts/build-installers.mjs).
+    // Without this a library built before for this computer alone would be reused.
+    println!("cargo:rerun-if-env-changed=GGML_NATIVE");
+    println!("cargo:rerun-if-env-changed=GGML_CPU_ARM_ARCH");
+
     // Allow passing any WHISPER or CMAKE compile flags
     for (key, value) in env::vars() {
         let is_whisper_flag =

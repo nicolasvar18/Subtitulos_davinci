@@ -5397,6 +5397,14 @@ static void ggml_vk_instance_init() {
     }
     VK_LOG_DEBUG("ggml_vk_instance_init()");
 
+#if defined(_WIN32)
+    // AutoSubs patch: the program loads vulkan-1.dll when it first uses it (/DELAYLOAD),
+    // because a computer without a graphics driver doesn't have it.
+    if (LoadLibraryW(L"vulkan-1.dll") == nullptr) {
+        throw std::runtime_error("vulkan-1.dll is not installed");
+    }
+#endif
+
     // See https://github.com/KhronosGroup/Vulkan-Hpp?tab=readme-ov-file#extensions--per-device-function-pointers-
     ggml_vk_default_dispatcher_instance.init(vkGetInstanceProcAddr);
 
