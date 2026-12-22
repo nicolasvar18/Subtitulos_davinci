@@ -19,6 +19,7 @@ use ort::session::Session;
 use std::path::Path;
 
 use crate::vendor::accel::{get_ort_accelerator, OrtAccelerator};
+use crate::vendor::TranscribeError;
 
 /// Build the execution provider list based on the global accelerator preference.
 fn execution_providers() -> Vec<ort::ep::ExecutionProviderDispatch> {
@@ -197,13 +198,21 @@ fn build_session(
 }
 
 /// Create an ONNX session with standard settings.
-pub fn create_session(path: &Path) -> Result<Session, ort::Error> {
-    build_session(path, None, true)
+pub fn create_session(path: &Path) -> Result<Session, TranscribeError> {
+    prepare_runtime()?;
+    Ok(build_session(path, None, true)?)
 }
 
 /// Create an ONNX session with configurable thread count.
-pub fn create_session_with_threads(path: &Path, num_threads: usize) -> Result<Session, ort::Error> {
-    build_session(path, Some(num_threads), true)
+pub fn create_session_with_threads(path: &Path, num_threads: usize) -> Result<Session, TranscribeError> {
+    prepare_runtime()?;
+    Ok(build_session(path, Some(num_threads), true)?)
+}
+
+/// Without this, `ort` would end the program when ONNX Runtime is a separate file and
+/// something is wrong with it.
+fn prepare_runtime() -> Result<(), TranscribeError> {
+    diarize::runtime::prepare().map_err(|e| TranscribeError::Other(e.into()))
 }
 
 /// Resolve a model file path for the requested quantization level.

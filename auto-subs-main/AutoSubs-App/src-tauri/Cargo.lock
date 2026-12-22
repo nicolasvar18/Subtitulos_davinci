@@ -1062,6 +1062,7 @@ dependencies = [
  "eyre",
  "hound",
  "knf-rs",
+ "libloading 0.9.1",
  "ndarray 0.16.1",
  "ndarray 0.17.2",
  "ndarray-npy",

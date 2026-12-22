@@ -19,12 +19,14 @@ tracing = "0.1"
 realfft = "3"
 # The ndarray version `ort` is built against; only used to hand it zero-copy input views.
 ort-ndarray = { package = "ndarray", version = "0.17" }
+# Tries out ONNX Runtime where it is a separate file; `ort` uses the same version.
+libloading = { version = "0.9", optional = true }
 
 [features]
 default = []
 coreml = ["ort/coreml"]
 directml = ["ort/directml"]
-load-dynamic = ["ort/load-dynamic"]
+load-dynamic = ["ort/load-dynamic", "dep:libloading"]
 
 [[example]]
 name = "max_speakers"

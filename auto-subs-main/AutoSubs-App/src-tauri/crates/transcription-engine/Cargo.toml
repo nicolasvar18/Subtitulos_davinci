@@ -40,8 +40,8 @@ whatlang = "0.18"
 [features]
 coreml = ["whisper-rs/coreml", "diarize/coreml", "ort/coreml"]
 directml = ["diarize/directml", "ort/directml"]
-load-dynamic = ["ort/load-dynamic"]
-cuda = ["whisper-rs/cuda", "diarize/load-dynamic", "load-dynamic"]
+load-dynamic = ["ort/load-dynamic", "diarize/load-dynamic"]
+cuda = ["whisper-rs/cuda", "load-dynamic"]
 openblas = ["whisper-rs/openblas"]
 metal = ["whisper-rs/metal"]
 rocm = ["whisper-rs/hipblas"]
@@ -49,7 +49,7 @@ vulkan = ["whisper-rs/vulkan"]
 
 # Platform/arch presets
 mac-aarch = ["coreml", "metal"]
-mac-x86_64 = ["metal", "diarize/load-dynamic", "load-dynamic"]
+mac-x86_64 = ["metal", "load-dynamic"]
 windows = ["vulkan", "directml"]  # Whisper GPU via Vulkan + Pyannote via DirectML (requires Vulkan SDK: https://vulkan.lunarg.com)
 linux = ["vulkan"]
 
