@@ -139,11 +139,13 @@
     },
     "censor": {
       "title": "Censurer des mots",
-      "wordCount": "{{count}} mots",
+      "wordCount_one": "{{count}} mot",
+      "wordCount_other": "{{count}} mots",
       "inputPlaceholder": "Ajouter un mot à censurer",
       "lists": "Listes de mots",
       "customSection": "Mots personnalisés",
-      "listWordCount": "{{count}} mots",
+      "listWordCount_one": "{{count}} mot",
+      "listWordCount_other": "{{count}} mots",
       "styleTitle": "Style de censure",
       "styleMiddle": "Lettres centrales (H***o)",
       "styleWhole": "Mot entier (*****)",
@@ -163,7 +165,8 @@
         "inout": "Points d'entrée/sortie"
       },
       "trackN": "Piste {{n}}",
-      "countSelected": "{{count}} pistes sélectionnées",
+      "countSelected_one": "{{count}} piste sélectionnée",
+      "countSelected_other": "{{count}} pistes sélectionnées",
       "selectedLabel": "{{label}} sélectionnée",
       "noneSelected": "Aucune piste sélectionnée",
       "selectAll": "Tout sélectionner",
@@ -866,7 +869,8 @@
     "batchStyle": {
       "applyAll": "Actualiser les styles",
       "updating": "Mise à jour des styles...",
-      "success": "{{count}} clips de sous-titres actualisés",
+      "success_one": "{{count}} clip de sous-titres actualisé",
+      "success_other": "{{count}} clips de sous-titres actualisés",
       "noMatches": "Aucun clip AutoSubs correspondant",
       "partial": "{{updated}} actualisés, {{failed}} en échec",
       "failed": "Impossible d’actualiser les styles"

@@ -139,11 +139,13 @@
     },
     "censor": {
       "title": "Wörter zensieren",
-      "wordCount": "{{count}} Wörter",
+      "wordCount_one": "{{count}} Wort",
+      "wordCount_other": "{{count}} Wörter",
       "inputPlaceholder": "Wort zum Zensieren hinzufügen",
       "lists": "Wortlisten",
       "customSection": "Benutzerdefinierte Wörter",
-      "listWordCount": "{{count}} Wörter",
+      "listWordCount_one": "{{count}} Wort",
+      "listWordCount_other": "{{count}} Wörter",
       "styleTitle": "Zensurstil",
       "styleMiddle": "Mitte (H***o)",
       "styleWhole": "Ganzes Wort (*****)",
@@ -163,7 +165,8 @@
         "inout": "In/Out Punkte"
       },
       "trackN": "Spur {{n}}",
-      "countSelected": "{{count}} Spuren ausgewählt",
+      "countSelected_one": "{{count}} Spur ausgewählt",
+      "countSelected_other": "{{count}} Spuren ausgewählt",
       "selectedLabel": "{{label}} ausgewählt",
       "noneSelected": "Keine Spuren ausgewählt",
       "selectAll": "Alle auswählen",
@@ -866,7 +869,8 @@
     "batchStyle": {
       "applyAll": "Timeline-Stile ändern",
       "updating": "Stile werden aktualisiert...",
-      "success": "{{count}} Untertitelclips aktualisiert",
+      "success_one": "{{count}} Untertitelclip aktualisiert",
+      "success_other": "{{count}} Untertitelclips aktualisiert",
       "noMatches": "Keine passenden AutoSubs-Clips gefunden",
       "partial": "{{updated}} aktualisiert, {{failed}} fehlgeschlagen",
       "failed": "Timeline-Stile konnten nicht geändert werden"

@@ -139,11 +139,13 @@
     },
     "censor": {
       "title": "Censurar palabras",
-      "wordCount": "{{count}} palabras",
+      "wordCount_one": "{{count}} palabra",
+      "wordCount_other": "{{count}} palabras",
       "inputPlaceholder": "Añadir palabra a censurar",
       "lists": "Listas de palabras",
       "customSection": "Palabras personalizadas",
-      "listWordCount": "{{count}} palabras",
+      "listWordCount_one": "{{count}} palabra",
+      "listWordCount_other": "{{count}} palabras",
       "styleTitle": "Estilo de censura",
       "styleMiddle": "Letras centrales (H***o)",
       "styleWhole": "Palabra compl. (*****)",
@@ -163,7 +165,8 @@
         "inout": "Puntos de entrada/salida"
       },
       "trackN": "Pista {{n}}",
-      "countSelected": "{{count}} pistas seleccionadas",
+      "countSelected_one": "{{count}} pista seleccionada",
+      "countSelected_other": "{{count}} pistas seleccionadas",
       "selectedLabel": "{{label}} seleccionada",
       "noneSelected": "Ninguna pista seleccionada",
       "selectAll": "Seleccionar todo",
@@ -866,7 +869,8 @@
     "batchStyle": {
       "applyAll": "Actualizar estilos",
       "updating": "Actualizando estilos...",
-      "success": "Se actualizaron {{count}} clips",
+      "success_one": "Se actualizó {{count}} clip",
+      "success_other": "Se actualizaron {{count}} clips",
       "noMatches": "No se encontraron clips de AutoSubs",
       "partial": "{{updated}} actualizados, {{failed}} con error",
       "failed": "No se pudieron actualizar los estilos"

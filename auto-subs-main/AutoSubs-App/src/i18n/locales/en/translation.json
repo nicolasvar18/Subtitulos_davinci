@@ -139,13 +139,15 @@
     },
     "censor": {
       "title": "Censor Words",
-      "wordCount": "{{count}} words",
+      "wordCount_one": "{{count}} word",
+      "wordCount_other": "{{count}} words",
       "inputPlaceholder": "Add word to censor",
       "lists": "Word Lists",
       "listBuiltIn": "Built-in",
       "noLists": "No word lists available.",
       "customSection": "Custom Words",
-      "listWordCount": "{{count}} words",
+      "listWordCount_one": "{{count}} word",
+      "listWordCount_other": "{{count}} words",
       "styleTitle": "Censor Style",
       "styleMiddle": "Middle letters (H***o)",
       "styleWhole": "Whole word (*****)"
@@ -163,7 +165,8 @@
         "inout": "In/Out Points"
       },
       "trackN": "Track {{n}}",
-      "countSelected": "{{count}} tracks selected",
+      "countSelected_one": "{{count}} track selected",
+      "countSelected_other": "{{count}} tracks selected",
       "selectedLabel": "{{label}} selected",
       "noneSelected": "No tracks selected",
       "selectAll": "Select All",
@@ -866,7 +869,8 @@
     "batchStyle": {
       "applyAll": "Update timeline styles",
       "updating": "Updating styles...",
-      "success": "Updated {{count}} caption clips",
+      "success_one": "Updated {{count}} caption clip",
+      "success_other": "Updated {{count}} caption clips",
       "noMatches": "No matching AutoSubs clips found",
       "partial": "Updated {{updated}} clips, {{failed}} failed",
       "failed": "Couldn't update timeline styles"
