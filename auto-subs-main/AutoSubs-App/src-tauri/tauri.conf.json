@@ -70,12 +70,13 @@
       "deb": {
         "desktopTemplate": "./linux/autosubs.desktop",
         "postInstallScript": "./linux/postinst.sh",
-        "recommends": [
-          "ffmpeg"
+        "depends": [
+          "libvulkan1"
         ],
         "files": {
           "/opt/resolve/Fusion/Scripts/Utility/AutoSubs.lua": "gen-resolve-linux/AutoSubs.lua",
           "/etc/xdg/autostart/com.autosubs.resolve-launcher.desktop": "gen-resolve-linux/com.autosubs.resolve-launcher.desktop",
+          "/usr/lib/autosubs/libonnxruntime.so": "runtime/libonnxruntime.so",
           "/usr/lib/autosubs/resources/AutoSubs.lua": "resources/AutoSubs.lua",
           "/usr/lib/autosubs/resources/modules": "resources/modules/"
         }
@@ -86,16 +87,14 @@
         "epoch": 0,
         "release": "1",
         "depends": [
-          "webkit2gtk4.1",
-          "libappindicator-gtk3",
-          "librsvg2"
-        ],
-        "recommends": [
-          "ffmpeg"
+          "libwebkit2gtk-4.1.so.0()(64bit)",
+          "libgtk-3.so.0()(64bit)",
+          "libvulkan.so.1()(64bit)"
         ],
         "files": {
           "/opt/resolve/Fusion/Scripts/Utility/AutoSubs.lua": "gen-resolve-linux/AutoSubs.lua",
           "/etc/xdg/autostart/com.autosubs.resolve-launcher.desktop": "gen-resolve-linux/com.autosubs.resolve-launcher.desktop",
+          "/usr/lib/autosubs/libonnxruntime.so": "runtime/libonnxruntime.so",
           "/usr/lib/autosubs/resources/AutoSubs.lua": "resources/AutoSubs.lua",
           "/usr/lib/autosubs/resources/modules": "resources/modules/"
         }
