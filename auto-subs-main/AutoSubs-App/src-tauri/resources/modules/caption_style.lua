@@ -127,9 +127,9 @@ function caption_style.read(tool)
     return load_text(getter)()(tool)
 end
 
---- Write input values through the macro's own SetInputValues helper.
+--- Write input values through the macro's own SetInputValues helper. It also
+--- rebuilds the animation and the highlight, so it matters without values too.
 function caption_style.write(comp, tool, settings)
-    if not settings or next(settings) == nil then return end
     local setter = tool and tool:GetData("SetInputValues")
     if not setter or setter == "" then
         error("Caption macro is missing its SetInputValues helper")
@@ -253,7 +253,9 @@ function caption_style.apply(comp, opts)
     if opts.speaker then
         settings = caption_style.with_speaker(settings, opts.speaker)
     end
-    caption_style.write(comp, tool, settings)
+    -- Also when there is nothing to set: until it runs, every word after the first
+    -- is highlighted where the words of the template's own text were.
+    caption_style.write(comp, tool, settings or {})
 
     return tool, kind
 end
