@@ -106,8 +106,12 @@ const SEGMENT_BREAK_GAP_SEC: f64 = 0.3;
 /// treated as a continuation and suppressing sentence-end line breaks.
 const SUBWORD_GAP_SEC: f64 = 0.03;
 
-/// Mean word confidence, from 0 to 1, below which a cue is marked for review.
-pub const LOW_CONFIDENCE: f32 = 0.65;
+/// Mean word confidence, from 0 to 1, below which a cue is marked for review:
+/// where one word in three starts to be wrong. Each engine gets there at its
+/// own level, as Parakeet is seldom unsure and Whisper base often is.
+pub fn review_confidence(engine: &str) -> f32 {
+    if engine == "parakeet" { 0.85 } else { 0.75 }
+}
 
 /// How many times over the reading speed limit a cue has to be, with all the
 /// time it could be given, to be marked for review. A little over is normal in
@@ -1655,7 +1659,7 @@ fn cue_recognition(toks: &[&Tok], segments: &[Segment]) -> Option<SegmentAsr> {
         asr.confidence = Some((total / letters * 1000.0).round() / 1000.0);
         asr.review.retain(|code| code != "low_confidence");
     }
-    if asr.confidence.is_some_and(|confidence| confidence < LOW_CONFIDENCE) {
+    if asr.confidence.is_some_and(|confidence| confidence < review_confidence(&asr.engine)) {
         add_review(&mut asr, "low_confidence");
     }
     Some(asr)

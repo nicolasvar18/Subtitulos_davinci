@@ -511,19 +511,26 @@ fn recognition_details_follow_the_words() {
         }
         segment
     };
-    let mut doubtful = with_confidence(recognized(speech("Bien."), "whisper-base", "es"), &[0.3]);
+    let mut doubtful = with_confidence(recognized(speech("Bien."), "whisper-base", "es"), &[0.6]);
     doubtful.asr.as_mut().unwrap().review = vec!["language_uncertain".into(), "low_confidence".into()];
-    let sure = with_confidence(recognized(speech_from("Vamos a empezar.", 0.35), "parakeet", "es"), &[0.9, 1.0, 0.8]);
+    let sure = with_confidence(recognized(speech_from("Vamos a empezar.", 0.35), "parakeet", "es"), &[0.9, 0.8, 1.0]);
     // Both in one subtitle: most of it is Parakeet's.
     let cues = process_segments(&[doubtful.clone(), sure], &styled("es", FormatStyle::Film));
     assert_eq!(texts(&cues), ["Bien. Vamos a empezar."]);
     let asr = cues[0].asr.as_ref().unwrap();
     assert_eq!((asr.engine.as_str(), asr.review.len()), ("parakeet", 0));
-    // Each word by its length: (4 x 0.3 + 5 x 0.9 + 1 + 7 x 0.8) / 17.
-    assert_eq!(asr.confidence, Some(0.724));
+    // Each word by its length: (4 x 0.6 + 5 x 0.9 + 0.8 + 7) / 17.
+    assert_eq!(asr.confidence, Some(0.865));
 
     let cues = process_segments(&[doubtful.clone()], &styled("es", FormatStyle::Film));
     assert_eq!(cues[0].asr.as_ref().unwrap().review, ["language_uncertain", "low_confidence"]);
+
+    // The same confidence means more doubt in Parakeet than in Whisper.
+    let marked = |engine: &str| {
+        let cues = process_segments(&[with_confidence(recognized(speech("Hola."), engine, "es"), &[0.8])], &styled("es", FormatStyle::Film));
+        !cues[0].asr.as_ref().unwrap().review.is_empty()
+    };
+    assert!(marked("parakeet") && !marked("whisper-base"));
 
     // A section marked for its mean passes the mark on only where it belongs.
     let mut section = recognized(speech("Esto se entiende bien. Pero aquí no se entendía nada de nada."), "parakeet", "es");
