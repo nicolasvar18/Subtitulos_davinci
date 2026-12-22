@@ -1,12 +1,16 @@
 import * as React from "react";
-import { AlertTriangle, CheckCheck, ChevronDown, ChevronUp, Redo2, Undo2, X } from "lucide-react";
+import { AlertTriangle, CheckCheck, ChevronDown, ChevronUp, Info, Redo2, Undo2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Chip, IconButton, Notice, PillButton, Popover, PopoverContent, PopoverTrigger, Tooltip } from "@/components/kit";
 import { RecognitionDetails } from "@/components/panes/subtitles/recognition-details";
 import { useSubtitleDocument } from "@/contexts/SubtitleDocumentContext";
 import { flaggedCount } from "@/lib/asr-review";
-import { engineName, languageLine, mainRecognition } from "@/lib/recognition";
+import { languageName } from "@/lib/language-names";
+import { models, modelSupportsLanguage } from "@/lib/models";
+import { engineName, fallbackLanguages, languageLine, mainRecognition } from "@/lib/recognition";
 import { KEYS, withKeys } from "@/lib/shortcuts";
+import { useOutputPanelStore } from "@/stores/output-panel-store";
+import { useWorkspaceStore } from "@/stores/workspace-store";
 
 interface ReviewBarProps {
   /** The list shows only what needs checking. */
@@ -148,44 +152,98 @@ export function ReviewBar({
   );
 }
 
-const EXPLAINED_WARNINGS = ["parakeet_unavailable"];
+interface TranscriptNoticeProps {
+  region: string;
+  tone: "default" | "warning";
+  icon: React.ReactElement;
+  children: React.ReactNode;
+}
 
-/** What the run had to do differently, until the user closes it. */
-export function RunWarnings() {
+/** Something to know about the open transcript, until the user closes it. */
+function TranscriptNotice({ region, tone, icon, children }: TranscriptNoticeProps) {
   const { t } = useTranslation();
-  const { warnings, currentSubtitleDocumentFilename } = useSubtitleDocument();
-  const [closedFor, setClosedFor] = React.useState<string | null>(null);
-  if (warnings.length === 0 || closedFor === currentSubtitleDocumentFilename) return null;
+  const { currentSubtitleDocumentFilename: filename } = useSubtitleDocument();
+  const [closedFor, setClosedFor] = React.useState<string | null>();
+  if (closedFor === filename) return null;
 
   return (
-    <div data-region="subtitles-warnings" className="shrink-0 border-b px-3.5 py-2.5">
-      <Notice tone="warning" icon={<AlertTriangle />}>
+    <div data-region={region} className="shrink-0 border-b px-3.5 py-2.5">
+      <Notice tone={tone} icon={icon}>
         <div className="flex items-start gap-2">
-          <ul className="flex min-w-0 flex-1 flex-col gap-2">
-            {warnings.map((code) => (
-              <li key={code}>
-                {EXPLAINED_WARNINGS.includes(code) ? (
-                  <>
-                    <p className="font-medium">{t(`subtitles.warnings.${code}.title`)}</p>
-                    <p className="mt-0.5">{t(`subtitles.warnings.${code}.message`)}</p>
-                  </>
-                ) : (
-                  t("subtitles.warnings.other", { code })
-                )}
-              </li>
-            ))}
-          </ul>
+          <div className="min-w-0 flex-1">{children}</div>
           <IconButton
             size="xs"
             variant="bare"
             tooltip={false}
             label={t("common.close")}
-            onClick={() => setClosedFor(currentSubtitleDocumentFilename)}
+            onClick={() => setClosedFor(filename)}
           >
             <X size={12} aria-hidden="true" />
           </IconButton>
         </div>
       </Notice>
     </div>
+  );
+}
+
+const EXPLAINED_WARNINGS = ["parakeet_unavailable"];
+
+/** What the run had to do differently. */
+export function RunWarnings() {
+  const { t } = useTranslation();
+  const { warnings } = useSubtitleDocument();
+  if (warnings.length === 0) return null;
+
+  return (
+    <TranscriptNotice region="subtitles-warnings" tone="warning" icon={<AlertTriangle />}>
+      <ul className="flex flex-col gap-2">
+        {warnings.map((code) => (
+          <li key={code}>
+            {EXPLAINED_WARNINGS.includes(code) ? (
+              <>
+                <p className="font-medium">{t(`subtitles.warnings.${code}.title`)}</p>
+                <p className="mt-0.5">{t(`subtitles.warnings.${code}.message`)}</p>
+              </>
+            ) : (
+              t("subtitles.warnings.other", { code })
+            )}
+          </li>
+        ))}
+      </ul>
+    </TranscriptNotice>
+  );
+}
+
+const parakeet = models.find((model) => model.value === "parakeet");
+
+/** Says when the small Whisper model wrote a language, because it makes more mistakes there. */
+export function LanguageHint() {
+  const { t, i18n } = useTranslation();
+  const { detectedLanguages } = useSubtitleDocument();
+  const languages = fallbackLanguages(detectedLanguages, (code) =>
+    parakeet ? modelSupportsLanguage(parakeet, code) : true,
+  );
+  if (languages.length === 0) return null;
+
+  const openModels = () => {
+    // The output settings share the left pane, and would stay on top of the list.
+    useOutputPanelStore.getState().requestClose();
+    const { setLeftSubpage, setNarrowPane } = useWorkspaceStore.getState();
+    setLeftSubpage("models");
+    setNarrowPane("left");
+  };
+
+  return (
+    <TranscriptNotice region="subtitles-language-hint" tone="default" icon={<Info />}>
+      <p>
+        {t("subtitles.weakLanguage.hint", {
+          count: languages.length,
+          languages: languages.map((code) => languageName(code, i18n.language)).join(", "),
+        })}
+      </p>
+      <PillButton variant="link" size="sm" className="mt-1" onClick={openModels}>
+        {t("subtitles.weakLanguage.models")}
+      </PillButton>
+    </TranscriptNotice>
   );
 }

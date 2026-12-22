@@ -240,8 +240,6 @@ export function TranscriptionRunProvider({
   /** The steps this run will go through, for the progress list. */
   const followProgress = ({ settings, model }: RunSetup, mode: "file" | "timeline") =>
     setupEventListeners({
-      targetLanguage: settings.targetLanguage,
-      language: settings.language,
       enableForcedAlignment: usesForcedAlignment(settings, model),
       enableDiarize: settings.enableDiarize,
       detectsLanguage: isAutoModel(model) && settings.language === "auto",

@@ -52,6 +52,12 @@ export const percentText = (ratio: number, uiLanguage: string): string =>
         Math.min(1, Math.max(0, ratio)),
     );
 
+/** The languages heard that Parakeet doesn't know, so the small Whisper model wrote them. */
+export const fallbackLanguages = (
+    detected: DetectedLanguage[],
+    parakeetKnows: (language: string) => boolean,
+): string[] => detected.map(({ language }) => language).filter(language => !parakeetKnows(language));
+
 const NAMED_LANGUAGES = 2;
 
 /**

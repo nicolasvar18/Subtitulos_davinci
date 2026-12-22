@@ -265,7 +265,11 @@ export function EditorConnectCardView({
     : problem
       ? `${t(`errors.${problem}.title`)}. ${t(`errors.${problem}.message`)}`
       : hasTried && !active?.connected
-        ? t(nothingOpen ? "workspace.editor.connect.stillNoTimeline" : "workspace.editor.connect.stillNotConnected")
+        ? nothingOpen
+          ? t("workspace.editor.connect.stillNoTimeline")
+          : editor === "davinci"
+            ? t("workspace.editor.connect.stillNotConnected")
+            : active?.helperText
         : "";
 
   return (

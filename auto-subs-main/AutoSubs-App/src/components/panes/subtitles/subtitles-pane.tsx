@@ -10,7 +10,7 @@ import {
   Tooltip,
 } from "@/components/kit";
 import { RetranscribeDialog } from "@/components/dialogs/retranscribe-dialog";
-import { ReviewBar, RunWarnings } from "@/components/panes/subtitles/review-bar";
+import { LanguageHint, ReviewBar, RunWarnings } from "@/components/panes/subtitles/review-bar";
 import { SubtitleList, type SubtitleListHandle } from "@/components/panes/subtitles/subtitle-list";
 import type { TranscribeAgainTarget } from "@/components/panes/subtitles/subtitle-row";
 import { SubtitleSearch } from "@/components/panes/subtitles/subtitle-search";
@@ -337,6 +337,7 @@ export function SubtitlesPane({
         {hasSubtitles && <SpeakerFilterBar />}
 
         {hasContent && <RunWarnings />}
+        {hasContent && <LanguageHint />}
 
         {hasContent && (
           <ReviewBar

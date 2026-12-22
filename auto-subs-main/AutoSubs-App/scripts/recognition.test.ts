@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { engineName, enginesUsed, isUnusual, languageLine, mainRecognition, percentText } from '../src/lib/recognition.ts';
+import {
+    engineName,
+    enginesUsed,
+    fallbackLanguages,
+    isUnusual,
+    languageLine,
+    mainRecognition,
+    percentText,
+} from '../src/lib/recognition.ts';
 import type { Subtitle } from '../src/types.ts';
 
 const caption = (start: number, end: number, engine?: string, language = 'es'): Subtitle => ({
@@ -43,6 +51,14 @@ test('confidence is written the way the app language writes percentages', () => 
     assert.equal(percentText(0.984, 'en'), '98%');
     assert.match(percentText(0.984, 'es'), /^98\s%$/);
     assert.equal(percentText(1.7, 'en'), '100%');
+});
+
+test('the small Whisper model wrote the languages Parakeet does not know', () => {
+    const heard = (language: string) => ({ language, confidence: 0.9, seconds: 10 });
+    const knows = (language: string) => ['es', 'en'].includes(language);
+    assert.deepEqual(fallbackLanguages([heard('es'), heard('ja'), heard('ar')], knows), ['ja', 'ar']);
+    assert.deepEqual(fallbackLanguages([heard('es')], knows), []);
+    assert.deepEqual(fallbackLanguages([], knows), []);
 });
 
 test('the languages of a transcript fit in a few words', () => {
