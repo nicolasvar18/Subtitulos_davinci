@@ -20,7 +20,6 @@ sign.sh
 /AutoSubs-App/src-tauri/resources/Transcription-Server
 /Transcription-Server/dist
 /Transcription-Server/build
-AutoSubs-App/package-lock.json
 /Mac-Package/Payload
 /AutoSubs-App/src-tauri/binaries
 /AutoSubs-App/src-tauri/resources/com.autosubs.adobe/
@@ -33,3 +32,6 @@ node_modules/
 .codemaps/
 /AutoSubs-App/src-tauri/gen-resolve-linux/
 /AutoSubs-App/src-tauri/resources/AutoSubs.bundled.lua
+/AutoSubs-App/src-tauri/resources/THIRD_PARTY_LICENSES.txt
+/AutoSubs-App/src-tauri/runtime/
+/AutoSubs-App/installers/
