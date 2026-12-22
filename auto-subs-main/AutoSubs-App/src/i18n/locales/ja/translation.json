@@ -1,0 +1,860 @@
+{
+  "actionBar": {
+    "model": "モデル",
+    "censor": {
+      "title": "不適切な言葉を検閲",
+      "wordCount": "{{count}} 語",
+      "inputPlaceholder": "検閲する単語を追加",
+      "lists": "単語リスト",
+      "customSection": "カスタム単語",
+      "listWordCount": "{{count}} 語",
+      "styleTitle": "伏せ字の形式",
+      "styleMiddle": "中央の文字 (H***o)",
+      "styleWhole": "単語全体 (*****)"
+    },
+    "common": {
+      "auto": "自動",
+      "off": "オフ"
+    },
+    "fileDrop": {
+      "aria": "音声ファイルをここにドロップするかクリックして選択",
+      "prompt": "ファイルをドロップまたはクリック",
+      "supports": "ほとんどの形式に対応",
+      "ready_other": "{{count}} 件のファイル準備完了"
+    },
+    "keyTerms": {
+      "title": "キーワード",
+      "description": "聞き取りにくい名前や用語を追加します。",
+      "placeholder": "例: DaVinci Resolve",
+      "remove": "{{term}}を削除",
+      "savedContext": "保存済みのコンテキスト"
+    },
+    "format": {
+      "lineCountTitle": "行数",
+      "removePunctuationTitle": "句読点を削除",
+      "textCase": {
+        "lowercase": "小文字",
+        "normal": "元の大文字と小文字",
+        "titleCase": "タイトルケース",
+        "uppercase": "大文字"
+      },
+      "textCaseTitle": "文字ケース",
+      "textDensity": {
+        "single": "単語単位",
+        "less": "短め",
+        "standard": "標準",
+        "more": "長め",
+        "custom": "カスタム",
+        "shorter": "行を短く",
+        "longer": "行を長く"
+      },
+      "linesShort_other": "{{count}}行"
+    },
+    "language": {
+      "title": "言語",
+      "noLanguageFound": "言語が見つかりません。",
+      "notListedHint": "Omni-ASRは1600以上の言語に対応しています。",
+      "useOmniAsr": "自動 + Omni-ASR を使用",
+      "searchSourcePlaceholder": "言語を検索...",
+      "searchTargetPlaceholder": "ターゲット言語を検索...",
+      "source": "ソース",
+      "translate": "翻訳",
+      "nativeTranslation": "モデルネイティブ翻訳",
+      "googleTranslation": "Google翻訳"
+    },
+    "fileDialog": {
+      "mediaFiles": "メディアファイル (ffmpeg 対応)"
+    },
+    "mode": {
+      "fileInput": "ファイル",
+      "timeline": "タイムライン"
+    },
+    "speakers": {
+      "countTitle": "話者数",
+      "title": "話者ラベル",
+      "liteTitle": "軽量な話者モデル",
+      "liteDescription": "軽量ですが精度はやや低め。",
+      "liteForced": "話者が9人以上の場合は常に使用されます。"
+    },
+    "tracks": {
+      "exportRange": {
+        "entire": "タイムライン全体",
+        "inout": "イン/アウトポイント"
+      },
+      "clearAll": "すべてクリア",
+      "countSelected": "{{count}} トラック選択済み",
+      "createTrack": "タイムラインが見つかりません",
+      "noneFound": "音声トラックが見つかりません。",
+      "noneSelected": "トラックが選択されていません",
+      "selectAll": "すべて選択",
+      "selectedLabel": "{{label}} が選択されました",
+      "trackN": "トラック {{n}}",
+      "refresh": "トラックを更新"
+    },
+    "rows": {
+      "format": "書式"
+    },
+    "advanced": {
+      "title": "詳細オプション"
+    },
+    "density": {
+      "characters": "文字数",
+      "words": "単語数",
+      "charsShort": "{{count}}文字",
+      "charsUnit": "文字",
+      "wordsUnit": "語",
+      "unit": "単位",
+      "wordsShort_other": "{{count}}単語"
+    },
+    "timing": {
+      "title": "タイミング",
+      "readingSpeed": "読む速さ",
+      "readingSpeedHint": "1秒あたりの文字数。0でオフ",
+      "minDuration": "最短表示時間",
+      "minDurationHint": "字幕が画面に表示される最短の時間",
+      "maxDuration": "最長表示時間",
+      "maxDurationHint": "長い発話は複数の字幕に分割されます",
+      "gap": "字幕の間隔",
+      "gapHint": "次の字幕への切り替わりが見えるようにします",
+      "cpsUnit": "文字/秒",
+      "secondsUnit": "秒",
+      "decrease": "減らす",
+      "increase": "増やす"
+    }
+  },
+  "common": {
+    "add": "追加",
+    "apply": "適用",
+    "back": "戻る",
+    "cancel": "キャンセル",
+    "close": "閉じる",
+    "delete": "削除",
+    "done": "完了",
+    "generateSubtitles": "生成",
+    "startNewTranscription": "新しい文字起こしを開始",
+    "next": "次へ",
+    "refresh": "接続を更新",
+    "edit": "編集"
+  },
+  "completion": {
+    "noSpeechDetected": "音声が検出されませんでした。オーディオファイルが無音か、認識可能な音声が含まれていない可能性があります。"
+  },
+  "importExport": {
+    "button": "エクスポート / インポート",
+    "dropHere": "ファイルをここにドロップするかクリックして選択",
+    "exportAsSrt": "SRT としてエクスポート",
+    "exportAsSrtSpeakers": "話者付きSRT",
+    "exportAsSrtColors": "話者カラー付きSRT",
+    "exportAsTxt": "TXT としてエクスポート",
+    "exportAsJson": "JSON としてエクスポート",
+    "exportFailed": "書き出しファイルを保存できませんでした。",
+    "importFile": "ファイルをインポート",
+    "importTab": "インポート",
+    "exportTab": "エクスポート",
+    "selected": "選択済み：",
+    "supportsSrt": ".srt ファイルに対応",
+    "fileDialog": {
+      "subtitleFiles": "字幕ファイル"
+    },
+    "exportFormats": {
+      "srt": {
+        "title": "字幕 (.srt)",
+        "description": "YouTube や VLC などで使える標準的な字幕形式です。タイムスタンプを含みます。"
+      },
+      "srtSpeakers": {
+        "title": "話者付きSRT",
+        "description": "各字幕の先頭に話者名を付けます。"
+      },
+      "srtColors": {
+        "title": "話者カラーSRT",
+        "description": "1行につき1字幕、話者の色で表示。"
+      },
+      "txt": {
+        "title": "文字起こし (.txt)",
+        "description": "利用可能な場合は話者ラベルを含む、LLM 向けのプレーンテキスト書き出しです。"
+      },
+      "json": {
+        "title": "生JSON (.json)",
+        "description": "単語の時刻、話者と編集を含みます。"
+      }
+    }
+  },
+  "gettingStarted": {
+    "title": "AutoSubs へようこそ",
+    "description": "使用する言語を選択してください。インターフェース（利用可能な場合）と文字起こしに使用されます。",
+    "selectLanguage": "言語を選択",
+    "searchLanguage": "言語を検索...",
+    "noLanguageFound": "言語が見つかりません。",
+    "resolveNote": {
+      "openResolve": "DaVinci Resolve を開いて以下に移動：",
+      "workspace": "Workspace（上部メニュー）",
+      "scripts": "Scripts",
+      "autosubs": "AutoSubs"
+    },
+    "continue": "始める"
+  },
+  "modelStatus": {
+    "cached": "ダウンロード済み",
+    "ram": "RAM：",
+    "storage": "ストレージ：",
+    "accuracy": "精度",
+    "downloadProgress": "{{progress}}%",
+    "speed": "速度",
+    "ramShort": "RAM {{size}}",
+    "downloadShort": "{{size}} ダウンロード"
+  },
+  "models": {
+    "searchPlaceholder": "モデルを検索...",
+    "noResults": "モデルが見つかりません。",
+    "filters": {
+      "accuracy": "精度",
+      "recommended": "おすすめ",
+      "search": "検索",
+      "speed": "速度",
+      "filter": "絞り込み",
+      "onDevice": "このデバイス内",
+      "allModels": "すべてのモデル",
+      "incompatible": "設定で言語を変更",
+      "currentLanguage": "現在の言語",
+      "orderLabel": "並び順：{{order}}"
+    },
+    "base": {
+      "badge": "多言語",
+      "description": "高速",
+      "details": "低メモリで信頼性の高い文字起こし。日常使用に最適。",
+      "label": "Whisper 基本版"
+    },
+    "base_en": {
+      "badge": "英語",
+      "description": "高速",
+      "details": "低メモリで信頼性の高い英語文字起こし。日常使用に最適。",
+      "label": "Whisper 基本版"
+    },
+    "englishOnly": {
+      "description": "英語文字起こしの精度が高い英語専用モデルを表示。",
+      "title": "英語専用モデル"
+    },
+    "large_v3": {
+      "badge": "多言語",
+      "description": "最高精度",
+      "details": "複雑な音声に対して最高の精度を発揮しますが、低速で大量のメモリが必要です。",
+      "label": "Whisper 大型版"
+    },
+    "large_v3_turbo": {
+      "badge": "多言語",
+      "description": "高速・高精度",
+      "details": "Largeモデルより高速で優れた精度、適度なメモリ使用量。",
+      "label": "Whisper 大型版 ターボ"
+    },
+    "manage": {
+      "confirmBody": "{{model}} モデルをデバイスから削除します。今後このモデルを使用する場合は再ダウンロードが必要です。",
+      "confirmTitle": "本当によろしいですか？",
+      "deleteModel": "モデルを削除",
+      "supportingModels": "補助モデル",
+      "empty": "ダウンロード済みのモデルが見つかりません",
+      "title": "モデル",
+      "unused": "未使用",
+      "downloadModel": "{{model}} をダウンロード",
+      "downloadFailed": "モデルをダウンロードできませんでした"
+    },
+    "diarize": {
+      "label": "軽量な話者モデル",
+      "description": "話者ラベリング用バンドル",
+      "details": "話者のダイアリゼーションとラベリングに使用されます。",
+      "badge": "話者ラベル",
+      "legacyNote": "オンの時、または話者が9人以上の時に使用。"
+    },
+    "diarizeSortformer": {
+      "label": "話者検出モデル",
+      "description": "話者ラベリング用バンドル",
+      "details": "話者のダイアリゼーションとラベリングに使用されます。",
+      "badge": "話者ラベル",
+      "licenseSummary": "OpenMDW 1.1 · 商用利用可",
+      "attribution": "NVIDIA Nemotron-3-Diarization · ONNX変換: altunenes"
+    },
+    "aligner": {
+      "label": "MMS 強制アライメントモデル",
+      "description": "音声に基づく単語タイミングモデル",
+      "details": "文字起こしの単語を元の音声に合わせるオプションモデルです。",
+      "badge": "単語タイミング",
+      "licenseRestriction": "CC BY-NC 4.0 · 非商用",
+      "attribution": "Meta MMS モデル。MahmoudAshraf および onnx-community による変換。",
+      "repository": "モデルリポジトリ",
+      "licenseLink": "モデルライセンス"
+    },
+    "moonshine_base": {
+      "badge": "英語",
+      "description": "高速・高精度",
+      "details": "Moonshine Tinyより高精度な高速オンデバイス英語文字起こし。",
+      "label": "Moonshine 基本版"
+    },
+    "moonshine_base_es": {
+      "badge": "スペイン語",
+      "description": "高速・高精度",
+      "details": "高精度な高速オンデバイススペイン語文字起こし。",
+      "label": "Moonshine 基本版"
+    },
+    "moonshine_tiny": {
+      "badge": "英語",
+      "description": "超高速",
+      "details": "最小リソースで超高速のオンデバイス英語文字起こし。リアルタイム使用に最適。",
+      "label": "Moonshine 超小型版"
+    },
+    "moonshine_tiny_ar": {
+      "badge": "アラビア語",
+      "description": "超高速",
+      "details": "最小リソースで高速なオンデバイスアラビア語文字起こし。",
+      "label": "Moonshine 超小型版"
+    },
+    "moonshine_tiny_ja": {
+      "badge": "日本語",
+      "description": "超高速",
+      "details": "最小リソースで高速なオンデバイス日本語文字起こし。",
+      "label": "Moonshine 超小型版"
+    },
+    "moonshine_tiny_ko": {
+      "badge": "韓国語",
+      "description": "超高速",
+      "details": "最小リソースで高速なオンデバイス韓国語文字起こし。",
+      "label": "Moonshine 超小型版"
+    },
+    "moonshine_tiny_uk": {
+      "badge": "ウクライナ語",
+      "description": "超高速",
+      "details": "最小リソースで高速なオンデバイスウクライナ語文字起こし。",
+      "label": "Moonshine 超小型版"
+    },
+    "moonshine_tiny_vi": {
+      "badge": "ベトナム語",
+      "description": "超高速",
+      "details": "最小リソースで高速なオンデバイスベトナム語文字起こし。",
+      "label": "Moonshine 超小型版"
+    },
+    "moonshine_tiny_zh": {
+      "badge": "中国語",
+      "description": "超高速",
+      "details": "最小リソースで高速なオンデバイス中国語文字起こし。",
+      "label": "Moonshine 超小型版"
+    },
+    "medium": {
+      "badge": "多言語",
+      "description": "高精度",
+      "details": "適度な速度とメモリで高精度な文字起こし。難しい音声に適しています。",
+      "label": "Whisper 中型版"
+    },
+    "medium_en": {
+      "badge": "英語",
+      "description": "高精度",
+      "details": "適度な速度で高精度な英語文字起こし。難しい音声に適しています。",
+      "label": "Whisper 中型版"
+    },
+    "parakeet": {
+      "badge": "ヨーロッパ語",
+      "description": "高速・高精度",
+      "details": "ヨーロッパ言語に対して優れた精度と速度。",
+      "label": "Parakeet"
+    },
+    "small": {
+      "badge": "多言語",
+      "description": "バランス型",
+      "details": "適度なメモリでスピードと精度のバランスが良い。様々なアクセントに対応。",
+      "label": "Whisper 小型版"
+    },
+    "small_en": {
+      "badge": "英語",
+      "description": "バランス型",
+      "details": "適度なメモリでスピードと英語精度のバランスが良い。様々なアクセントに対応。",
+      "label": "Whisper 小型版"
+    },
+    "tiny": {
+      "badge": "多言語",
+      "description": "超高速",
+      "details": "最小メモリで最速の文字起こし。クイックドラフトに最適。",
+      "label": "Whisper 超小型版"
+    },
+    "tiny_en": {
+      "badge": "英語",
+      "description": "超高速",
+      "details": "最小メモリで最速の英語文字起こし。クイックドラフトに最適。",
+      "label": "Whisper 超小型版"
+    },
+    "sense_voice": {
+      "badge": "多言語",
+      "description": "多言語（アジア）",
+      "details": "中国語、英語、日本語、韓国語、広東語に高い精度を発揮します。",
+      "label": "SenseVoice"
+    },
+    "canary": {
+      "badge": "ヨーロッパ語",
+      "description": "多言語（ヨーロッパ）",
+      "details": "文脈を理解し、25言語の翻訳に対応。",
+      "label": "Canary"
+    },
+    "cohere": {
+      "badge": "多言語",
+      "description": "多言語（大型）",
+      "details": "Cohere の大型多言語文字起こしモデル。",
+      "label": "Cohere"
+    },
+    "cohere_2_nano": {
+      "badge": "多言語",
+      "description": "多言語（高速）",
+      "details": "言語の自動検出に対応した小型版 Cohere Transcribe 2.0。14 言語。",
+      "label": "Cohere 2 Nano"
+    },
+    "cohere_2": {
+      "badge": "多言語",
+      "description": "多言語（大型）",
+      "details": "言語の自動検出に対応した Cohere Transcribe 2.0。14 言語。",
+      "label": "Cohere 2"
+    },
+    "gigaam_v3": {
+      "label": "GigaAM v3",
+      "description": "ロシア語に最適",
+      "details": "70万時間のロシア語音声で学習。句読点とテキスト正規化に対応した、ロシア語で最も高精度な選択肢。",
+      "badge": "ロシア語"
+    },
+    "gigaam_multilingual": {
+      "label": "GigaAM Multilingual",
+      "description": "中央アジア言語・ロシア語",
+      "details": "カザフ語、キルギス語、ウズベク語でオープンモデル最高水準の精度、ロシア語にも強い。句読点なしの小文字テキストを出力します。",
+      "badge": "多言語"
+    },
+    "gigaam_v4_ctc": {
+      "label": "GigaAM v4",
+      "description": "ロシア語と英語",
+      "details": "句読点を付け、大文字・小文字や数字の表記を整えます。",
+      "badge": "ロシア語と英語"
+    },
+    "omni_asr_1b_ctc": {
+      "label": "Omni-ASR",
+      "description": "On-device Multilingual",
+      "details": "Larger and more accurate multilingual model for 1600+ languages. Outputs lowercase text without punctuation or capitalization.",
+      "badge": "Multilingual"
+    },
+    "bestPick": "おすすめ",
+    "orukeet": {
+      "label": "Orukeet",
+      "description": "ローカル処理、欧州25言語",
+      "details": "Parakeet より高速で高精度。CC BY-SA 4.0。",
+      "badge": "CC BY-SA 4.0"
+    },
+    "imported": {
+      "importButton": "モデルファイルを読み込む…",
+      "groupTitle": "読み込み済み",
+      "builtInTitle": "標準モデル",
+      "badge": "読み込み済み",
+      "englishBadge": "英語",
+      "details": "読み込んだ Whisper ファイル。保存場所からそのまま使います。",
+      "fileFilter": "Whisper モデル (GGML)",
+      "nameTitle": "モデル名を付ける",
+      "nameLabel": "モデル名",
+      "nameHint": "空欄の場合は {{name}} になります。",
+      "noWordTiming": "このモデルでは{{feature}}はオフです。",
+      "confirm": "読み込む",
+      "rename": "名前を変更",
+      "remove": "一覧から外す",
+      "removeConfirmTitle": "このモデルを外しますか？",
+      "removeConfirmBody": "{{model}} を AutoSubs の一覧から外します。ファイルはコンピューターに残ります:\n\n{{path}}",
+      "errors": {
+        "title": "このファイルは使えません",
+        "missingTitle": "モデルファイルが見つかりません",
+        "notFound": "モデルファイルが移動または削除されました:\n\n{{path}}\n\n新しい場所から読み込み直してください。",
+        "notGgml": "whisper.cpp のモデルファイルではありません。model.bin や pytorch_model.bin ではなく、ggml-model.bin のような名前のファイルを選んでください。",
+        "unreadable": "AutoSubs はこのファイルを読み込めませんでした:\n\n{{path}}\n\nファイルを開く権限があるか確認してください。",
+        "incomplete": "このモデルファイルは不完全か破損しています。ダウンロードが途中で止まった可能性があります:\n\n{{path}}\n\nもう一度ダウンロードしてから読み込んでください。"
+      }
+    },
+    "inUse": "使用中"
+  },
+  "progressSteps": {
+    "download": "モデルをダウンロード中",
+    "diarize": "話者を識別中",
+    "processing": "処理中",
+    "transcribe": "音声をテキストに変換中",
+    "align": "単語タイミングを調整中",
+    "translate": "{{language}} に翻訳中",
+    "normaliseAudio": "音声を正規化中",
+    "preparingAudio": "音声を準備中...",
+    "export": "エクスポート"
+  },
+  "settings": {
+    "dtw": {
+      "description": "Whisper モデルの単語単位のタイミング精度を向上",
+      "title": "Whisper 単語タイミング調整",
+      "supersededByAlignment": "強制アライメントが有効な間は使用されません"
+    },
+    "forcedAlignment": {
+      "title": "強制アライメント",
+      "description": "追加のタイミング処理、317MB、CC BY-NC（非商用）",
+      "translationIncompatible": "翻訳中は利用できません（訳文が音声と一致しないため）",
+      "summary": "強制アライメント"
+    },
+    "cli": {
+      "title": "コマンドラインツール",
+      "install": "インストール",
+      "remove": "削除",
+      "available": "利用可能",
+      "notFound": "未検出",
+      "errorTitle": "コマンドラインツール"
+    },
+    "openFromResolve": {
+      "title": "Resolveから開く"
+    },
+    "openLogsFolder": "ログフォルダを開く",
+    "gpu": {
+      "title": "GPU アクセラレーション"
+    },
+    "reset": {
+      "button": "設定をリセット",
+      "confirm": "すべての設定（文字起こし設定を含む）をリセットしてもよろしいですか？この操作は元に戻せません。",
+      "confirmTitle": "設定をリセット"
+    },
+    "help": "ヘルプ",
+    "support": {
+      "contributeTitle": "AutoSubs に貢献",
+      "contributeDescription": "バグを修正したり、新機能を追加したりできます。",
+      "contributeGuide": "貢献ガイド",
+      "quickStart": "クイックスタート",
+      "supportAutoSubs": "AutoSubs をサポート",
+      "helpDescription": "ガイドを読んだり、フィードバックを送ったりできます。",
+      "reportBug": "不具合を報告",
+      "requestFeature": "機能を提案"
+    },
+    "title": "設定",
+    "uiLanguage": {
+      "title": "アプリの言語"
+    },
+    "speechDetection": {
+      "title": "音声検出",
+      "description": "音声を検出します。聞き取りが不安定ならオフに"
+    }
+  },
+  "speakerEditor": {
+    "colors": {
+      "fill": "塗りつぶし",
+      "outline": "アウトライン"
+    },
+    "name": "名前",
+    "namePlaceholder": "話者名を入力",
+    "outputTrack": "出力トラック",
+    "customColor": "カスタムカラー"
+  },
+  "subtitles": {
+    "addToTimeline": "タイムラインに送信",
+    "empty": {
+      "noSubtitlesAvailable": "文字起こしが完了すると、ここに字幕が表示されます"
+    },
+    "jumpToTimeline": "タイムライン上の地点にジャンプ",
+    "loading": "字幕を読み込み中...",
+    "waitingForSubtitles": "字幕を待機中...",
+    "search": {
+      "clear": "検索をクリア",
+      "caseMatch": "大文字/小文字を区別",
+      "wholeWord": "完全一致",
+      "replaceAll": "すべて置換",
+      "replaceWithPlaceholder": "次に置換..."
+    },
+    "searchAria": "字幕を検索",
+    "searchPlaceholderCount_other": "{{count}} 件の字幕を検索...",
+    "speakers": "話者",
+    "title": "字幕",
+    "unknownSpeaker": "不明な話者",
+    "previousSubtitles": "字幕履歴",
+    "status": {
+      "matches_one": "{{count}} 件一致",
+      "matches_other": "{{count}} 件一致"
+    },
+    "wordMove": {
+      "toPrevious": "最初の単語を上へ · {{shortcut}}",
+      "toNext": "最後の単語を下へ · {{shortcut}}"
+    },
+    "captionActions": {
+      "addAfter": "字幕を追加",
+      "deleteCaption": "削除"
+    },
+    "changeSpeaker": "話者を変更",
+    "timing": {
+      "edit": "タイミングを編集",
+      "start": "開始",
+      "end": "終了",
+      "errors": {
+        "invalid": "00:01:23.450 の形式で入力",
+        "order": "終了は開始より後にしてください",
+        "overlap": "他の字幕と重なっています"
+      },
+      "earlier": "0.1秒早く",
+      "later": "0.1秒遅く",
+      "duration": "長さ"
+    }
+  },
+  "theme": {
+    "appearance": "外観",
+    "light": "ライト",
+    "dark": "ダーク",
+    "system": "システム"
+  },
+  "titlebar": {
+    "subtitleHistory": {
+      "title": "字幕履歴",
+      "searchPlaceholder": "字幕履歴を検索...",
+      "loading": "読み込み中...",
+      "empty": "文字起こしが見つかりません。",
+      "no_results": "結果が見つかりません",
+      "delete_title": "文字起こしを削除しますか？",
+      "delete_description": "履歴から文字起こしが完全に削除されます。この操作は取り消せません。"
+    },
+    "update": {
+      "downloading": "アップデートをダウンロード中",
+      "installing": "アップデートをインストール中",
+      "restarting": "AutoSubs を再起動中",
+      "installUpdateNow": "インストールして再起動",
+      "newVersionAvailable": "アップデートがあります"
+    },
+    "resolve": {
+      "productName": "DaVinci Resolve",
+      "description": "ワークスペーススクリプト連携",
+      "tooltip": {
+        "canGetAudio": "タイムラインから音声を取得し、字幕を送信できます。",
+        "cantConnect": "タイムラインに接続できません",
+        "connected": "接続済み",
+        "openResolve": "Resolve で Workspace → Scripts → AutoSubs を実行してください。"
+      }
+    },
+    "premiere": {
+      "productName": "Premiere Pro",
+      "description": "Adobe拡張機能連携",
+      "tooltip": {
+        "connected": "接続済み",
+        "canGetAudio": "タイムラインから音声を取得し、字幕を送信できます。",
+        "disconnected": "拡張機能が切断されました",
+        "openPremiere": "Premiere Proを開くと自動的に接続されます。"
+      }
+    },
+    "aftereffects": {
+      "productName": "After Effects",
+      "description": "Adobe拡張機能統合",
+      "tooltip": {
+        "connected": "接続済み",
+        "canGetAudio": "コンポジションから音声を取得し、字幕を追加できます。",
+        "disconnected": "拡張機能が切断されました",
+        "openAfterEffects": "After Effectsを開いて自動的に接続します。"
+      }
+    },
+    "status": {
+      "disconnected": "未接続"
+    }
+  },
+  "replaceStrings": {
+    "title": "単語を検索/置換",
+    "find": "検索",
+    "findPlaceholder": "検索するテキスト...",
+    "matchCase": "大文字/小文字を区別",
+    "replaceWith": "置換後",
+    "replacePlaceholder": "置換テキスト...",
+    "occurrencesFound": "{{count}} 件見つかりました",
+    "occurrencePosition": "{{current}} / {{total}}",
+    "noOccurrencesFound": "一致が見つかりません",
+    "replaceCurrent": "現在を置換",
+    "replaceAll": "すべて置換 ({{count}})"
+  },
+  "captions": {
+    "track": {
+      "label": "出力トラック",
+      "placeholder": "トラックを選択",
+      "none": "トラックなし"
+    },
+    "style": {
+      "loading": "テンプレートを読み込み中...",
+      "noTemplates": "テンプレートが見つかりません。",
+      "label": "字幕スタイル",
+      "autosubs": {
+        "name": "AutoSubs キャプション",
+        "description": "単語ごとのアニメーションと使いやすいスタイル設定。",
+        "unavailable": "このプロジェクトのメディアプールにありません。"
+      },
+      "resolve": {
+        "name": "Resolve タイトル",
+        "description": "このプロジェクトのメディアプール内の Text+ タイトル。"
+      },
+      "refresh": "リストを更新",
+      "unavailable": "スタイルが見つかりません"
+    },
+    "speakers": {
+      "label_one": "話者 {{count}} 人",
+      "label_other": "話者 {{count}} 人"
+    },
+    "notConnected": "タイムラインに字幕を送るには DaVinci Resolve に接続してください。",
+    "noSubtitles": "送信する字幕がありません",
+    "chooseTrack": "出力トラックを選択",
+    "errors": {
+      "notConnected": "エディターが接続されていません。テンプレートをカスタマイズするには DaVinci Resolve、Adobe Premiere Pro、または After Effects に接続してください。",
+      "timedOut": "接続がタイムアウトしました。編集ソフトが起動しているか確認して、もう一度お試しください。"
+    },
+    "sentAgain": "送信済み · もう一度送信",
+    "title": "出力設定",
+    "batchStyle": {
+      "applyAll": "タイムラインのスタイルを更新",
+      "updating": "スタイルを更新中...",
+      "success": "字幕クリップ{{count}}件を更新しました",
+      "noMatches": "一致するAutoSubsクリップがありません",
+      "partial": "{{updated}}件更新、{{failed}}件失敗",
+      "failed": "タイムラインのスタイルを更新できませんでした"
+    },
+    "send": {
+      "adding": "送信中...",
+      "placedPartial": "{{total}}件中{{placed}}件の字幕を配置しました",
+      "blockedHint": "一部のキャプションがブロックされました。出力トラックに「Add to New Track」を選択してください。",
+      "skippedHint": "タイムラインの範囲外の字幕はスキップされました。"
+    },
+    "conflict": {
+      "hasConflicts": "このトラックには競合するクリップがあります。字幕が既存のコンテンツと重複する可能性があります。"
+    },
+    "preset": {
+      "new": "新規プリセット",
+      "moreActions": "その他の操作",
+      "preview": "プレビューを生成",
+      "duplicate": "複製",
+      "delete": "削除",
+      "export": "JSONをエクスポート",
+      "copyJson": "JSONをコピー",
+      "copied": "クリップボードにコピーしました",
+      "import": "ファイルをインポート",
+      "paste": "JSONを貼り付け",
+      "phase": {
+        "openingTitle": "Resolve でキャプションを開いています...",
+        "savingTitle": "Resolve から保存しています...",
+        "editingTitle": "Resolve でキャプションを編集",
+        "editingBody": "キャプションはタイムライン上にあり、再生ヘッドが重なっています。インスペクタで調整して再生を確認し、戻って保存してください。",
+        "savingBody": "設定を読み取り、プレビューを作成しています。"
+      },
+      "action": {
+        "cancel": "キャンセル",
+        "save": "プリセットを保存",
+        "saving": "保存中..."
+      },
+      "nameLabel": "プリセット名",
+      "namePlaceholder": "例：太字の黄色、TikTokスタイル",
+      "descriptionLabel": "説明",
+      "descriptionPlaceholder": "このプリセットに関するオプションのメモ",
+      "confirmDeleteTitle": "プリセットを削除しますか？",
+      "confirmDelete": "このプリセットはライブラリから削除されます。組み込みプリセットは影響を受けません。",
+      "confirmDeleteConfirm": "削除",
+      "importTitle": "プリセットJSONを貼り付け",
+      "importPlaceholder": "プリセットファイルの内容をここに貼り付けてください…",
+      "importSubmit": "プリセットをインポート",
+      "errors": {
+        "invalidJson": "有効なプリセットファイルのように見えません。",
+        "captureFailed": "Resolveから字幕設定を読み取れませんでした。",
+        "nameRequired": "名前を入力してください。"
+      },
+      "previewFailed": "プレビューを作成できません",
+      "needsResolve": "DaVinci Resolve を開くと編集できます。",
+      "rendering": "プレビューを作成中...",
+      "editTitle": "スタイルを編集",
+      "createTitle": "新しいスタイル"
+    },
+    "chooseStyle": "スタイルを選択",
+    "speakerCount_one": "話者 {{count}} 人",
+    "speakerCount_other": "話者 {{count}} 人"
+  },
+  "errorDialog": {
+    "addToTimelineFailed": "字幕をタイムラインに追加できませんでした",
+    "clipsBlocked": "出力トラックにキャプションを配置できませんでした。「Add to New Track」を試してください。",
+    "reformatFailed": "再整形に失敗",
+    "translationUnavailable": {
+      "title": "翻訳できませんでした",
+      "message": "翻訳サービスに接続できませんでした。字幕は元の言語のままです。"
+    },
+    "copyLogsAndReport": "ログをコピーして報告",
+    "copied": "クリップボードにコピーしました",
+    "sameLanguageSourceAndTarget": {
+      "title": "元の言語と翻訳先の言語が同じです",
+      "message": "翻訳する前に、元の言語または翻訳先の言語を変更してください。"
+    }
+  },
+  "workspace": {
+    "paneSwitch": {
+      "setup": "設定"
+    },
+    "new": "新規",
+    "editor": {
+      "choose": "エディターを選択",
+      "connect": {
+        "davinciTitle": "ResolveでAutoSubsを開く",
+        "davinciBody": "Workspace › Scripts › AutoSubs を実行してから戻ってください。タイムラインが自動で表示されます。",
+        "premiereTitle": "Premiere Proを開く",
+        "aftereffectsTitle": "After Effectsを開く",
+        "adobeBody": "AutoSubs拡張機能は自動で接続します。タイムラインがここに表示されます。",
+        "notConnected": "未接続",
+        "refresh": "再確認"
+      }
+    },
+    "moreActions": "その他の操作",
+    "rerun": "再実行",
+    "reformatted": "字幕を再フォーマットしました",
+    "undo": "元に戻す",
+    "speakers": {
+      "cueCount_one": "字幕 {{count}} 件",
+      "cueCount_other": "字幕 {{count}} 件",
+      "showOnly": "この話者のみ表示",
+      "showAll": "すべての話者を表示",
+      "only": "{{name}} のみ",
+      "edit": "{{name}} を編集"
+    },
+    "batch": {
+      "addFiles": "ファイルを追加",
+      "remove": "削除",
+      "generateAll": "すべて生成 ({{count}})",
+      "progress": "{{total}} 件中 {{done}} 件完了",
+      "open": "開く",
+      "retry": "再試行",
+      "allFiles": "すべてのファイル",
+      "noSpeakers": "これらのファイルに話者はいません。",
+      "title_one": "{{count}} ファイル",
+      "title_other": "{{count}} ファイル",
+      "exported_one": "{{count}} ファイルを書き出しました",
+      "exported_other": "{{count}} ファイルを書き出しました",
+      "exportAll": "すべて書き出し ({{count}})",
+      "status": {
+        "queued": "待機中",
+        "done": "完了",
+        "failed": "失敗",
+        "cancelled": "キャンセル"
+      },
+      "totalLength": "合計時間"
+    },
+    "scope": {
+      "oneFile": "{{name}} を編集中",
+      "allFiles_one": "{{count}} ファイルを編集中",
+      "allFiles_other": "全 {{count}} ファイルを編集中"
+    },
+    "reformattingFiles": "{{total}} 件中 {{done}} 件を再フォーマット中…"
+  },
+  "format": {
+    "style": {
+      "label": "字幕スタイル",
+      "youtube": "YouTube",
+      "social": "ショート・リール",
+      "broadcast": "放送",
+      "film": "映画・ドラマ",
+      "custom": "カスタム",
+      "reference": "{{name}}風",
+      "adapts": "言語に合わせて調整",
+      "reset": "スタイルに戻す"
+    },
+    "sample": {
+      "restore": "サンプルテキストを元に戻す",
+      "default": "すべての言葉が、ぴったりのタイミングで画面に表示されます。",
+      "placeholder": "あなたの言語で一文を入力",
+      "edit": "サンプルテキストを編集",
+      "more_other": "ほか {{count}} 件の字幕",
+      "page": "字幕 {{n}}/{{count}}",
+      "save": "保存"
+    },
+    "lineLimit": {
+      "label": "行の長さ",
+      "clear": "スタイルの長さを使う"
+    }
+  }
+}

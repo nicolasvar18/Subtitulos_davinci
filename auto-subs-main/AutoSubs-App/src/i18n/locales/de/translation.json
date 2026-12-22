@@ -1,0 +1,865 @@
+{
+  "settings": {
+    "title": "Einstellungen",
+    "gpu": {
+      "title": "GPU-Beschleunigung"
+    },
+    "dtw": {
+      "title": "Whisper-Wortoptimierung",
+      "description": "Genauere Wort-Timings bei Whisper-Modellen",
+      "supersededByAlignment": "Nicht aktiv, solange Erzwungene Ausrichtung läuft"
+    },
+    "forcedAlignment": {
+      "title": "Erzwungene Ausrichtung",
+      "description": "Extra Timing-Durchlauf, 317 MB, CC BY-NC (nicht kommerziell)",
+      "translationIncompatible": "Beim Übersetzen nicht verfügbar, Text passt nicht zum Audio",
+      "summary": "Erzwungene Ausrichtung"
+    },
+    "uiLanguage": {
+      "title": "App-Sprache"
+    },
+    "cli": {
+      "title": "Befehlszeilentool",
+      "install": "Installieren",
+      "remove": "Entfernen",
+      "available": "Verfügbar",
+      "notFound": "Nicht gefunden",
+      "errorTitle": "Befehlszeilentool"
+    },
+    "openFromResolve": {
+      "title": "Aus Resolve öffnen"
+    },
+    "openLogsFolder": "Logs-Ordner öffnen",
+    "preset": {
+      "button": "Einstellungen zurücksetzen",
+      "confirm": "Möchtest du wirklich alle Einstellungen auf Standard zurücksetzen? Das kann nicht rückgängig gemacht werden.",
+      "confirmTitle": "Einstellungen zurücksetzen"
+    },
+    "help": "Hilfe",
+    "support": {
+      "contributeTitle": "Bei AutoSubs mitmachen",
+      "contributeDescription": "Behebe Fehler oder ergänze neue Funktionen.",
+      "contributeGuide": "Beitragsleitfaden",
+      "quickStart": "Schnellstart",
+      "supportAutoSubs": "AutoSubs unterstützen",
+      "helpDescription": "Finde Anleitungen oder teile dein Feedback.",
+      "reportBug": "Fehler melden",
+      "requestFeature": "Funktion vorschlagen"
+    },
+    "speechDetection": {
+      "title": "Spracherkennung",
+      "description": "Überspringt Stille; aus, wenn Wörter fehlen"
+    }
+  },
+  "common": {
+    "close": "Schließen",
+    "cancel": "Abbrechen",
+    "back": "Zurück",
+    "next": "Weiter",
+    "apply": "Anwenden",
+    "add": "Hinzufügen",
+    "done": "Fertig",
+    "delete": "Löschen",
+    "generateSubtitles": "Generieren",
+    "startNewTranscription": "Neue Transkription starten",
+    "refresh": "Verbindung aktualisieren",
+    "edit": "Bearbeiten"
+  },
+  "importExport": {
+    "button": "Exportieren / Importieren",
+    "importTab": "Import",
+    "exportTab": "Export",
+    "dropHere": "Datei hier ablegen oder klicken zum Auswählen",
+    "supportsSrt": "Unterstützt .srt-Dateien",
+    "selected": "Ausgewählt:",
+    "importFile": "Datei importieren",
+    "exportAsSrt": "Als SRT exportieren",
+    "exportAsSrtSpeakers": "Als SRT mit Sprechern",
+    "exportAsSrtColors": "SRT mit Sprecherfarben",
+    "exportAsTxt": "Als TXT exportieren",
+    "exportAsJson": "Als JSON exportieren",
+    "exportFailed": "Exportdatei konnte nicht gespeichert werden.",
+    "fileDialog": {
+      "subtitleFiles": "Untertiteldateien"
+    },
+    "exportFormats": {
+      "srt": {
+        "title": "Untertitel (.srt)",
+        "description": "Untertitel mit Zeitstempeln für Player und Plattformen."
+      },
+      "srtSpeakers": {
+        "title": "SRT mit Sprechern",
+        "description": "Sprechername in jeder Zeile."
+      },
+      "srtColors": {
+        "title": "SRT Sprecherfarben",
+        "description": "Ein Untertitel pro Zeile, in Sprecherfarbe."
+      },
+      "txt": {
+        "title": "Transkript (.txt)",
+        "description": "Reiner Text mit Sprecherlabels für LLMs."
+      },
+      "json": {
+        "title": "JSON-Rohdaten (.json)",
+        "description": "Wortzeiten, Sprecher und Ihre Änderungen."
+      }
+    }
+  },
+  "actionBar": {
+    "model": "Modell",
+    "common": {
+      "auto": "Auto",
+      "off": "Aus"
+    },
+    "mode": {
+      "fileInput": "Datei",
+      "timeline": "Timeline"
+    },
+    "keyTerms": {
+      "title": "Schlüsselbegriffe",
+      "description": "Namen und Begriffe, die oft falsch erkannt werden.",
+      "placeholder": "Z. B. DaVinci Resolve",
+      "remove": "{{term}} entfernen",
+      "savedContext": "Gespeicherter Kontext"
+    },
+    "format": {
+      "removePunctuationTitle": "Interpunktion entfernen",
+      "textCaseTitle": "Groß-/Kleinschreibung",
+      "textCase": {
+        "normal": "Originalschreibweise",
+        "lowercase": "kleinbuchstaben",
+        "uppercase": "GROSSBUCHSTABEN",
+        "titleCase": "Titel-Schreibweise"
+      },
+      "lineCountTitle": "Zeilenanzahl",
+      "textDensity": {
+        "single": "Einzelnes Wort",
+        "less": "Kurz",
+        "standard": "Standard",
+        "more": "Lang",
+        "custom": "Eigene",
+        "shorter": "Kürzere Zeilen",
+        "longer": "Längere Zeilen"
+      },
+      "linesShort_one": "{{count}} Zeile",
+      "linesShort_other": "{{count}} Zeilen"
+    },
+    "censor": {
+      "title": "Wörter zensieren",
+      "wordCount": "{{count}} Wörter",
+      "inputPlaceholder": "Wort zum Zensieren hinzufügen",
+      "lists": "Wortlisten",
+      "customSection": "Benutzerdefinierte Wörter",
+      "listWordCount": "{{count}} Wörter",
+      "styleTitle": "Zensurstil",
+      "styleMiddle": "Mitte (H***o)",
+      "styleWhole": "Ganzes Wort (*****)"
+    },
+    "speakers": {
+      "title": "Sprecher-Labels",
+      "countTitle": "Anzahl der Sprecher",
+      "liteTitle": "Leichteres Sprechermodell",
+      "liteDescription": "Kleinerer Download, weniger genau.",
+      "liteForced": "Wird bei 9 oder mehr Sprechern immer genutzt."
+    },
+    "tracks": {
+      "exportRange": {
+        "entire": "Ganze Timeline",
+        "inout": "In/Out Punkte"
+      },
+      "trackN": "Spur {{n}}",
+      "countSelected": "{{count}} Spuren ausgewählt",
+      "selectedLabel": "{{label}} ausgewählt",
+      "noneSelected": "Keine Spuren ausgewählt",
+      "selectAll": "Alle auswählen",
+      "clearAll": "Alle entfernen",
+      "noneFound": "Keine Audiospuren gefunden.",
+      "createTrack": "Keine Timeline gefunden",
+      "refresh": "Spuren aktualisieren"
+    },
+    "fileDrop": {
+      "aria": "Audio-Datei hier ablegen oder klicken zum Auswählen",
+      "prompt": "Ablegen oder klicken",
+      "supports": "Die meisten Formate",
+      "ready_one": "{{count}} Datei bereit",
+      "ready_other": "{{count}} Dateien bereit"
+    },
+    "fileDialog": {
+      "mediaFiles": "Mediendateien (ffmpeg-unterstützt)"
+    },
+    "language": {
+      "title": "Sprache",
+      "source": "Quelle",
+      "translate": "Übersetzen",
+      "searchSourcePlaceholder": "Sprachen suchen...",
+      "searchTargetPlaceholder": "Zielsprachen suchen...",
+      "noLanguageFound": "Keine Sprache gefunden.",
+      "notListedHint": "Omni-ASR unterstützt über 1600 Sprachen.",
+      "useOmniAsr": "Auto mit Omni-ASR verwenden",
+      "nativeTranslation": "Modell-eigene Übersetzung",
+      "googleTranslation": "Google Translate"
+    },
+    "rows": {
+      "format": "Format"
+    },
+    "advanced": {
+      "title": "Erweiterte Optionen"
+    },
+    "density": {
+      "characters": "Zeichen",
+      "words": "Wörter",
+      "charsShort": "{{count}} Zeichen",
+      "charsUnit": "Zeichen",
+      "wordsUnit": "Wörter",
+      "unit": "Einheit",
+      "wordsShort_one": "{{count}} Wort",
+      "wordsShort_other": "{{count}} Wörter"
+    },
+    "timing": {
+      "title": "Timing",
+      "readingSpeed": "Lesegeschwindigkeit",
+      "readingSpeedHint": "Zeichen pro Sekunde; 0 ist aus",
+      "minDuration": "Mindestdauer",
+      "minDurationHint": "Kürzeste Zeit, die ein Untertitel zu sehen ist",
+      "maxDuration": "Höchstdauer",
+      "maxDurationHint": "Längere Sprache wird auf mehr Untertitel verteilt",
+      "gap": "Untertitelabstand",
+      "gapHint": "Damit der Wechsel zum nächsten Untertitel sichtbar ist",
+      "cpsUnit": "Z./s",
+      "secondsUnit": "s",
+      "decrease": "Verringern",
+      "increase": "Erhöhen"
+    }
+  },
+  "speakerEditor": {
+    "name": "Name",
+    "namePlaceholder": "Sprechernamen eingeben",
+    "outputTrack": "Ausgabespur",
+    "colors": {
+      "fill": "Füllung",
+      "outline": "Kontur"
+    },
+    "customColor": "Eigene Farbe"
+  },
+  "modelStatus": {
+    "cached": "Im Cache",
+    "storage": "Speicher:",
+    "ram": "RAM:",
+    "accuracy": "Genauigkeit",
+    "downloadProgress": "{{progress}}%",
+    "speed": "Tempo",
+    "ramShort": "{{size}} RAM",
+    "downloadShort": "{{size}} Download"
+  },
+  "models": {
+    "searchPlaceholder": "Modelle suchen...",
+    "noResults": "Keine Modelle gefunden.",
+    "filters": {
+      "accuracy": "Genauigkeit",
+      "recommended": "Empfohlen",
+      "search": "Suche",
+      "speed": "Tempo",
+      "filter": "Filter",
+      "onDevice": "Auf diesem Gerät",
+      "allModels": "Alle Modelle",
+      "incompatible": "Sprache in Einrichtung ändern",
+      "currentLanguage": "Aktuelle Sprache",
+      "orderLabel": "Sortierung: {{order}}"
+    },
+    "englishOnly": {
+      "title": "Nur-Englisch-Modelle",
+      "description": "Spezialisierte englische Modelle mit höherer Genauigkeit anzeigen."
+    },
+    "manage": {
+      "title": "Heruntergeladene Modelle verwalten",
+      "supportingModels": "Zusatzmodelle",
+      "empty": "Keine heruntergeladenen Modelle gefunden",
+      "deleteModel": "Modell löschen",
+      "confirmTitle": "Bist du sicher?",
+      "confirmBody": "Dadurch wird das Modell {{model}} von deinem Gerät gelöscht. Wenn du es später verwendest, muss es erneut heruntergeladen werden.",
+      "unused": "Ungenutzt",
+      "downloadModel": "{{model}} herunterladen",
+      "downloadFailed": "Modelldownload fehlgeschlagen"
+    },
+    "diarize": {
+      "label": "Leichteres Sprechermodell",
+      "description": "Sprecherkennzeichnungs-Bundle",
+      "details": "Wird für Sprecherdiarisierung und Kennzeichnung verwendet.",
+      "badge": "Sprecher-Labels",
+      "legacyNote": "Wird genutzt, wenn aktiviert, oder bei 9+ Sprechern."
+    },
+    "diarizeSortformer": {
+      "label": "Sprechererkennung",
+      "description": "Sprecherkennzeichnungs-Bundle",
+      "details": "Wird für Sprecherdiarisierung und Kennzeichnung verwendet.",
+      "badge": "Sprecher-Labels",
+      "licenseSummary": "OpenMDW 1.1 · Kommerzielle Nutzung erlaubt",
+      "attribution": "NVIDIA Nemotron-3-Diarization · ONNX von altunenes"
+    },
+    "aligner": {
+      "label": "MMS-Modell für erzwungene Ausrichtung",
+      "description": "Bundle für akustische Wort-Timings",
+      "details": "Optionales Modell, das Transkriptwörter an der Originalsprache ausrichtet.",
+      "badge": "Wort-Timing",
+      "licenseRestriction": "CC BY-NC 4.0 · Nichtkommerziell",
+      "attribution": "Meta MMS-Modell · Upstream-Konvertierung durch MahmoudAshraf · ONNX-Konvertierung durch onnx-community",
+      "repository": "Modell-Repository",
+      "licenseLink": "Modelllizenz"
+    },
+    "tiny": {
+      "label": "Whisper Tiny",
+      "description": "Ultraschnell",
+      "details": "Schnellste Transkription mit minimalem Speicherbedarf. Ideal für schnelle Entwürfe.",
+      "badge": "Mehrsprachig"
+    },
+    "tiny_en": {
+      "label": "Whisper Tiny",
+      "description": "Ultraschnell",
+      "details": "Schnellste englische Transkription mit minimalem Speicherbedarf. Ideal für Entwürfe.",
+      "badge": "Englisch"
+    },
+    "base": {
+      "label": "Whisper Base",
+      "description": "Schnell",
+      "details": "Zuverlässige Transkription mit geringem Speicherbedarf.",
+      "badge": "Mehrsprachig"
+    },
+    "base_en": {
+      "label": "Whisper Base",
+      "description": "Schnell",
+      "details": "Zuverlässige englische Transkription mit geringem Speicherbedarf.",
+      "badge": "Englisch"
+    },
+    "small": {
+      "label": "Whisper Small",
+      "description": "Ausgewogen",
+      "details": "Ausgewogenes Verhältnis von Geschwindigkeit und Genauigkeit bei moderatem Speicherbedarf.",
+      "badge": "Mehrsprachig"
+    },
+    "small_en": {
+      "label": "Whisper Small",
+      "description": "Ausgewogen",
+      "details": "Ausgewogenes Verhältnis von Geschwindigkeit und englischer Genauigkeit bei moderatem Speicherbedarf.",
+      "badge": "Englisch"
+    },
+    "medium": {
+      "label": "Whisper Medium",
+      "description": "Genau",
+      "details": "Hohe Genauigkeit bei moderater Geschwindigkeit. Gut für schwieriges Audio.",
+      "badge": "Mehrsprachig"
+    },
+    "medium_en": {
+      "label": "Whisper Medium",
+      "description": "Genau",
+      "details": "Hohe englische Genauigkeit bei moderater Geschwindigkeit.",
+      "badge": "Englisch"
+    },
+    "large_v3_turbo": {
+      "label": "Whisper Large Turbo",
+      "description": "Schnell & genau",
+      "details": "Sehr gute Genauigkeit mit höherer Geschwindigkeit als das Large-Modell und moderatem Speicherbedarf.",
+      "badge": "Mehrsprachig"
+    },
+    "large_v3": {
+      "label": "Whisper Large",
+      "description": "Höchste Genauigkeit",
+      "details": "Höchste Genauigkeit für komplexes Audio, aber langsamer und mit hohem Speicherbedarf.",
+      "badge": "Mehrsprachig"
+    },
+    "parakeet": {
+      "label": "Parakeet",
+      "description": "Schnell & genau",
+      "details": "Hervorragende Genauigkeit und Geschwindigkeit für europäische Sprachen.",
+      "badge": "Europäisch"
+    },
+    "moonshine_tiny": {
+      "label": "Moonshine Tiny",
+      "description": "Ultraschnell",
+      "details": "Extrem schnelle englische Transkription auf dem Gerät mit minimalen Ressourcen. Ideal für Echtzeitnutzung.",
+      "badge": "Englisch"
+    },
+    "moonshine_tiny_ar": {
+      "label": "Moonshine Tiny",
+      "description": "Ultraschnell",
+      "details": "Schnelle arabische Transkription auf dem Gerät mit minimalen Ressourcen.",
+      "badge": "Arabisch"
+    },
+    "moonshine_tiny_zh": {
+      "label": "Moonshine Tiny",
+      "description": "Ultraschnell",
+      "details": "Schnelle chinesische Transkription auf dem Gerät mit minimalen Ressourcen.",
+      "badge": "Chinesisch"
+    },
+    "moonshine_tiny_ja": {
+      "label": "Moonshine Tiny",
+      "description": "Ultraschnell",
+      "details": "Schnelle japanische Transkription auf dem Gerät mit minimalen Ressourcen.",
+      "badge": "Japanisch"
+    },
+    "moonshine_tiny_ko": {
+      "label": "Moonshine Tiny",
+      "description": "Ultraschnell",
+      "details": "Schnelle koreanische Transkription auf dem Gerät mit minimalen Ressourcen.",
+      "badge": "Koreanisch"
+    },
+    "moonshine_tiny_uk": {
+      "label": "Moonshine Tiny",
+      "description": "Ultraschnell",
+      "details": "Schnelle ukrainische Transkription auf dem Gerät mit minimalen Ressourcen.",
+      "badge": "Ukrainisch"
+    },
+    "moonshine_tiny_vi": {
+      "label": "Moonshine Tiny",
+      "description": "Ultraschnell",
+      "details": "Schnelle vietnamesische Transkription auf dem Gerät mit minimalen Ressourcen.",
+      "badge": "Vietnamesisch"
+    },
+    "moonshine_base": {
+      "label": "Moonshine Base",
+      "description": "Schnell & genau",
+      "details": "Schnelle englische Transkription auf dem Gerät mit besserer Genauigkeit als Moonshine Tiny.",
+      "badge": "Englisch"
+    },
+    "moonshine_base_es": {
+      "label": "Moonshine Base",
+      "description": "Schnell & genau",
+      "details": "Schnelle spanische Transkription auf dem Gerät mit guter Genauigkeit.",
+      "badge": "Spanisch"
+    },
+    "sense_voice": {
+      "label": "SenseVoice",
+      "description": "Mehrsprachig (Asiatisch)",
+      "details": "Hohe Genauigkeit für Chinesisch, Englisch, Japanisch, Koreanisch und Kantonesisch.",
+      "badge": "Mehrsprachig"
+    },
+    "canary": {
+      "label": "Canary",
+      "description": "Mehrsprachig (Europäisch)",
+      "details": "Versteht Kontext, unterstützt Übersetzung, 25 Sprachen.",
+      "badge": "Europäisch"
+    },
+    "cohere": {
+      "label": "Cohere",
+      "description": "Mehrsprachig (Groß)",
+      "details": "Großes mehrsprachiges Transkriptionsmodell von Cohere.",
+      "badge": "Mehrsprachig"
+    },
+    "cohere_2_nano": {
+      "label": "Cohere 2 Nano",
+      "description": "Mehrsprachig (Schnell)",
+      "details": "Kleineres Cohere Transcribe 2.0 mit Spracherkennung, 14 Sprachen.",
+      "badge": "Mehrsprachig"
+    },
+    "cohere_2": {
+      "label": "Cohere 2",
+      "description": "Mehrsprachig (Groß)",
+      "details": "Cohere Transcribe 2.0 mit Spracherkennung, 14 Sprachen.",
+      "badge": "Mehrsprachig"
+    },
+    "gigaam_v3": {
+      "label": "GigaAM v3",
+      "description": "Am besten für Russisch",
+      "details": "Trainiert mit 700.000 Stunden russischer Sprache, mit Zeichensetzung und Textnormalisierung. Die genaueste Option für Russisch.",
+      "badge": "Russisch"
+    },
+    "gigaam_multilingual": {
+      "label": "GigaAM Multilingual",
+      "description": "Zentralasiatisch & Russisch",
+      "details": "Beste offene Qualität für Kasachisch, Kirgisisch und Usbekisch, stark auch bei Russisch. Gibt Kleinbuchstaben ohne Zeichensetzung aus.",
+      "badge": "Mehrsprachig"
+    },
+    "gigaam_v4_ctc": {
+      "label": "GigaAM v4",
+      "description": "Russisch und Englisch",
+      "details": "Setzt Satzzeichen, Großbuchstaben und formatiert Zahlen.",
+      "badge": "Russisch und Englisch"
+    },
+    "omni_asr_1b_ctc": {
+      "label": "Omni-ASR",
+      "description": "On-device Multilingual",
+      "details": "Larger and more accurate multilingual model for 1600+ languages. Outputs lowercase text without punctuation or capitalization.",
+      "badge": "Multilingual"
+    },
+    "bestPick": "Beste Wahl",
+    "orukeet": {
+      "label": "Orukeet",
+      "description": "Lokal, 25 europäische Sprachen",
+      "details": "Schneller und genauer als Parakeet. CC BY-SA 4.0.",
+      "badge": "CC BY-SA 4.0"
+    },
+    "imported": {
+      "importButton": "Modelldatei importieren…",
+      "groupTitle": "Importiert",
+      "builtInTitle": "Integriert",
+      "badge": "Importiert",
+      "englishBadge": "Englisch",
+      "details": "Importierte Whisper-Datei, genutzt an ihrem Speicherort.",
+      "fileFilter": "Whisper-Modell (GGML)",
+      "nameTitle": "Modell benennen",
+      "nameLabel": "Modellname",
+      "nameHint": "Leer lassen, um es {{name}} zu nennen.",
+      "noWordTiming": "{{feature}} ist hier aus.",
+      "confirm": "Importieren",
+      "rename": "Umbenennen",
+      "remove": "Entfernen",
+      "removeConfirmTitle": "Modell entfernen?",
+      "removeConfirmBody": "{{model}} wird aus AutoSubs entfernt. Die Datei bleibt auf deinem Computer:\n\n{{path}}",
+      "errors": {
+        "title": "Datei nicht nutzbar",
+        "missingTitle": "Modell nicht gefunden",
+        "notFound": "Die Modelldatei wurde verschoben oder gelöscht:\n\n{{path}}\n\nImportiere sie erneut von ihrem neuen Ort.",
+        "notGgml": "Das ist keine whisper.cpp-Modelldatei. Wähle die Datei mit einem Namen wie ggml-model.bin, nicht model.bin oder pytorch_model.bin.",
+        "unreadable": "AutoSubs konnte diese Datei nicht lesen:\n\n{{path}}\n\nPrüfe, ob du sie öffnen darfst.",
+        "incomplete": "Diese Modelldatei ist unvollständig oder beschädigt, oft weil ein Download abgebrochen ist:\n\n{{path}}\n\nLade sie erneut herunter und importiere sie dann."
+      }
+    },
+    "inUse": "In Verwendung"
+  },
+  "completion": {
+    "noSpeechDetected": "Keine Sprache erkannt. Die Audiodatei enthält möglicherweise keine erkennbare Sprache."
+  },
+  "progressSteps": {
+    "download": "Modell wird geladen",
+    "diarize": "Sprecher werden identifiziert",
+    "transcribe": "Sprache zu Text",
+    "align": "Wortzeiten werden ausgerichtet",
+    "translate": "Übersetze nach {{language}}",
+    "normaliseAudio": "Audio wird normalisiert",
+    "preparingAudio": "Audio wird vorbereitet...",
+    "processing": "Verarbeite",
+    "export": "Export"
+  },
+  "subtitles": {
+    "title": "Untertitel",
+    "speakers": "Sprecher",
+    "waitingForSubtitles": "Warte auf Untertitel...",
+    "searchPlaceholderCount_one": "{{count}} Untertitel durchsuchen...",
+    "searchPlaceholderCount_other": "{{count}} Untertitel durchsuchen...",
+    "searchAria": "Untertitel durchsuchen",
+    "search": {
+      "clear": "Suche leeren",
+      "caseMatch": "Groß-/Kleinschreibung beachten",
+      "wholeWord": "Ganzes Wort",
+      "replaceAll": "Alle ersetzen",
+      "replaceWithPlaceholder": "Ersetzen durch..."
+    },
+    "addToTimeline": "Zur Timeline senden",
+    "loading": "Untertitel werden geladen...",
+    "jumpToTimeline": "Zu diesem Punkt in der Timeline springen",
+    "unknownSpeaker": "Unbekannter Sprecher",
+    "previousSubtitles": "Untertitelverlauf",
+    "empty": {
+      "noSubtitlesAvailable": "Deine Untertitel werden hier angezeigt, sobald die Transkription abgeschlossen ist"
+    },
+    "status": {
+      "matches_one": "{{count}} Treffer",
+      "matches_other": "{{count}} Treffer"
+    },
+    "wordMove": {
+      "toPrevious": "Erstes Wort nach oben · {{shortcut}}",
+      "toNext": "Letztes Wort nach unten · {{shortcut}}"
+    },
+    "captionActions": {
+      "addAfter": "Untertitel hinzufügen",
+      "deleteCaption": "Löschen"
+    },
+    "changeSpeaker": "Sprecher ändern",
+    "timing": {
+      "edit": "Timing bearbeiten",
+      "start": "Start",
+      "end": "Ende",
+      "errors": {
+        "invalid": "Zeit z. B. als 00:01:23.450",
+        "order": "Ende muss nach dem Start liegen",
+        "overlap": "Überschneidet andere Untertitel"
+      },
+      "earlier": "0,1 s früher",
+      "later": "0,1 s später",
+      "duration": "Dauer"
+    }
+  },
+  "gettingStarted": {
+    "title": "Willkommen bei AutoSubs",
+    "description": "Wähle deine Sprache. Sie wird für die Oberfläche (falls verfügbar) und die Transkription verwendet.",
+    "selectLanguage": "Sprache auswählen",
+    "searchLanguage": "Sprachen suchen...",
+    "noLanguageFound": "Keine Sprache gefunden.",
+    "resolveNote": {
+      "openResolve": "Öffne DaVinci Resolve und gehe zu:",
+      "workspace": "Workspace (oberes Menü)",
+      "scripts": "Scripts",
+      "autosubs": "AutoSubs"
+    },
+    "continue": "Los geht's"
+  },
+  "titlebar": {
+    "subtitleHistory": {
+      "title": "Untertitelverlauf",
+      "searchPlaceholder": "Untertitelverlauf durchsuchen...",
+      "loading": "Lädt...",
+      "empty": "Keine Transkripte gefunden.",
+      "no_results": "Keine Ergebnisse gefunden",
+      "delete_title": "Transkript löschen?",
+      "delete_description": "Dies wird das Transkript dauerhaft aus deiner Historie entfernen. Diese Aktion kann nicht rückgängig gemacht werden."
+    },
+    "status": {
+      "disconnected": "Getrennt"
+    },
+    "update": {
+      "downloading": "Update wird heruntergeladen",
+      "installing": "Update wird installiert",
+      "restarting": "AutoSubs wird neu gestartet",
+      "installUpdateNow": "Installieren und neu starten",
+      "newVersionAvailable": "Update verfügbar"
+    },
+    "resolve": {
+      "productName": "DaVinci Resolve",
+      "description": "Workspace-Skripte-Integration",
+      "tooltip": {
+        "connected": "Verbunden",
+        "canGetAudio": "Du kannst Audio aus der Timeline holen und Untertitel wieder hinzufügen.",
+        "cantConnect": "Keine Verbindung zur Timeline möglich",
+        "openResolve": "Resolve öffnen, dann Workspace → Scripts → AutoSubs starten."
+      }
+    },
+    "premiere": {
+      "productName": "Premiere Pro",
+      "description": "Adobe-Erweiterungs-Integration",
+      "tooltip": {
+        "connected": "Verbunden",
+        "canGetAudio": "Sie können Audio von der Timeline abrufen und Untertitel hinzufügen.",
+        "disconnected": "Erweiterung getrennt",
+        "openPremiere": "Premiere Pro öffnen, um automatisch eine Verbindung herzustellen."
+      }
+    },
+    "aftereffects": {
+      "productName": "After Effects",
+      "description": "Adobe-Erweiterungs-Integration",
+      "tooltip": {
+        "connected": "Verbunden",
+        "canGetAudio": "Sie können Audio aus der Komposition abrufen und Untertitel hinzufügen.",
+        "disconnected": "Erweiterung getrennt",
+        "openAfterEffects": "Öffnen Sie After Effects, um automatisch zu verbinden."
+      }
+    }
+  },
+  "theme": {
+    "appearance": "Darstellung",
+    "light": "Hell",
+    "dark": "Dunkel",
+    "system": "System"
+  },
+  "replaceStrings": {
+    "title": "Wörter suchen/ersetzen",
+    "find": "Suchen",
+    "findPlaceholder": "Zu suchender Text...",
+    "matchCase": "Groß-/Kleinschreibung beachten",
+    "replaceWith": "Ersetzen durch",
+    "replacePlaceholder": "Ersatztext...",
+    "occurrencesFound": "{{count}} Treffer gefunden",
+    "occurrencePosition": "{{current}} von {{total}}",
+    "noOccurrencesFound": "Keine Treffer gefunden",
+    "replaceCurrent": "Aktuellen ersetzen",
+    "replaceAll": "Alle ersetzen ({{count}})"
+  },
+  "captions": {
+    "track": {
+      "label": "Ausgabespur",
+      "placeholder": "Spur wählen",
+      "none": "Keine Spur"
+    },
+    "style": {
+      "loading": "Vorlagen werden geladen...",
+      "noTemplates": "Keine Vorlagen gefunden.",
+      "label": "Untertitel-Stil",
+      "autosubs": {
+        "name": "AutoSubs Untertitel",
+        "description": "Wort für Wort animiert, mit einfachen Styling-Reglern.",
+        "unavailable": "Nicht im Medienpool dieses Projekts."
+      },
+      "resolve": {
+        "name": "Resolve Titel",
+        "description": "Ein Text+ Titel aus dem Medienpool dieses Projekts."
+      },
+      "refresh": "Liste aktualisieren",
+      "unavailable": "Stil nicht verfügbar"
+    },
+    "speakers": {
+      "label_one": "{{count}} Sprecher",
+      "label_other": "{{count}} Sprecher"
+    },
+    "notConnected": "Verbinde DaVinci Resolve, um Untertitel an eine Timeline zu senden.",
+    "noSubtitles": "Keine Untertitel zum Senden",
+    "chooseTrack": "Ausgabespur wählen",
+    "errors": {
+      "notConnected": "Kein Editor verbunden. Verbinde DaVinci Resolve, Adobe Premiere Pro oder After Effects, um Vorlagen anzupassen.",
+      "timedOut": "Zeitüberschreitung. Stelle sicher, dass deine Schnittsoftware läuft, und versuche es erneut."
+    },
+    "sentAgain": "Gesendet · Erneut senden",
+    "title": "Ausgabe-Einstellungen",
+    "batchStyle": {
+      "applyAll": "Timeline-Stile ändern",
+      "updating": "Stile werden aktualisiert...",
+      "success": "{{count}} Untertitelclips aktualisiert",
+      "noMatches": "Keine passenden AutoSubs-Clips gefunden",
+      "partial": "{{updated}} aktualisiert, {{failed}} fehlgeschlagen",
+      "failed": "Timeline-Stile konnten nicht geändert werden"
+    },
+    "send": {
+      "adding": "Wird gesendet...",
+      "placedPartial": "{{placed}} von {{total}} Untertiteln platziert",
+      "blockedHint": "Einige Untertitel wurden blockiert. 'Add to New Track' als Ausgabespur wählen.",
+      "skippedHint": "Einige Untertitel liegen außerhalb der Timeline und wurden übersprungen."
+    },
+    "conflict": {
+      "hasConflicts": "Diese Spur hat konfliktierende Clips. Untertitel könnten mit vorhandenem Inhalt überlappen."
+    },
+    "preset": {
+      "new": "Neue Voreinstellung",
+      "moreActions": "Weitere Aktionen",
+      "preview": "Vorschau erstellen",
+      "duplicate": "Duplizieren",
+      "delete": "Löschen",
+      "export": "JSON exportieren",
+      "copyJson": "JSON kopieren",
+      "copied": "In die Zwischenablage kopiert",
+      "import": "Datei importieren",
+      "paste": "JSON einfügen",
+      "phase": {
+        "openingTitle": "Untertitel wird in Resolve geöffnet...",
+        "savingTitle": "Wird aus Resolve gespeichert...",
+        "editingTitle": "Untertitel in Resolve bearbeiten",
+        "editingBody": "Der Untertitel liegt in deiner Timeline, der Abspielkopf steht darauf. Ändere ihn im Inspektor und sieh ihn dir an, dann komm zurück und speichere.",
+        "savingBody": "Einstellungen werden gelesen und die Vorschau erstellt."
+      },
+      "action": {
+        "cancel": "Abbrechen",
+        "save": "Voreinstellung speichern",
+        "saving": "Speichern..."
+      },
+      "nameLabel": "Name der Voreinstellung",
+      "namePlaceholder": "z.B. Fett Gelb, TikTok-Stil",
+      "descriptionLabel": "Beschreibung",
+      "descriptionPlaceholder": "Optionale Notiz zu dieser Voreinstellung",
+      "confirmDeleteTitle": "Voreinstellung löschen?",
+      "confirmDelete": "Diese Voreinstellung wird aus deiner Bibliothek entfernt. Integrierte Voreinstellungen sind nicht betroffen.",
+      "confirmDeleteConfirm": "Löschen",
+      "importTitle": "Voreinstellungs-JSON einfügen",
+      "importPlaceholder": "Füge den Inhalt einer Voreinstellungsdatei hier ein…",
+      "importSubmit": "Voreinstellung importieren",
+      "errors": {
+        "invalidJson": "Das sieht nicht nach einer gültigen Voreinstellungsdatei aus.",
+        "captureFailed": "Untertitel-Einstellungen konnten nicht aus Resolve gelesen werden.",
+        "nameRequired": "Bitte gib einen Namen ein."
+      },
+      "previewFailed": "Vorschau fehlgeschlagen",
+      "needsResolve": "Öffne DaVinci Resolve, um Stile zu bearbeiten.",
+      "rendering": "Vorschau wird erstellt...",
+      "editTitle": "Stil bearbeiten",
+      "createTitle": "Neuer Untertitelstil"
+    },
+    "chooseStyle": "Untertitelstil wählen",
+    "speakerCount_one": "{{count}} Sprecher",
+    "speakerCount_other": "{{count}} Sprecher"
+  },
+  "errorDialog": {
+    "addToTimelineFailed": "Untertitel konnten nicht zur Timeline hinzugefügt werden",
+    "clipsBlocked": "Untertitel konnten nicht auf der Ausgabespur platziert werden. 'Add to New Track' wählen.",
+    "reformatFailed": "Formatfehler",
+    "translationUnavailable": {
+      "title": "Übersetzung nicht möglich",
+      "message": "Der Übersetzungsdienst war nicht erreichbar. Die Untertitel bleiben in der Originalsprache."
+    },
+    "copyLogsAndReport": "Logs kopieren & melden",
+    "copied": "Logs kopiert!",
+    "sameLanguageSourceAndTarget": {
+      "title": "Quell- und Zielsprache sind gleich",
+      "message": "Bitte wähle vor dem Übersetzen eine andere Quell- oder Zielsprache."
+    }
+  },
+  "workspace": {
+    "paneSwitch": {
+      "setup": "Einrichtung"
+    },
+    "new": "Neu",
+    "editor": {
+      "choose": "Editor auswählen",
+      "connect": {
+        "davinciTitle": "Öffne AutoSubs in Resolve",
+        "davinciBody": "Workspace › Scripts › AutoSubs, dann zurück hierher. Deine Timeline erscheint von selbst.",
+        "premiereTitle": "Öffne Premiere Pro",
+        "aftereffectsTitle": "Öffne After Effects",
+        "adobeBody": "Die AutoSubs-Erweiterung verbindet sich von selbst. Deine Timeline erscheint dann hier.",
+        "notConnected": "Nicht verbunden",
+        "refresh": "Erneut prüfen"
+      }
+    },
+    "moreActions": "Weitere Aktionen",
+    "rerun": "Erneut",
+    "reformatted": "Untertitel neu formatiert",
+    "undo": "Rückgängig",
+    "speakers": {
+      "cueCount_one": "{{count}} Untertitel",
+      "cueCount_other": "{{count}} Untertitel",
+      "showOnly": "Nur diese Person zeigen",
+      "showAll": "Alle Sprecher zeigen",
+      "only": "Nur {{name}}",
+      "edit": "{{name}} bearbeiten"
+    },
+    "batch": {
+      "addFiles": "Dateien hinzufügen",
+      "remove": "Entfernen",
+      "generateAll": "Alle erstellen ({{count}})",
+      "progress": "{{done}} von {{total}} fertig",
+      "open": "Öffnen",
+      "retry": "Wiederholen",
+      "allFiles": "Alle Dateien",
+      "noSpeakers": "Keine Sprecher in diesen Dateien.",
+      "title_one": "{{count}} Datei",
+      "title_other": "{{count}} Dateien",
+      "exported_one": "{{count}} Datei exportiert",
+      "exported_other": "{{count}} Dateien exportiert",
+      "exportAll": "Alle exportieren ({{count}})",
+      "status": {
+        "queued": "Wartet",
+        "done": "Fertig",
+        "failed": "Fehlgeschlagen",
+        "cancelled": "Abgebrochen"
+      },
+      "totalLength": "Gesamtlänge"
+    },
+    "scope": {
+      "oneFile": "Bearbeitet {{name}}",
+      "allFiles_one": "Bearbeitet {{count}} Datei",
+      "allFiles_other": "Bearbeitet alle {{count}} Dateien"
+    },
+    "reformattingFiles": "Formatiere {{done}} von {{total}}…"
+  },
+  "format": {
+    "style": {
+      "label": "Untertitelstil",
+      "youtube": "YouTube",
+      "social": "Shorts & Reels",
+      "broadcast": "Rundfunk",
+      "film": "Film & TV",
+      "custom": "Eigene",
+      "reference": "{{name}}-Stil",
+      "adapts": "Passt sich der Sprache an",
+      "reset": "Auf Stil zurücksetzen"
+    },
+    "sample": {
+      "restore": "Beispieltext zurücksetzen",
+      "default": "Jedes Wort erscheint genau im richtigen Moment, ohne Verzögerung.",
+      "placeholder": "Tippe eine Zeile in deiner Sprache",
+      "edit": "Beispieltext bearbeiten",
+      "more_one": "+{{count}} weiterer Untertitel",
+      "more_other": "+{{count}} weitere Untertitel",
+      "page": "Untertitel {{n}} von {{count}}",
+      "save": "Speichern"
+    },
+    "lineLimit": {
+      "label": "Zeilenlänge",
+      "clear": "Länge des Stils nutzen"
+    }
+  }
+}
