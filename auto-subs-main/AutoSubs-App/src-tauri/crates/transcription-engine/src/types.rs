@@ -160,6 +160,25 @@ pub struct Segment {
     pub words: Option<Vec<WordTimestamp>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speaker_id: Option<String>,
+    /// How this text was recognised. Only the automatic model fills it in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asr: Option<SegmentAsr>,
+}
+
+/// Which engine wrote a segment, in which language, how sure it was, and what a
+/// person should check. `reason` and `review` hold stable codes, listed in
+/// `docs/local-subtitles-design.md`; the interface translates them.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
+pub struct SegmentAsr {
+    pub engine: String,
+    pub language: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language_confidence: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f32>,
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub review: Vec<String>,
 }
 
 pub use diarize::SpeechSegment;

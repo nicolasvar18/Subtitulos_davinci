@@ -50,6 +50,22 @@ export interface Subtitle {
     text: string;
     words: Array<Word>;
     speaker_id?: string;
+    /** How the text was recognised. Only the automatic model reports it. */
+    asr?: SegmentAsr;
+}
+
+/**
+ * Which engine wrote a caption, in which language, how sure it was, and what to
+ * check. `reason` and `review` are stable codes listed in
+ * docs/local-subtitles-design.md; the interface translates them.
+ */
+export interface SegmentAsr {
+    engine: string;
+    language: string;
+    language_confidence?: number;
+    confidence?: number;
+    reason: string;
+    review?: string[];
 }
 
 /**

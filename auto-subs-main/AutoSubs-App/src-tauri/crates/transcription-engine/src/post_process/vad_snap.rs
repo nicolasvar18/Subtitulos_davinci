@@ -204,6 +204,7 @@ mod tests {
         let start = words.first().map(|w| w.start).unwrap_or(0.0);
         let end = words.last().map(|w| w.end).unwrap_or(0.0);
         Segment {
+            asr: None,
             start,
             end,
             text: words

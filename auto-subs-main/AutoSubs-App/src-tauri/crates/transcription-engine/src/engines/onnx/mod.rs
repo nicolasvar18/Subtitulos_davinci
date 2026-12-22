@@ -160,6 +160,7 @@ pub async fn run_onnx_pipeline<E: OnnxEngine>(
         };
 
         let segment = Segment {
+            asr: None,
             speaker_id: speech_segment.speaker_id.map(str::to_owned),
             start: segment_start,
             end: segment_end,

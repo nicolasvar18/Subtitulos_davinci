@@ -565,6 +565,7 @@ pub async fn run_transcription_pipeline(
             total_chars += text.len();
 
             let segment = Segment {
+                asr: None,
                 speaker_id,
                 start: seg_start,
                 end: seg_end,

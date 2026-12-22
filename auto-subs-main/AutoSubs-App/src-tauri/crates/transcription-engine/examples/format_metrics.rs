@@ -50,6 +50,7 @@ fn load(path: &str) -> (String, Vec<Segment>) {
         .expect("originalSegments")
         .iter()
         .map(|s| Segment {
+            asr: None,
             start: s["start"].as_f64().unwrap_or(0.0),
             end: s["end"].as_f64().unwrap_or(0.0),
             text: s["text"].as_str().unwrap_or("").to_string(),

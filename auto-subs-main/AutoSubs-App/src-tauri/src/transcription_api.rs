@@ -786,6 +786,7 @@ fn wd_to_app_segment(seg: &WDSegment) -> Segment {
         end: seg.end,
         text: seg.text.clone(),
         words,
+        asr: seg.asr.clone(),
     }
 }
 
@@ -905,6 +906,7 @@ pub async fn reformat_subtitles(
                 text: seg.text.clone(),
                 words,
                 speaker_id: seg.speaker_id.clone(),
+                asr: seg.asr.clone(),
             }
         })
         .collect();
@@ -985,6 +987,7 @@ pub async fn reformat_subtitles(
                 text: seg.text.clone(),
                 words,
                 speaker_id: seg.speaker_id.clone(),
+                asr: seg.asr.clone(),
             }
         })
         .collect();

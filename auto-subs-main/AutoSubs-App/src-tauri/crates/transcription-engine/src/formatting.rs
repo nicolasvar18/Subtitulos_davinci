@@ -1535,6 +1535,7 @@ fn segment_from_lines(lines: &[&[Tok]], cfg: &PostProcessConfig) -> Segment {
         .collect();
 
     Segment {
+        asr: None,
         start: round3(start),
         end: round3(end),
         text,
@@ -1605,6 +1606,7 @@ mod tests {
             })
             .collect();
         Segment {
+            asr: None,
             start: words[0].start,
             end: words[words.len() - 1].end,
             text: words.iter().map(|w| w.text.as_str()).collect(),
@@ -1730,6 +1732,7 @@ mod tests {
     #[test]
     fn restores_space_before_number_when_word_token_loses_it() {
         let segment = Segment {
+            asr: None,
             start: 0.0,
             end: 2.0,
             text: "I will hit the 1000 pound club".into(),
@@ -1820,6 +1823,7 @@ mod tests {
 
         // Build a pseudo segment and run
         let seg = Segment {
+            asr: None,
             start: 0.0,
             end: 1.1,
             text: String::new(),
@@ -1854,6 +1858,7 @@ mod tests {
         //  due to the present near future and long term threats
         //  that society is facing. Transhumanism will be the key to our survival,"
         let seg = Segment {
+            asr: None,
             start: 0.0,
             end: 18.0,
             text: String::new(),
@@ -1953,6 +1958,7 @@ mod tests {
             })
             .collect();
         Segment {
+            asr: None,
             start: 0.0,
             end: 60.0,
             text: String::new(),
@@ -1965,6 +1971,7 @@ mod tests {
     fn markerless_sample_wraps_when_one_line_no_longer_fits() {
         let text = "すべての言葉が、ぴったりのタイミングで画面に表示されます。";
         let segment = Segment {
+            asr: None,
             start: 0.0,
             end: 5.22,
             text: text.into(),
@@ -2089,6 +2096,7 @@ mod tests {
         cfg.max_lines = 2;
 
         let seg = Segment {
+            asr: None,
             start: 0.0,
             end: 4.0,
             text: String::new(),
@@ -2099,6 +2107,7 @@ mod tests {
             ]),
         };
         let seg2 = Segment {
+            asr: None,
             start: 1.5,
             end: 4.0,
             text: String::new(),
@@ -2124,6 +2133,7 @@ mod tests {
         // Longer Japanese text that exceeds CPL, forcing comma/pause-based breaks.
         // "私たちにとって、超人主義は最も重要な課題であり、社会の進化に不可欠なものです。"
         let seg = Segment {
+            asr: None,
             start: 0.0,
             end: 8.0,
             text: String::new(),
@@ -2172,6 +2182,7 @@ mod tests {
         cfg.max_chars_per_line = 12;
 
         let seg = Segment {
+            asr: None,
             start: 0.0,
             end: 3.0,
             text: String::new(),
@@ -2367,6 +2378,7 @@ mod tests {
     #[test]
     fn last_cue_respects_media_end_in_both_layouts() {
         let speech = Segment {
+            asr: None,
             start: 11.9,
             end: 12.0,
             text: "Hello".into(),
@@ -2391,6 +2403,7 @@ mod tests {
 
         // A very short cue (0.4s) followed by another cue starting at 2.0s
         let seg = Segment {
+            asr: None,
             start: 0.0,
             end: 3.0,
             text: String::new(),
@@ -2428,6 +2441,7 @@ mod tests {
 
         // A single long segment spanning 8 seconds with many words
         let seg = Segment {
+            asr: None,
             start: 0.0,
             end: 8.0,
             text: String::new(),
@@ -2471,6 +2485,7 @@ mod tests {
 
         // French text: "Le transhumanisme est de la plus grande importance pour l'évolution de l'humanité"
         let seg = Segment {
+            asr: None,
             start: 0.0,
             end: 6.0,
             text: String::new(),
@@ -2534,6 +2549,7 @@ mod tests {
 
     fn make_hello_world_seg() -> Segment {
         Segment {
+            asr: None,
             start: 0.0,
             end: 2.0,
             text: String::new(),
@@ -2696,6 +2712,7 @@ mod tests {
         cfg.max_lines = 1;
 
         let seg = Segment {
+            asr: None,
             start: 0.0,
             end: 3.0,
             text: String::new(),
@@ -2726,6 +2743,7 @@ mod tests {
         cfg.max_chars_per_line = 8;
 
         let seg = Segment {
+            asr: None,
             start: 0.0,
             end: 2.0,
             text: String::new(),
@@ -2753,6 +2771,7 @@ mod tests {
     fn continuation_merge_never_crosses_speakers() {
         let cfg = PostProcessConfig::default();
         let first = Segment {
+            asr: None,
             start: 0.0,
             end: 0.5,
             text: String::new(),
@@ -2762,6 +2781,7 @@ mod tests {
             }]),
         };
         let second = Segment {
+            asr: None,
             start: 0.5,
             end: 1.0,
             text: String::new(),
@@ -2786,6 +2806,7 @@ mod tests {
         let mut cfg = PostProcessConfig::default();
         cfg.split_gap_sec = 0.5;
         let segment = Segment {
+            asr: None,
             start: 0.0,
             end: 3.0,
             text: String::new(),
@@ -2820,6 +2841,7 @@ mod tests {
         let mut cfg = PostProcessConfig::for_language("ar");
         cfg.max_chars_per_line = 10;
         let segment = Segment {
+            asr: None,
             start: 0.0,
             end: 2.0,
             text: String::new(),
@@ -2843,6 +2865,7 @@ mod tests {
         cfg.max_sub_dur = 2.5;
         cfg.min_sub_dur = 0.0;
         let segment = Segment {
+            asr: None,
             start: 0.0,
             end: 6.0,
             text: String::new(),
@@ -2866,6 +2889,7 @@ mod tests {
         cfg.max_lines = 1;
         cfg.min_sub_dur = 0.0;
         let segment = Segment {
+            asr: None,
             start: 0.0,
             end: 3.0,
             text: "Fallback text still wraps correctly".into(),
@@ -2890,6 +2914,7 @@ mod tests {
         let mut cfg = PostProcessConfig::default();
         cfg.min_sub_dur = 2.0;
         let segment = Segment {
+            asr: None,
             start: 3.0,
             end: 3.0,
             text: "Fallback timing".into(),
@@ -2914,6 +2939,7 @@ mod tests {
         cfg.min_sub_dur = 0.0;
         let text = "これはとても長い日本語字幕のテストです";
         let segment = Segment {
+            asr: None,
             start: 0.0,
             end: 2.0,
             text: text.into(),
@@ -2941,6 +2967,7 @@ mod tests {
         cfg.min_sub_dur = 0.0;
         let text = "これは単語時刻なしの日本語字幕です";
         let segment = Segment {
+            asr: None,
             start: 0.0,
             end: 3.0,
             text: text.into(),
@@ -2961,6 +2988,7 @@ mod tests {
     fn final_scheduling_clamps_natural_cue_overlap() {
         let cfg = PostProcessConfig::default();
         let first = Segment {
+            asr: None,
             start: 0.0,
             end: 2.0,
             text: String::new(),
@@ -2978,6 +3006,7 @@ mod tests {
             ]),
         };
         let second = Segment {
+            asr: None,
             start: 1.5,
             end: 3.0,
             text: String::new(),

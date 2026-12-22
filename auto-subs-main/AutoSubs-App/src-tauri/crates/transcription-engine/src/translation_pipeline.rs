@@ -207,6 +207,7 @@ mod tests {
 
     fn segment(i: usize) -> Segment {
         Segment {
+            asr: None,
             start: i as f64,
             end: i as f64 + 1.0,
             text: format!("line {i}"),

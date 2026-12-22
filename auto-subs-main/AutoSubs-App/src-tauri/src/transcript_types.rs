@@ -20,6 +20,9 @@ pub struct Segment {
     pub speaker_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub words: Option<Vec<WordTimestamp>>,
+    /// How the text was recognised (automatic model only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asr: Option<transcription_engine::SegmentAsr>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
