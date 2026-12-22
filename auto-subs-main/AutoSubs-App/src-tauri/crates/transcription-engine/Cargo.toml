@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 whisper-rs = { version = "0.16.0", default-features = false, features = ["tracing_backend", "raw-api"] }
-diarize = { path = "../diarize" }
+diarize = { path = "../diarize", default-features = false }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 zip = { version = "4.3.0", default-features = false, features = ["deflate"] }
@@ -28,7 +28,7 @@ futures = "0.3"
 tokio = { version = "1", features = ["time", "macros", "rt-multi-thread", "sync"] }
 tempfile = "3.9.0"
 unicode-segmentation = "1.11"
-ort = { version = "=2.0.0-rc.12", features = ["ndarray"] }
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "ndarray", "tracing", "api-23"] }
 ndarray = "0.17"
 uroman = "0.6.5"
 thiserror = "2"
@@ -40,6 +40,8 @@ whatlang = "0.18"
 [features]
 coreml = ["whisper-rs/coreml", "diarize/coreml", "ort/coreml"]
 directml = ["diarize/directml", "ort/directml"]
+# ONNX Runtime as part of the program, or as a separate file next to it.
+built-in = ["diarize/built-in"]
 load-dynamic = ["ort/load-dynamic", "diarize/load-dynamic"]
 cuda = ["whisper-rs/cuda", "load-dynamic"]
 openblas = ["whisper-rs/openblas"]
@@ -48,10 +50,10 @@ rocm = ["whisper-rs/hipblas"]
 vulkan = ["whisper-rs/vulkan"]
 
 # Platform/arch presets
-mac-aarch = ["coreml", "metal"]
+mac-aarch = ["coreml", "metal", "built-in"]
 mac-x86_64 = ["metal", "load-dynamic"]
-windows = ["vulkan", "directml"]  # Whisper GPU via Vulkan + Pyannote via DirectML (requires Vulkan SDK: https://vulkan.lunarg.com)
-linux = ["vulkan"]
+windows = ["vulkan", "directml", "built-in"]  # Whisper GPU via Vulkan + Pyannote via DirectML (requires Vulkan SDK: https://vulkan.lunarg.com)
+linux = ["vulkan", "load-dynamic"]
 
 # Note: Had issues with OpenBLAS + Vulkan, so removed OpenBLAS
 
