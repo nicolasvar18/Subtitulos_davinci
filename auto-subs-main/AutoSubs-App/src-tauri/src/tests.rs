@@ -107,7 +107,6 @@ mod tests {
     async fn transcribe_audio_smoke() {
         let _test = TRANSCRIPTION_TEST.lock().await;
         let app = mock_builder()
-            .plugin(tauri_plugin_shell::init())
             .build(mock_context(noop_assets()))
             .expect("failed to build test app");
         let handle = app.handle().clone();
@@ -143,7 +142,6 @@ mod tests {
     async fn transcribe_audio_with_vad() {
         let _test = TRANSCRIPTION_TEST.lock().await;
         let app = mock_builder()
-            .plugin(tauri_plugin_shell::init())
             .build(mock_context(noop_assets()))
             .expect("failed to build test app");
         let handle = app.handle().clone();

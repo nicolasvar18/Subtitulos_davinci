@@ -1,21 +1,17 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use serde_json::json;
 use std::time::Duration;
-use tauri::{Emitter, Manager, RunEvent};
+use tauri::{Manager, RunEvent};
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
 // Import plugins
 use tauri_plugin_fs::init as fs_plugin;
 use tauri_plugin_process::init as process_plugin;
-use tauri_plugin_shell::init as shell_plugin;
-use tauri_plugin_shell::ShellExt; // for app.shell()
 use tauri_plugin_store::Builder as StoreBuilder;
 use tauri_plugin_clipboard_manager::init as clipboard_plugin;
 use tauri_plugin_opener::init as opener_plugin;
 use tauri_plugin_single_instance::init as single_instance_plugin;
-use tokio::process::Command as TokioCommand;
 
 mod audio_preprocess;
 mod models;
@@ -396,7 +392,6 @@ fn main() {
         // Register each plugin
         .plugin(fs_plugin())
         .plugin(process_plugin())
-        .plugin(shell_plugin())
         .plugin(clipboard_plugin())
         .plugin(opener_plugin())
         .plugin(tauri_plugin_cli::init());
@@ -463,69 +458,6 @@ fn main() {
                 let _ = window.show();
                 let _ = window.unminimize();
                 let _ = window.set_focus();
-            }
-
-            // Startup sidecar health check: ffmpeg availability & version
-            {
-                let app_handle = app.handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    let mut ffmpeg_ok = false;
-                    let mut ffmpeg_version = String::new();
-
-                    // ffmpeg -version (sidecar first, then system fallback)
-                    match app_handle.shell().sidecar("ffmpeg") {
-                        Ok(cmd) => {
-                            match cmd.args(["-version"]).output().await {
-                                Ok(out) if out.status.success() => {
-                                    ffmpeg_ok = true;
-                                    let stdout = String::from_utf8_lossy(&out.stdout);
-                                    ffmpeg_version = stdout.lines().next().unwrap_or("").to_string();
-                                    tracing::info!("ffmpeg check (sidecar): ok=true, version=\"{}\"", ffmpeg_version);
-                                }
-                                Ok(out) => {
-                                    let stderr = String::from_utf8_lossy(&out.stderr);
-                                    tracing::warn!("ffmpeg sidecar -version exited non-zero. stderr: {}", stderr);
-                                    // fallback to system
-                                    if let Ok(sys) = TokioCommand::new("ffmpeg").arg("-version").output().await {
-                                        ffmpeg_ok = sys.status.success();
-                                        let stdout = String::from_utf8_lossy(&sys.stdout);
-                                        ffmpeg_version = stdout.lines().next().unwrap_or("").to_string();
-                                        tracing::info!("ffmpeg check (system): ok={}, version=\"{}\"", ffmpeg_ok, ffmpeg_version);
-                                    }
-                                }
-                                Err(e) => {
-                                    tracing::warn!("ffmpeg sidecar execution failed: {:?}", e);
-                                    if let Ok(sys) = TokioCommand::new("ffmpeg").arg("-version").output().await {
-                                        ffmpeg_ok = sys.status.success();
-                                        let stdout = String::from_utf8_lossy(&sys.stdout);
-                                        ffmpeg_version = stdout.lines().next().unwrap_or("").to_string();
-                                        tracing::info!("ffmpeg check (system): ok={}, version=\"{}\"", ffmpeg_ok, ffmpeg_version);
-                                    }
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            tracing::warn!("ffmpeg sidecar not found/failed to init: {:?}", e);
-                            if let Ok(sys) = TokioCommand::new("ffmpeg").arg("-version").output().await {
-                                ffmpeg_ok = sys.status.success();
-                                let stdout = String::from_utf8_lossy(&sys.stdout);
-                                ffmpeg_version = stdout.lines().next().unwrap_or("").to_string();
-                                tracing::info!("ffmpeg check (system): ok={}, version=\"{}\"", ffmpeg_ok, ffmpeg_version);
-                            }
-                        }
-                    }
-
-                    // Emit an event to frontend so users can access diagnostics quickly
-                    let payload = json!({
-                        "ffmpeg_ok": ffmpeg_ok,
-                        "ffmpeg_version": ffmpeg_version,
-                    });
-                    let _ = app_handle.emit("sidecar-health", payload);
-
-                    if !ffmpeg_ok {
-                        tracing::warn!("One or more sidecars appear unavailable. On Windows, AV or SmartScreen may block sidecars; try 'Open Logs Folder' for details.");
-                    }
-                });
             }
 
             // Audio left behind by a session that was killed instead of closed.

@@ -8,7 +8,6 @@
   "permissions": [
     "core:default",
     "cli:default",
-    "shell:allow-open",
     "clipboard-manager:allow-write-text",
     "fs:default",
     {
@@ -124,7 +123,6 @@
     },
     "core:webview:allow-set-webview-zoom",
     "process:default",
-    "shell:default",
     "os:default",
     {
       "identifier": "opener:allow-open-path",
