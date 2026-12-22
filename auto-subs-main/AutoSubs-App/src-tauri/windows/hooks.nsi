@@ -9,10 +9,14 @@
 !macro NSIS_HOOK_PREUNINSTALL
   IfFileExists "$INSTDIR\AutoSubs.exe" 0 +2
     ExecWait '"$INSTDIR\AutoSubs.exe" --stop-resolve-watcher' $0
-  ; Updates run the old uninstaller with /UPDATE; keep the login entry then,
-  ; the new version's postinstall rewrites it.
+  ; Updates run the old uninstaller with /UPDATE; keep all this then, the new
+  ; version's postinstall rewrites it.
   ${If} $UpdateMode <> 1
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "AutoSubs"
+    ; What NSIS_HOOK_POSTINSTALL and the app put outside of $INSTDIR. PlayerDebugMode
+    ; stays: other extensions for Adobe apps may need it.
+    Delete "$APPDATA\Blackmagic Design\DaVinci Resolve\Support\Fusion\Scripts\Utility\AutoSubs.lua"
+    RMDir /r "$APPDATA\Adobe\CEP\extensions\com.autosubs.adobe"
   ${EndIf}
 !macroend
 

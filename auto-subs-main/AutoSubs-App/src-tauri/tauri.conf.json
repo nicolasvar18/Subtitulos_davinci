@@ -70,6 +70,7 @@
       "deb": {
         "desktopTemplate": "./linux/autosubs.desktop",
         "postInstallScript": "./linux/postinst.sh",
+        "postRemoveScript": "./linux/postrm.sh",
         "depends": [
           "libvulkan1"
         ],
@@ -84,6 +85,7 @@
       "rpm": {
         "desktopTemplate": "./linux/autosubs.desktop",
         "postInstallScript": "./linux/postinst.sh",
+        "postRemoveScript": "./linux/postrm.sh",
         "epoch": 0,
         "release": "1",
         "depends": [
@@ -102,7 +104,8 @@
       "nsis": {
         "template": "./windows/custom_installer.nsi",
         "installerHooks": "./windows/hooks.nsi",
-        "installerIcon": "icons/icon.ico"
+        "installerIcon": "icons/icon.ico",
+        "languages": ["English", "Spanish", "French", "German", "Japanese", "Korean", "Russian", "SimpChinese"]
       }
     }
   },
