@@ -106,12 +106,19 @@ const SEGMENT_BREAK_GAP_SEC: f64 = 0.3;
 /// treated as a continuation and suppressing sentence-end line breaks.
 const SUBWORD_GAP_SEC: f64 = 0.03;
 
-/// Mean word confidence, from 0 to 1, below which a cue is marked for review:
-/// where one word in three starts to be wrong. Each engine gets there at its
-/// own level, as Parakeet is seldom unsure and Whisper base often is.
+/// Mean word confidence, from 0 to 1, below which a person should look at the
+/// text: where one word in three starts to be wrong, measured on speech the
+/// engines had never seen. Nearly every clip of Parakeet is over 0.95, while
+/// Whisper base is often unsure of words that are right.
 pub fn review_confidence(engine: &str) -> f32 {
     if engine == "parakeet" { 0.85 } else { 0.75 }
 }
+
+/// A line limit this long or longer is none: nothing is laid out, and speech
+/// comes back in stretches that no subtitle runs over. The app asks for this to
+/// compare the subtitles on screen with their words, so that what differs is
+/// what a person corrected.
+pub const NO_LINE_LIMIT: usize = 100_000;
 
 /// How many times over the reading speed limit a cue has to be, with all the
 /// time it could be given, to be marked for review. A little over is normal in
@@ -384,6 +391,10 @@ impl PostProcessConfig {
         Ok(())
     }
 
+    fn has_line_limit(&self) -> bool {
+        self.max_words_per_line.is_some() || self.max_chars_per_line < NO_LINE_LIMIT
+    }
+
     /// The minimum gap in seconds.
     fn gap_sec(&self) -> f64 {
         match (self.frame_rate, self.min_gap_frames) {
@@ -447,7 +458,7 @@ impl PostProcessConfig {
                 cfg.max_words_per_line = None;
                 cfg.max_chars_per_line = (words * short).div_ceil(3).max(1);
             }
-        } else if self.max_chars_per_line != usize::MAX {
+        } else if self.has_line_limit() {
             cfg.max_chars_per_line = ((self.max_chars_per_line as f64 * other_chars / chars).round() as usize).max(1);
         }
 
@@ -909,8 +920,11 @@ fn lay_out(
     //    (sentence ends, commas) and count it in line widths, so removing
     //    punctuation never moves a split: it only changes the text shown.
     let hold_until = following.map_or(media_end, |start| start.min(media_end));
+    let on_one_line = |ranges: Vec<Range<usize>>| ranges.into_iter().map(|range| (range.clone(), vec![range.len()])).collect();
     let layout: Vec<(Range<usize>, Vec<usize>)> = if cfg.single_word {
-        one_word_each(&toks).into_iter().map(|range| (range.clone(), vec![range.len()])).collect()
+        on_one_line(one_word_each(&toks))
+    } else if !cfg.has_line_limit() {
+        on_one_line(whole_stretches(&toks, &cfg, segments))
     } else {
         let measure = Measure::new(&toks, &cfg);
         split_into_cues(&measure, &cfg, hold_until)
@@ -1415,6 +1429,22 @@ fn one_word_each(toks: &[Tok]) -> Vec<Range<usize>> {
         }
     }
     words
+}
+
+/// Speech in one piece up to where no subtitle goes on, or up to where it was
+/// recognized in another way, so that no section loses its details.
+fn whole_stretches(toks: &[Tok], cfg: &PostProcessConfig, segments: &[Segment]) -> Vec<Range<usize>> {
+    let details = |tok: &Tok| segments[tok.source].asr.as_ref().map(|asr| (&asr.engine, &asr.reason, &asr.review));
+    let mut stretches: Vec<Range<usize>> = Vec::new();
+    for (index, tok) in toks.iter().enumerate() {
+        match stretches.last_mut() {
+            Some(stretch) if !is_hard_boundary(&toks[index - 1], tok, cfg) && details(&toks[index - 1]) == details(tok) => {
+                stretch.end = index + 1;
+            }
+            _ => stretches.push(index..index + 1),
+        }
+    }
+    stretches
 }
 
 /// A run of speech with no hard boundary inside it, and when the next one
@@ -2492,12 +2522,14 @@ mod tests {
         let words: Vec<(String, f64, f64)> =
             (0..10_000).map(|i| (format!("w{i}"), i as f64 * 0.0001, i as f64 * 0.0001)).collect();
         let words: Vec<(&str, f64, f64)> = words.iter().map(|(w, a, b)| (w.as_str(), *a, *b)).collect();
-        let mut cfg = PostProcessConfig::latin();
-        cfg.max_chars_per_line = 100_000;
-        let started = std::time::Instant::now();
-        let cues = process_segments(&[timed_words(&words)], &cfg);
-        assert!(started.elapsed().as_secs() < 10, "took {:?}", started.elapsed());
-        assert!(cues.iter().all(|c| c.text.split_whitespace().count() <= MAX_CUE_TOKENS));
+        for limit in [NO_LINE_LIMIT - 1, NO_LINE_LIMIT] {
+            let mut cfg = PostProcessConfig::latin();
+            cfg.max_chars_per_line = limit;
+            let started = std::time::Instant::now();
+            let cues = process_segments(&[timed_words(&words)], &cfg);
+            assert!(started.elapsed().as_secs() < 10, "took {:?}", started.elapsed());
+            assert!(limit == NO_LINE_LIMIT || cues.iter().all(|c| c.text.split_whitespace().count() <= MAX_CUE_TOKENS));
+        }
     }
 
     #[test]

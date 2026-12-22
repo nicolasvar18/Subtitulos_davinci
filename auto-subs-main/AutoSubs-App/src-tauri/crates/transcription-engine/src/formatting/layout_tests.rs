@@ -251,6 +251,50 @@ fn lines_stay_within_the_limits() {
     }
 }
 
+/// What the app asks for to compare the subtitles on screen with the words.
+fn no_layout(language: &str) -> PostProcessConfig {
+    let mut cfg = PostProcessConfig::for_language(language);
+    cfg.max_lines = 1;
+    cfg.apply_custom_limit(Some(NO_LINE_LIMIT), None);
+    cfg
+}
+
+#[test]
+fn cues_hold_the_plain_words_so_only_a_correction_differs() {
+    for seed in SEEDS {
+        let Case { segments, cfg, about, .. } = random_case(seed);
+        let cues = process_segments(&segments, &cfg);
+        let stretches = process_segments(&segments, &no_layout(&cfg.language));
+        let mut plain = stretches.iter().enumerate().flat_map(|(stretch, cue)| cue.words.iter().flatten().map(move |word| (stretch, word)));
+        for (index, cue) in cues.iter().enumerate() {
+            let next_start = cues.get(index + 1).map_or(f64::INFINITY, |next| next.start);
+            let mut inside = None;
+            for word in cue.words.iter().flatten() {
+                let (stretch, same) = plain.next().unwrap_or_else(|| panic!("{about}: {:?} isn't in the plain words", word.text));
+                assert_eq!((word.text.trim(), word.start), (same.text.trim(), same.start), "{about}");
+                // A word is only cut where the next subtitle starts.
+                assert_eq!(word.end, same.end.min(next_start), "{about}: {:?}", word.text);
+                assert_eq!(*inside.get_or_insert(stretch), stretch, "{about}: {:?} runs over two stretches", cue.text);
+            }
+        }
+        assert!(plain.next().is_none(), "{about}");
+    }
+}
+
+#[test]
+fn plain_words_keep_the_details_of_their_section() {
+    // No pause between the sections, so a subtitle may cover both.
+    let mut other = recognized(speech_from("Gracias.", 0.6), "parakeet", "es");
+    other.asr.as_mut().unwrap().review = vec!["wrong_language".into()];
+    let segments = [recognized(speech("Muy bien."), "parakeet", "es"), other, recognized(speech_from("Hasta luego.", 0.9), "parakeet", "es")];
+    let plain = process_segments(&segments, &no_layout("es"));
+    let review = |cue: &Segment| cue.asr.as_ref().unwrap().review.len();
+    assert_eq!(plain.iter().map(|cue| (cue.text.as_str(), review(cue))).collect::<Vec<_>>(), [("Muy bien.", 0), ("Gracias.", 1), ("Hasta luego.", 0)]);
+    // Sections recognized alike go together until there is a pause.
+    let segments = [recognized(speech("Muy bien."), "parakeet", "es"), recognized(speech_from("Gracias.", 0.6), "parakeet", "es"), recognized(speech_from("Hasta luego.", 2.0), "parakeet", "es")];
+    assert_eq!(texts(&process_segments(&segments, &no_layout("es"))), ["Muy bien. Gracias.", "Hasta luego."]);
+}
+
 #[test]
 fn finished_cues_can_be_formatted_again() {
     // The app formats twice: into plain cues, to match the user's edits, and
@@ -260,11 +304,8 @@ fn finished_cues_can_be_formatted_again() {
         if cfg.single_word || stray_spaces {
             continue; // Finished cues have no trace of spaces that aren't shown.
         }
-        let mut plain = PostProcessConfig::for_language(&cfg.language);
-        plain.max_chars_per_line = 100_000;
-        plain.max_lines = 1;
         let direct = process_segments(&segments, &cfg);
-        let plain = process_segments(&segments, &plain);
+        let plain = process_segments(&segments, &no_layout(&cfg.language));
         // A cue with little but words of another script now follows its rules.
         let other_script = |cue: &Segment| segment_script(cue, cfg.script).is_some_and(|script| script != cfg.script);
         if direct.iter().chain(&plain).any(other_script) {
