@@ -36,16 +36,6 @@
       "confirmTitle": "Restablecer ajustes"
     },
     "help": "Ayuda",
-    "support": {
-      "contributeTitle": "Contribuye a AutoSubs",
-      "contributeDescription": "Ayuda a corregir errores o añadir funciones.",
-      "contributeGuide": "Guía de contribución",
-      "quickStart": "Inicio rápido",
-      "supportAutoSubs": "Apoyar AutoSubs",
-      "helpDescription": "Consulta las guías o comparte tus comentarios.",
-      "reportBug": "Informar de un error",
-      "requestFeature": "Sugerir una función"
-    },
     "speechDetection": {
       "title": "Detección de voz",
       "description": "Omite el silencio; desactiva si faltan palabras"
@@ -63,7 +53,10 @@
     "generateSubtitles": "Generar",
     "startNewTranscription": "Iniciar nueva transcripción",
     "refresh": "Actualizar conexión",
-    "edit": "Editar"
+    "edit": "Editar",
+    "loading": "Cargando",
+    "notifications": "Avisos",
+    "tryAgain": "Reintentar"
   },
   "importExport": {
     "button": "Exportar / Importar",
@@ -102,8 +95,13 @@
       "json": {
         "title": "JSON en bruto (.json)",
         "description": "Tiempos por palabra, hablantes y ediciones."
+      },
+      "vtt": {
+        "title": "Subtítulos web (.vtt)",
+        "description": "Subtítulos con tiempos para páginas y reproductores web."
       }
-    }
+    },
+    "exportAsVtt": "Exportar como VTT"
   },
   "actionBar": {
     "model": "Modelo",
@@ -133,11 +131,6 @@
       },
       "lineCountTitle": "Número de líneas",
       "textDensity": {
-        "single": "Palabra única",
-        "less": "Corta",
-        "standard": "Estándar",
-        "more": "Larga",
-        "custom": "Personalizado",
         "shorter": "Líneas más cortas",
         "longer": "Líneas más largas"
       },
@@ -153,7 +146,9 @@
       "listWordCount": "{{count}} palabras",
       "styleTitle": "Estilo de censura",
       "styleMiddle": "Letras centrales (H***o)",
-      "styleWhole": "Palabra compl. (*****)"
+      "styleWhole": "Palabra compl. (*****)",
+      "listBuiltIn": "Incluida",
+      "noLists": "No hay listas de palabras."
     },
     "speakers": {
       "title": "Etiquetas de hablante",
@@ -196,8 +191,29 @@
       "noLanguageFound": "No se encontró ningún idioma.",
       "notListedHint": "Omni-ASR admite más de 1600 idiomas.",
       "useOmniAsr": "Usar Auto con Omni-ASR",
-      "nativeTranslation": "Traducción nativa del modelo",
-      "googleTranslation": "Google Translate"
+      "count_one": "{{count}} idioma",
+      "count_other": "{{count}} idiomas",
+      "listEmpty": "Si no eliges ninguno, vale cualquier idioma.",
+      "shortSingle": "un idioma",
+      "shortMulti": "varios idiomas",
+      "choice": {
+        "single": {
+          "title": "Un idioma",
+          "description": "Se detecta solo y vale para todo el audio."
+        },
+        "multi": {
+          "title": "Varios idiomas",
+          "description": "Se detectan solos en cada tramo."
+        },
+        "list": {
+          "title": "Solo estos idiomas",
+          "description": "Cada tramo usa uno de tu lista."
+        },
+        "fixed": {
+          "title": "Idioma fijo",
+          "description": "Lo eliges tú. No se detecta nada."
+        }
+      }
     },
     "rows": {
       "format": "Formato"
@@ -237,9 +253,15 @@
     "outputTrack": "Pista de salida",
     "colors": {
       "fill": "Relleno",
-      "outline": "Contorno"
+      "outline": "Contorno",
+      "none": "Ninguno"
     },
-    "customColor": "Color personalizado"
+    "customColor": "Color personalizado",
+    "style": "Estilo propio",
+    "track": {
+      "shared": "La misma pista",
+      "own": "Pista nueva propia"
+    }
   },
   "modelStatus": {
     "cached": "En caché",
@@ -279,7 +301,13 @@
       "confirmBody": "Esto eliminará el modelo {{model}} de tu dispositivo. Si lo usas en el futuro, tendrás que descargarlo de nuevo.",
       "unused": "Sin uso",
       "downloadModel": "Descargar {{model}}",
-      "downloadFailed": "No se pudo descargar el modelo"
+      "downloadFailed": "No se pudo descargar el modelo",
+      "deleteFailed": "No se pudo eliminar el modelo",
+      "partsKept": {
+        "title": "Una parte se queda en este equipo",
+        "message": "También lo tienes como modelo aparte: {{models}}."
+      },
+      "cancelDownload": "Detener la descarga"
     },
     "diarize": {
       "label": "Modelo de voz ligero",
@@ -513,21 +541,73 @@
         "incomplete": "Este archivo de modelo está incompleto o dañado, a menudo porque una descarga no terminó:\n\n{{path}}\n\nDescárgalo de nuevo y luego impórtalo."
       }
     },
-    "inUse": "En uso"
+    "inUse": "En uso",
+    "auto": {
+      "label": "Automático",
+      "description": "Elige Parakeet o Whisper en cada tramo",
+      "details": "Detecta el idioma solo. Escribe con Parakeet, y con Whisper cuando Parakeet no conoce el idioma.",
+      "badge": "Multilingüe"
+    },
+    "vad": {
+      "label": "Detector de voz"
+    },
+    "download": {
+      "title": "¿Descargar los modelos?",
+      "message": "Esta transcripción necesita modelos que aún no están en este equipo. Se descargan una vez y después funcionan sin internet.",
+      "nonCommercial": "Solo uso no comercial",
+      "license": "Licencia: {{license}}",
+      "total": "Total",
+      "note": "Si se corta la conexión, la descarga sigue donde se quedó. Cada archivo se comprueba antes de usarlo.",
+      "confirm": "Descargar {{size}}"
+    },
+    "folder": {
+      "import": "Importar de carpeta…",
+      "importing": "Importando",
+      "imported_one": "Se instaló {{count}} modelo",
+      "imported_other": "Se instalaron {{count}} modelos",
+      "alreadyInstalled": "Estos modelos ya estaban instalados",
+      "failed": "No se pudo importar la carpeta",
+      "nothingFound": {
+        "title": "No hay modelos en esta carpeta",
+        "message": "Elige la carpeta que contiene los modelos. Puedes copiar la carpeta de modelos de un equipo que ya los tenga."
+      },
+      "reasons": {
+        "wrong_size": "no está completo o es otra versión",
+        "wrong_hash": "está dañado o es otra versión",
+        "incomplete_model": "faltan otros archivos de este modelo",
+        "git_lfs_pointer": "solo apunta al archivo real, que también hay que descargar",
+        "archive": "está comprimido, descomprímelo antes",
+        "not_supported": "la app no usa este tipo de archivo",
+        "unreadable": "no se pudo leer"
+      }
+    }
   },
   "completion": {
     "noSpeechDetected": "No se detectó voz. El archivo de audio puede estar en silencio o no contener voz reconocible."
   },
   "progressSteps": {
-    "download": "Descargando modelo",
-    "diarize": "Identificando hablantes",
     "transcribe": "Voz a texto",
-    "align": "Alineando tiempos de palabras",
-    "translate": "Traduciendo a {{language}}",
-    "normaliseAudio": "Normalizando audio",
-    "preparingAudio": "Preparando audio...",
     "processing": "Procesando",
-    "export": "Exportar"
+    "stepCounter": "Paso {{current}} de {{total}}",
+    "complete": "Completado",
+    "transcriptReady": "La transcripción está lista",
+    "prepare": "Preparando audio y modelos",
+    "prepare.export": "Exportando el audio de la línea de tiempo",
+    "prepare.normalize": "Normalizando audio",
+    "prepare.download": "Descargando modelos",
+    "prepare.asr": "Descargando el modelo de voz",
+    "prepare.vad": "Descargando el detector de voz",
+    "prepare.diarize": "Descargando el modelo de hablantes",
+    "prepare.aligner": "Descargando el modelo de alineación",
+    "analyze": "Analizando el audio",
+    "analyze.vad": "Buscando dónde se habla",
+    "analyze.language": "Detectando el idioma",
+    "analyze.diarize": "Identificando hablantes",
+    "analyze.loading": "Cargando el modelo en memoria",
+    "speakersFound_one": "{{count}} hablante",
+    "speakersFound_other": "{{count}} hablantes",
+    "refine": "Alineando tiempos de palabras",
+    "finish": "Dando formato a los subtítulos"
   },
   "subtitles": {
     "title": "Subtítulos",
@@ -541,15 +621,17 @@
       "caseMatch": "Coincidir mayúsculas/minúsculas",
       "wholeWord": "Palabra completa",
       "replaceAll": "Reemplazar todo",
-      "replaceWithPlaceholder": "Reemplazar con..."
+      "replaceWithPlaceholder": "Reemplazar con...",
+      "replaced_one": "{{count}} subtítulo cambiado",
+      "replaced_other": "{{count}} subtítulos cambiados"
     },
     "addToTimeline": "Enviar a la línea de tiempo",
-    "loading": "Cargando subtítulos...",
     "jumpToTimeline": "Saltar a este punto en la línea de tiempo",
     "unknownSpeaker": "Hablante desconocido",
     "previousSubtitles": "Historial de subtítulos",
     "empty": {
-      "noSubtitlesAvailable": "Tus subtítulos aparecerán aquí cuando termine la transcripción"
+      "noSubtitlesAvailable": "Tus subtítulos aparecerán aquí cuando termine la transcripción",
+      "noMatches": "Ningún subtítulo coincide"
     },
     "status": {
       "matches_one": "{{count}} coincidencia",
@@ -561,7 +643,10 @@
     },
     "captionActions": {
       "addAfter": "Añadir subtítulo",
-      "deleteCaption": "Eliminar"
+      "deleteCaption": "Eliminar",
+      "split": "Dividir en el cursor",
+      "merge": "Unir con el siguiente",
+      "transcribeAgain": "Volver a transcribir"
     },
     "changeSpeaker": "Cambiar locutor",
     "timing": {
@@ -576,20 +661,113 @@
       "earlier": "0,1 s antes",
       "later": "0,1 s después",
       "duration": "Duración"
+    },
+    "draftTitle": "Transcripción provisional",
+    "draftDescription": "Mejora con cada paso",
+    "draftEmpty": "Buscando voz…",
+    "speakerLabel": "Hablante {{number}}",
+    "listLabel": "Lista de subtítulos",
+    "emptyCaption": "Subtítulo vacío",
+    "captionText": "Texto del subtítulo {{number}}",
+    "play": {
+      "start": "Reproducir este tramo",
+      "stop": "Detener",
+      "failed": {
+        "title": "No se pudo reproducir este tramo",
+        "message": "Puede que su audio se haya movido o borrado. Vuelve a transcribir para oírlo aquí."
+      }
+    },
+    "speed": {
+      "tooFast": "Cuesta leerlo a tiempo: {{speed}} car./s",
+      "noTime": "No tiene tiempo en pantalla"
+    },
+    "split": {
+      "notPossible": "Este subtítulo no se puede dividir aquí",
+      "out_of_range": "Elige antes un subtítulo.",
+      "edge": "Pon el cursor entre dos palabras.",
+      "too_short": "Es demasiado corto para ser dos."
+    },
+    "saveFailed": {
+      "title": "Los últimos cambios no se guardaron",
+      "message": "Comprueba que hay espacio libre en el disco. Los cambios siguen aquí y se guardan de nuevo con tu próxima edición."
+    },
+    "recognition": {
+      "title": "Cómo se reconoció",
+      "languages": "Idiomas",
+      "engine": "Motor",
+      "caption": "Subtítulo {{number}}",
+      "captions_one": "{{count}} subtítulo",
+      "captions_other": "{{count}} subtítulos",
+      "chooseCaption": "Elige un subtítulo para ver sus detalles.",
+      "count_one": "{{count}} idioma",
+      "count_other": "{{count}} idiomas",
+      "share": "{{percent}} de la voz",
+      "sure": "{{percent}} de seguridad",
+      "reasons": {
+        "supported": "Parakeet conoce este idioma.",
+        "unsupported": "Parakeet no conoce este idioma, así que lo escribió Whisper.",
+        "parakeet_failed": "El texto de Parakeet no encajaba con el audio, así que lo escribió Whisper.",
+        "parakeet_kept": "También se probó Whisper, pero el texto de Parakeet era mejor.",
+        "parakeet_unavailable": "No se pudo cargar Parakeet, así que lo escribió Whisper.",
+        "manual": "Tú elegiste este motor o este idioma."
+      }
+    },
+    "weakLanguage": {
+      "hint_one": "{{languages}}: el modelo pequeño de Whisper se equivoca más en este idioma. Puedes elegir un modelo Whisper más grande en la lista de modelos.",
+      "hint_other": "{{languages}}: el modelo pequeño de Whisper se equivoca más en estos idiomas. Puedes elegir un modelo Whisper más grande en la lista de modelos.",
+      "models": "Abrir la lista de modelos"
+    },
+    "warnings": {
+      "parakeet_unavailable": {
+        "title": "Solo se usó Whisper",
+        "message": "No se pudo cargar Parakeet, a menudo por falta de memoria. Cierra otras apps y vuelve a transcribir para mejorar el resultado."
+      },
+      "other": "Algo salió distinto de lo previsto ({{code}})."
+    },
+    "review": {
+      "filter": "Revisar",
+      "filterHint": "Mostrar solo lo que hay que revisar",
+      "previous": "Anterior por revisar",
+      "next": "Siguiente por revisar",
+      "pending": "Por revisar: {{count}}",
+      "markReviewed": "Marcar como revisado",
+      "markAll": "Marcar todo revisado",
+      "allDone": "No queda nada por revisar",
+      "noText": "Voz sin texto, {{seconds}} s",
+      "addCaption": "Añadir subtítulo",
+      "dismiss": "Descartar",
+      "reasons": {
+        "wrong_language": "El texto parece de otro idioma",
+        "wrong_script": "Tiene letras de otro idioma",
+        "language_uncertain": "El idioma no está claro",
+        "low_confidence": "Las palabras pueden estar mal",
+        "repeated": "Palabras que se repiten",
+        "too_fast": "Demasiadas palabras para el tiempo",
+        "too_slow": "Pocas palabras para el tiempo",
+        "other": "Conviene revisarlo"
+      }
+    },
+    "transcribeAgain": {
+      "description": "Solo cambia la parte de {{start}} a {{end}}, y se puede deshacer.",
+      "scope": "Qué transcribir",
+      "onlyCaption": "Este subtítulo",
+      "section": "Su tramo ({{count}})",
+      "sectionHint": "Los subtítulos de alrededor en el mismo idioma: {{language}}.",
+      "language": "Idioma que se habla",
+      "automatic": "Automático",
+      "notThisLanguage": "No para este idioma",
+      "running": "Escuchando esta parte otra vez",
+      "stop": "Detener",
+      "nothingFound": "No se encontraron palabras en esta parte. No se cambió nada.",
+      "busy": "Espera a que termine la transcripción en curso.",
+      "failed": "No se pudo transcribir esta parte",
+      "done": "Esta parte se volvió a transcribir"
     }
   },
   "gettingStarted": {
     "title": "Bienvenido a AutoSubs",
-    "description": "Selecciona el idioma que hablas. Se usará para la interfaz (si está disponible) y la transcripción.",
-    "selectLanguage": "Seleccionar idioma",
-    "searchLanguage": "Buscar idiomas...",
-    "noLanguageFound": "No se encontró ningún idioma.",
-    "resolveNote": {
-      "openResolve": "Abre DaVinci Resolve y ve a:",
-      "workspace": "Workspace (menú superior)",
-      "scripts": "Scripts",
-      "autosubs": "AutoSubs"
-    },
+    "description": "Elige el idioma de la app. El idioma del audio se detecta solo.",
+    "resolveNote": "Abre DaVinci Resolve y ve a:",
     "continue": "Empezar"
   },
   "titlebar": {
@@ -605,13 +783,6 @@
     "status": {
       "disconnected": "Desconectado"
     },
-    "update": {
-      "downloading": "Descargando actualización",
-      "installing": "Instalando actualización",
-      "restarting": "Reiniciando AutoSubs",
-      "installUpdateNow": "Instalar y reiniciar",
-      "newVersionAvailable": "Actualización disponible"
-    },
     "resolve": {
       "productName": "DaVinci Resolve",
       "description": "Integración de scripts del área de trabajo",
@@ -619,7 +790,7 @@
         "connected": "Conectado",
         "canGetAudio": "Puedes obtener el audio de la línea de tiempo y añadirle subtítulos.",
         "cantConnect": "No se puede conectar a la línea de tiempo",
-        "openResolve": "Abre Resolve y ejecuta Workspace → Scripts → AutoSubs."
+        "openResolve": "Abre Resolve y ejecuta {{path}}."
       }
     },
     "premiere": {
@@ -663,11 +834,6 @@
     "replaceAll": "Reemplazar todo ({{count}})"
   },
   "captions": {
-    "track": {
-      "label": "Pista de salida",
-      "placeholder": "Elige una pista",
-      "none": "Sin pista"
-    },
     "style": {
       "loading": "Cargando plantillas...",
       "noTemplates": "No se encontraron plantillas.",
@@ -690,10 +856,10 @@
     },
     "notConnected": "Conecta DaVinci Resolve para enviar subtítulos a una línea de tiempo.",
     "noSubtitles": "No hay subtítulos que enviar",
-    "chooseTrack": "Elige una pista de salida",
     "errors": {
       "notConnected": "Ningún editor conectado. Conecta DaVinci Resolve, Adobe Premiere Pro o After Effects para personalizar plantillas.",
-      "timedOut": "Se agotó el tiempo de conexión. Asegúrate de que tu software de edición esté abierto e inténtalo de nuevo."
+      "timedOut": "Se agotó el tiempo de conexión. Asegúrate de que tu software de edición esté abierto e inténtalo de nuevo.",
+      "templatesFailed": "No se pudieron cargar las plantillas"
     },
     "sentAgain": "Enviado · Enviar de nuevo",
     "title": "Ajustes de salida",
@@ -706,13 +872,7 @@
       "failed": "No se pudieron actualizar los estilos"
     },
     "send": {
-      "adding": "Enviando...",
-      "placedPartial": "Colocados {{placed}} de {{total}} subtítulos",
-      "blockedHint": "Algunos subtítulos fueron bloqueados. Prueba 'Add to New Track' como pista de salida.",
-      "skippedHint": "Algunos subtítulos quedan fuera de la línea de tiempo y se omitieron."
-    },
-    "conflict": {
-      "hasConflicts": "Esta pista tiene clips en conflicto. Los subtítulos pueden superponerse con el contenido existente."
+      "adding": "Enviando..."
     },
     "preset": {
       "new": "Nuevo preajuste",
@@ -750,7 +910,8 @@
       "errors": {
         "invalidJson": "Eso no parece un archivo de preajuste válido.",
         "captureFailed": "No se pudieron leer los ajustes del subtítulo desde Resolve.",
-        "nameRequired": "Por favor introduce un nombre."
+        "nameRequired": "Por favor introduce un nombre.",
+        "saveFailed": "No se pudo guardar el preajuste"
       },
       "previewFailed": "No se pudo generar la vista previa",
       "needsResolve": "Abre DaVinci Resolve para editar estilos.",
@@ -760,21 +921,86 @@
     },
     "chooseStyle": "Elige un estilo",
     "speakerCount_one": "{{count}} hablante",
-    "speakerCount_other": "{{count}} hablantes"
+    "speakerCount_other": "{{count}} hablantes",
+    "font": {
+      "swapped": {
+        "title": "Fuente cambiada a {{font}}",
+        "message": "La fuente habitual no puede dibujar este idioma. Puedes elegir otra en el estilo de subtítulos."
+      },
+      "missing": {
+        "title": "No hay fuente para este idioma",
+        "message": "Los subtítulos pueden verse como cuadros vacíos. Instala una fuente para {{script}}, por ejemplo una Noto gratuita, y vuelve a añadirlos."
+      }
+    },
+    "mode": {
+      "label": "Cómo añadirlos",
+      "newTrack": "Van en una pista nueva. Lo demás no se toca.",
+      "textplus": {
+        "name": "Títulos Text+",
+        "description": "Un título con estilo por subtítulo, puesto solo."
+      },
+      "native": {
+        "name": "Pista de subtítulos",
+        "description": "Los propios de Resolve. Tú terminas con dos clics."
+      }
+    },
+    "native": {
+      "title": "Dos clics en Resolve",
+      "description": "Los subtítulos están listos en el pool de medios y hay una pista nueva esperándolos.",
+      "steps": {
+        "find": "En DaVinci Resolve, busca este clip en el pool de medios (Media Pool):",
+        "insert": "Haz clic derecho encima y elige:",
+        "back": "Vuelve aquí. La app comprueba cada subtítulo sola."
+      },
+      "waiting": "Esperando a que los subtítulos aparezcan en la pista",
+      "unreachable": "Resolve no responde. La app sigue intentándolo.",
+      "retry": "Deshaz en Resolve y vuelve a insertar el clip con la opción que usa el código de tiempo.",
+      "keep": "Dejarlo así",
+      "check": "Comprobar ahora",
+      "trackLeft": {
+        "title": "La pista vacía sigue ahí",
+        "message": "La app no pudo quitarla. Bórrala en Resolve."
+      }
+    },
+    "result": {
+      "placed_one": "{{count}} subtítulo está en su sitio",
+      "placed_other": "{{count}} subtítulos están en su sitio",
+      "partial": "{{placed}} de {{count}} subtítulos están en su sitio",
+      "track": "Pista nueva: {{track}}",
+      "skipped_one": "Se omitió {{count}} subtítulo: está vacío o fuera de la línea de tiempo.",
+      "skipped_other": "Se omitieron {{count}} subtítulos: están vacíos o fuera de la línea de tiempo.",
+      "extra_one": "Hay {{count}} subtítulo de más en la pista.",
+      "extra_other": "Hay {{count}} subtítulos de más en la pista.",
+      "missing": "Falta el subtítulo {{number}} en {{at}}.",
+      "moved": "El subtítulo {{number}} empieza en {{got}} en vez de en {{want}}.",
+      "resized": "El subtítulo {{number}} dura {{got}} fotogramas en vez de {{want}}.",
+      "more": "Y {{count}} más",
+      "rolledBack": "Lo que se había añadido se quitó. Tu línea de tiempo está como antes.",
+      "notRolledBack": "Puede que queden subtítulos en la pista nueva. Borra esa pista en Resolve."
+    }
   },
   "errorDialog": {
     "addToTimelineFailed": "No se pudieron añadir los subtítulos a la línea de tiempo",
-    "clipsBlocked": "No se pudieron colocar los subtítulos en la pista de salida. Prueba 'Add to New Track'.",
     "reformatFailed": "Error al reformatear",
-    "translationUnavailable": {
-      "title": "Traducción no disponible",
-      "message": "No se pudo conectar con el servicio de traducción. Los subtítulos se mantienen en el idioma original."
+    "copied": "Copiado",
+    "unknownHint": "Inténtalo de nuevo. Si vuelve a pasar, copia el diagnóstico e inclúyelo al pedir ayuda.",
+    "details": "Detalles",
+    "openLogs": "Abrir registros",
+    "copyDiagnostic": "Copiar diagnóstico",
+    "copiedHint": "Pégalo donde pidas ayuda. No lleva rutas de archivos y no se ha enviado nada.",
+    "copyFailed": "No se pudo copiar",
+    "logsFailed": "No se pudo abrir la carpeta de registros",
+    "modelsFailed": "No se pudieron preparar los modelos",
+    "transcriptionFailed": "La transcripción se detuvo",
+    "exportFailed": "No se pudo exportar",
+    "noSpeech": {
+      "title": "No se encontró voz",
+      "timeline": "Nadie habla en el audio de estas pistas. Comprueba que la pista con el diálogo está seleccionada y no está silenciada, e inténtalo de nuevo.",
+      "file": "Nadie habla en este archivo, o la voz se oye muy baja. Reprodúcelo para comprobar el sonido."
     },
-    "copyLogsAndReport": "Copiar logs y reportar",
-    "copied": "¡Logs copiados!",
-    "sameLanguageSourceAndTarget": {
-      "title": "El idioma de origen y destino es el mismo",
-      "message": "Elige otro idioma de origen o de destino antes de traducir."
+    "notTranslated": {
+      "title": "El texto no se tradujo",
+      "message": "Este modelo no traduce entre estos idiomas. Los subtítulos están en el idioma que se habla."
     }
   },
   "workspace": {
@@ -786,12 +1012,22 @@
       "choose": "Elige un editor",
       "connect": {
         "davinciTitle": "Abre AutoSubs en Resolve",
-        "davinciBody": "Workspace › Scripts › AutoSubs y vuelve aquí. Tu línea de tiempo aparecerá sola.",
         "premiereTitle": "Abre Premiere Pro",
         "aftereffectsTitle": "Abre After Effects",
         "adobeBody": "La extensión de AutoSubs se conecta sola. Tu línea de tiempo aparecerá aquí.",
         "notConnected": "Sin conexión",
-        "refresh": "Comprobar"
+        "refresh": "Comprobar",
+        "checking": "Comprobando la conexión",
+        "noTimeline": "Sin línea de tiempo",
+        "noTimelineTitle": "Abre una línea de tiempo",
+        "noTimelineBody": "Resolve está conectado. Abre una línea de tiempo y sus pistas aparecerán aquí.",
+        "stillNoTimeline": "Sigue sin haber una línea de tiempo abierta en Resolve.",
+        "stillNotConnected": "Resolve aún no responde. Hay que iniciar AutoSubs desde su menú cada vez que se abre Resolve.",
+        "steps": {
+          "open": "Abre tu proyecto en DaVinci Resolve.",
+          "menu": "En su barra de menús, elige:",
+          "back": "Vuelve aquí. Tu línea de tiempo aparece sola."
+        }
       }
     },
     "moreActions": "Más acciones",
@@ -833,19 +1069,33 @@
       "allFiles_one": "Editando {{count}} archivo",
       "allFiles_other": "Editando los {{count}} archivos"
     },
-    "reformattingFiles": "Reformateando {{done}} de {{total}}…"
+    "reformattingFiles": "Reformateando {{done}} de {{total}}…",
+    "redo": "Rehacer",
+    "resizePanes": "Cambiar el ancho de los paneles",
+    "flow": {
+      "label": "Pasos para añadir subtítulos",
+      "connect": "Conectar",
+      "configure": "Configurar",
+      "transcribe": "Transcribir",
+      "review": "Revisar",
+      "insert": "Insertar",
+      "export": "Exportar",
+      "done": "hecho"
+    }
   },
   "format": {
     "style": {
       "label": "Estilo de subtítulos",
       "youtube": "YouTube",
-      "social": "Shorts y Reels",
+      "social": "Vertical (Reels, TikTok)",
       "broadcast": "Televisión",
       "film": "Cine y TV",
       "custom": "Personalizado",
       "reference": "Estilo {{name}}",
       "adapts": "Se adapta al idioma",
-      "reset": "Volver al estilo"
+      "reset": "Volver al estilo",
+      "standard": "Estándar",
+      "customDescription": "Tus propias líneas, longitud y tiempos"
     },
     "sample": {
       "restore": "Restaurar texto de ejemplo",
@@ -860,6 +1110,152 @@
     "lineLimit": {
       "label": "Longitud de línea",
       "clear": "Usar la del estilo"
+    }
+  },
+  "resolveMenu": {
+    "workspace": "Área de trabajo",
+    "scripts": "Secuencias de comandos",
+    "insertSelected": "Insertar subtítulos seleccionados en…",
+    "usingTimecode": "Línea de tiempo con código de tiempo",
+    "namesInEnglish": "Los nombres del menú son los de Resolve en inglés.",
+    "inEnglish": "En inglés: {{path}}"
+  },
+  "adobe": {
+    "connected": "{{app}} está conectado",
+    "disconnected": "{{app}} se desconectó",
+    "noAnswer": "El editor no respondió. Comprueba que el proyecto está abierto y la extensión de AutoSubs activa, e inténtalo de nuevo.",
+    "trackCreated": "Los subtítulos están en una pista nueva",
+    "srtImported": "Los subtítulos están en tu proyecto como archivo SRT"
+  },
+  "player": {
+    "audio": "Reproductor de audio",
+    "video": "Reproductor de video",
+    "speed": "Velocidad",
+    "play": "Reproducir",
+    "pause": "Pausar",
+    "failed": "No se puede previsualizar este archivo, pero sí transcribirlo."
+  },
+  "help": {
+    "resolve": "Conectar DaVinci Resolve",
+    "keys": {
+      "title": "Teclas en la lista",
+      "choose": "Elegir un subtítulo",
+      "edit": "Editar su texto",
+      "moveWord": "Subir o bajar una palabra",
+      "review": "Recorrer lo que hay que revisar"
+    },
+    "madeWith": "Hecho con",
+    "basedOn": "Esta app parte de él",
+    "local": "Todo funciona en este equipo. No se sube nada."
+  },
+  "errors": {
+    "no_project": {
+      "title": "No hay ningún proyecto abierto",
+      "message": "Abre un proyecto en DaVinci Resolve y vuelve a comprobar."
+    },
+    "no_timeline": {
+      "title": "No hay ninguna línea de tiempo abierta",
+      "message": "Abre una línea de tiempo en DaVinci Resolve y vuelve a comprobar."
+    },
+    "no_audio_track": {
+      "title": "No hay audio que usar",
+      "message": "Elige al menos una pista con sonido en esta parte de la línea de tiempo e inténtalo de nuevo."
+    },
+    "track_toggle_failed": {
+      "title": "Resolve no cambió las pistas",
+      "message": "Comprueba en Resolve que las pistas no están bloqueadas e inténtalo de nuevo."
+    },
+    "render_failed": {
+      "title": "Resolve no pudo exportar el audio",
+      "message": "Comprueba que hay espacio libre en el disco y que la línea de tiempo se reproduce, e inténtalo de nuevo."
+    },
+    "render_busy": {
+      "title": "Resolve ya está exportando",
+      "message": "Espera a que termine o detenlo en Resolve, e inténtalo de nuevo."
+    },
+    "render_cancelled": {
+      "title": "Se detuvo la exportación del audio",
+      "message": "Nada cambió en tu línea de tiempo. Vuelve a empezar cuando quieras."
+    },
+    "locked_timeline": {
+      "title": "No se pudo añadir una pista",
+      "message": "La línea de tiempo puede estar bloqueada o en uso por otra persona. Desbloquéala en Resolve, o trabaja con una copia, e inténtalo de nuevo."
+    },
+    "template_missing": {
+      "title": "Falta la plantilla de los subtítulos",
+      "message": "Elige otro estilo de subtítulos e inténtalo de nuevo."
+    },
+    "insert_mismatch": {
+      "title": "Algunos subtítulos no quedaron en su sitio",
+      "message": "Resolve no puso todos los subtítulos en su tiempo exacto. Inténtalo de nuevo o usa la pista de subtítulos."
+    },
+    "insert_failed": {
+      "title": "No se pudieron añadir los subtítulos",
+      "message": "Comprueba que es la línea de tiempo que transcribiste, déjala abierta mientras se añaden e inténtalo de nuevo."
+    },
+    "native_waiting": {
+      "title": "Los subtítulos aún no están en la pista",
+      "message": "Inserta el clip desde el pool de medios de Resolve y vuelve aquí."
+    },
+    "bridge_timeout": {
+      "title": "Resolve no responde",
+      "message": "Puede estar ocupado o tener una ventana abierta. Cierra las ventanas abiertas en Resolve e inténtalo de nuevo."
+    },
+    "bridge_protocol": {
+      "title": "La app y su script de Resolve no coinciden",
+      "message": "Cierra Resolve, ábrelo de nuevo e inicia AutoSubs desde su menú. Si sigue igual, vuelve a instalar esta app."
+    },
+    "script_not_running": {
+      "title": "AutoSubs no está en marcha en Resolve",
+      "message": "En Resolve, elige Área de trabajo > Secuencias de comandos > AutoSubs y vuelve a comprobar."
+    },
+    "clips_blocked": {
+      "title": "Resolve no aceptó los subtítulos",
+      "message": "Inténtalo de nuevo o usa la pista de subtítulos."
+    },
+    "models_missing": {
+      "title": "Faltan modelos",
+      "message": "Descárgalos desde la lista de modelos o impórtalos de una carpeta, e inténtalo de nuevo."
+    },
+    "no_network": {
+      "title": "No hay conexión a internet",
+      "message": "Conéctate e inténtalo de nuevo, o importa los modelos de una carpeta. Una vez instalados, no hace falta internet."
+    },
+    "download_stalled": {
+      "title": "La descarga se detuvo",
+      "message": "La conexión se cortó o va muy lenta. Inténtalo de nuevo: la descarga sigue donde se quedó."
+    },
+    "http_error": {
+      "title": "El servidor no envió el modelo",
+      "message": "La página de la que vienen los modelos tiene un problema. Inténtalo más tarde o importa los modelos de una carpeta."
+    },
+    "disk_full": {
+      "title": "El disco está lleno",
+      "message": "Libera espacio e inténtalo de nuevo. Lo que ya se descargó se conserva."
+    },
+    "bad_hash": {
+      "title": "El archivo del modelo está dañado",
+      "message": "No es el archivo original, así que no se guardó. Inténtalo de nuevo. Si sigue igual, importa los modelos de una carpeta."
+    },
+    "unknown_model": {
+      "title": "Este modelo no está disponible",
+      "message": "Esta versión de la app no lo tiene. Elige otro en la lista de modelos."
+    },
+    "not_a_folder": {
+      "title": "Eso no es una carpeta",
+      "message": "Elige la carpeta que contiene los modelos, no uno de sus archivos."
+    },
+    "io_error": {
+      "title": "No se pudo leer o guardar un archivo",
+      "message": "Comprueba que el disco está conectado, tiene espacio y te deja guardar archivos, e inténtalo de nuevo."
+    },
+    "audio_missing": {
+      "title": "El audio ya no está",
+      "message": "La app guarda el audio solo hasta que se cierra. Vuelve a transcribirlo todo para corregir esta parte."
+    },
+    "bad_range": {
+      "title": "Esta parte no tiene audio",
+      "message": "Sus tiempos quedan fuera del audio. Corrige el inicio y el fin del subtítulo e inténtalo de nuevo."
     }
   }
 }

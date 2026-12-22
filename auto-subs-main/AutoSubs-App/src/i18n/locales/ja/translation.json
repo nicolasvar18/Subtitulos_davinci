@@ -10,7 +10,9 @@
       "listWordCount": "{{count}} 語",
       "styleTitle": "伏せ字の形式",
       "styleMiddle": "中央の文字 (H***o)",
-      "styleWhole": "単語全体 (*****)"
+      "styleWhole": "単語全体 (*****)",
+      "listBuiltIn": "標準",
+      "noLists": "利用できる単語リストがありません。"
     },
     "common": {
       "auto": "自動",
@@ -40,11 +42,6 @@
       },
       "textCaseTitle": "文字ケース",
       "textDensity": {
-        "single": "単語単位",
-        "less": "短め",
-        "standard": "標準",
-        "more": "長め",
-        "custom": "カスタム",
         "shorter": "行を短く",
         "longer": "行を長く"
       },
@@ -59,8 +56,28 @@
       "searchTargetPlaceholder": "ターゲット言語を検索...",
       "source": "ソース",
       "translate": "翻訳",
-      "nativeTranslation": "モデルネイティブ翻訳",
-      "googleTranslation": "Google翻訳"
+      "count_other": "{{count}} 言語",
+      "listEmpty": "何も選ばないと、すべての言語が対象です。",
+      "shortSingle": "1つの言語",
+      "shortMulti": "複数の言語",
+      "choice": {
+        "single": {
+          "title": "1つの言語",
+          "description": "自動で判定し、音声全体に使います。"
+        },
+        "multi": {
+          "title": "複数の言語",
+          "description": "区間ごとに自動で判定します。"
+        },
+        "list": {
+          "title": "この言語だけ",
+          "description": "各区間はリスト内の言語を使います。"
+        },
+        "fixed": {
+          "title": "言語を固定",
+          "description": "自分で選びます。自動判定はしません。"
+        }
+      }
     },
     "fileDialog": {
       "mediaFiles": "メディアファイル (ffmpeg 対応)"
@@ -134,7 +151,10 @@
     "startNewTranscription": "新しい文字起こしを開始",
     "next": "次へ",
     "refresh": "接続を更新",
-    "edit": "編集"
+    "edit": "編集",
+    "loading": "読み込み中",
+    "notifications": "通知",
+    "tryAgain": "もう一度試す"
   },
   "completion": {
     "noSpeechDetected": "音声が検出されませんでした。オーディオファイルが無音か、認識可能な音声が含まれていない可能性があります。"
@@ -176,21 +196,18 @@
       "json": {
         "title": "生JSON (.json)",
         "description": "単語の時刻、話者と編集を含みます。"
+      },
+      "vtt": {
+        "title": "Web 用字幕 (.vtt)",
+        "description": "Web サイトや Web プレーヤー向けの字幕です。"
       }
-    }
+    },
+    "exportAsVtt": "VTT としてエクスポート"
   },
   "gettingStarted": {
     "title": "AutoSubs へようこそ",
-    "description": "使用する言語を選択してください。インターフェース（利用可能な場合）と文字起こしに使用されます。",
-    "selectLanguage": "言語を選択",
-    "searchLanguage": "言語を検索...",
-    "noLanguageFound": "言語が見つかりません。",
-    "resolveNote": {
-      "openResolve": "DaVinci Resolve を開いて以下に移動：",
-      "workspace": "Workspace（上部メニュー）",
-      "scripts": "Scripts",
-      "autosubs": "AutoSubs"
-    },
+    "description": "アプリの言語を選んでください。音声の言語は自動で判定します。",
+    "resolveNote": "DaVinci Resolve を開いて以下に移動：",
     "continue": "始める"
   },
   "modelStatus": {
@@ -255,7 +272,13 @@
       "title": "モデル",
       "unused": "未使用",
       "downloadModel": "{{model}} をダウンロード",
-      "downloadFailed": "モデルをダウンロードできませんでした"
+      "downloadFailed": "モデルをダウンロードできませんでした",
+      "deleteFailed": "モデルを削除できませんでした",
+      "partsKept": {
+        "title": "一部はこのコンピューターに残ります",
+        "message": "単独のモデルとしても入っています：{{models}}。"
+      },
+      "cancelDownload": "ダウンロードを停止"
     },
     "diarize": {
       "label": "軽量な話者モデル",
@@ -465,18 +488,68 @@
         "incomplete": "このモデルファイルは不完全か破損しています。ダウンロードが途中で止まった可能性があります:\n\n{{path}}\n\nもう一度ダウンロードしてから読み込んでください。"
       }
     },
-    "inUse": "使用中"
+    "inUse": "使用中",
+    "auto": {
+      "label": "自動",
+      "description": "区間ごとに Parakeet か Whisper を選択",
+      "details": "言語を自動で判定します。Parakeet で文字にし、Parakeet が対応しない言語は Whisper を使います。",
+      "badge": "多言語"
+    },
+    "vad": {
+      "label": "音声検出"
+    },
+    "download": {
+      "title": "モデルをダウンロードしますか？",
+      "message": "この文字起こしに必要なモデルが、このコンピューターにまだありません。ダウンロードは一度だけで、その後はインターネットなしで動きます。",
+      "nonCommercial": "非商用のみ",
+      "license": "ライセンス：{{license}}",
+      "total": "合計",
+      "note": "接続が切れても、ダウンロードは途中から再開します。ファイルはすべて使用前に検査します。",
+      "confirm": "{{size}} をダウンロード"
+    },
+    "folder": {
+      "import": "フォルダから読み込む…",
+      "importing": "読み込み中",
+      "imported_other": "{{count}} 件のモデルを読み込みました",
+      "alreadyInstalled": "これらのモデルはすでに入っています",
+      "failed": "フォルダを読み込めませんでした",
+      "nothingFound": {
+        "title": "このフォルダにモデルがありません",
+        "message": "モデルが入っているフォルダを選んでください。すでにモデルがあるコンピューターから、モデルのフォルダをコピーできます。"
+      },
+      "reasons": {
+        "wrong_size": "不完全か、別のバージョンです",
+        "wrong_hash": "破損しているか、別のバージョンです",
+        "incomplete_model": "このモデルのほかのファイルが足りません",
+        "git_lfs_pointer": "実際のファイルへの参照だけです。本体もダウンロードしてください",
+        "archive": "圧縮されています。先に展開してください",
+        "not_supported": "このアプリでは使わない種類のファイルです",
+        "unreadable": "読み込めませんでした"
+      }
+    }
   },
   "progressSteps": {
-    "download": "モデルをダウンロード中",
-    "diarize": "話者を識別中",
     "processing": "処理中",
     "transcribe": "音声をテキストに変換中",
-    "align": "単語タイミングを調整中",
-    "translate": "{{language}} に翻訳中",
-    "normaliseAudio": "音声を正規化中",
-    "preparingAudio": "音声を準備中...",
-    "export": "エクスポート"
+    "stepCounter": "ステップ {{current}} / {{total}}",
+    "complete": "完了",
+    "transcriptReady": "文字起こしが完了しました",
+    "prepare": "音声とモデルを準備中",
+    "prepare.export": "タイムラインの音声を書き出し中",
+    "prepare.normalize": "音声を正規化中",
+    "prepare.download": "モデルをダウンロード中",
+    "prepare.asr": "音声モデルをダウンロード中",
+    "prepare.vad": "音声検出モデルをダウンロード中",
+    "prepare.diarize": "話者モデルをダウンロード中",
+    "prepare.aligner": "アライメントモデルをダウンロード中",
+    "analyze": "音声を解析中",
+    "analyze.vad": "発話区間を検出中",
+    "analyze.language": "言語を判定中",
+    "analyze.diarize": "話者を識別中",
+    "analyze.loading": "モデルをメモリに読み込み中",
+    "speakersFound_other": "話者 {{count}} 人",
+    "refine": "単語タイミングを調整中",
+    "finish": "字幕を整形中"
   },
   "settings": {
     "dtw": {
@@ -511,16 +584,6 @@
       "confirmTitle": "設定をリセット"
     },
     "help": "ヘルプ",
-    "support": {
-      "contributeTitle": "AutoSubs に貢献",
-      "contributeDescription": "バグを修正したり、新機能を追加したりできます。",
-      "contributeGuide": "貢献ガイド",
-      "quickStart": "クイックスタート",
-      "supportAutoSubs": "AutoSubs をサポート",
-      "helpDescription": "ガイドを読んだり、フィードバックを送ったりできます。",
-      "reportBug": "不具合を報告",
-      "requestFeature": "機能を提案"
-    },
     "title": "設定",
     "uiLanguage": {
       "title": "アプリの言語"
@@ -533,27 +596,34 @@
   "speakerEditor": {
     "colors": {
       "fill": "塗りつぶし",
-      "outline": "アウトライン"
+      "outline": "アウトライン",
+      "none": "なし"
     },
     "name": "名前",
     "namePlaceholder": "話者名を入力",
     "outputTrack": "出力トラック",
-    "customColor": "カスタムカラー"
+    "customColor": "カスタムカラー",
+    "style": "個別スタイル",
+    "track": {
+      "shared": "共通のトラック",
+      "own": "専用の新規トラック"
+    }
   },
   "subtitles": {
     "addToTimeline": "タイムラインに送信",
     "empty": {
-      "noSubtitlesAvailable": "文字起こしが完了すると、ここに字幕が表示されます"
+      "noSubtitlesAvailable": "文字起こしが完了すると、ここに字幕が表示されます",
+      "noMatches": "一致する字幕はありません"
     },
     "jumpToTimeline": "タイムライン上の地点にジャンプ",
-    "loading": "字幕を読み込み中...",
     "waitingForSubtitles": "字幕を待機中...",
     "search": {
       "clear": "検索をクリア",
       "caseMatch": "大文字/小文字を区別",
       "wholeWord": "完全一致",
       "replaceAll": "すべて置換",
-      "replaceWithPlaceholder": "次に置換..."
+      "replaceWithPlaceholder": "次に置換...",
+      "replaced_other": "{{count}} 件の字幕を変更しました"
     },
     "searchAria": "字幕を検索",
     "searchPlaceholderCount_other": "{{count}} 件の字幕を検索...",
@@ -571,7 +641,10 @@
     },
     "captionActions": {
       "addAfter": "字幕を追加",
-      "deleteCaption": "削除"
+      "deleteCaption": "削除",
+      "split": "カーソル位置で分割",
+      "merge": "次の字幕と結合",
+      "transcribeAgain": "もう一度文字起こし"
     },
     "changeSpeaker": "話者を変更",
     "timing": {
@@ -586,6 +659,104 @@
       "earlier": "0.1秒早く",
       "later": "0.1秒遅く",
       "duration": "長さ"
+    },
+    "draftTitle": "文字起こしの下書き",
+    "draftDescription": "ステップごとに精度が上がります",
+    "draftEmpty": "音声を聞き取り中…",
+    "speakerLabel": "話者 {{number}}",
+    "listLabel": "字幕リスト",
+    "emptyCaption": "空の字幕",
+    "captionText": "字幕 {{number}} のテキスト",
+    "play": {
+      "start": "この部分を再生",
+      "stop": "停止",
+      "failed": {
+        "title": "この部分を再生できませんでした",
+        "message": "音声が移動または削除された可能性があります。もう一度文字起こしすると、ここで聞けます。"
+      }
+    },
+    "speed": {
+      "tooFast": "読むには速すぎます：{{speed}} 文字/秒",
+      "noTime": "表示時間がありません"
+    },
+    "split": {
+      "notPossible": "ここでは分割できません",
+      "out_of_range": "先に字幕を選んでください。",
+      "edge": "カーソルを単語と単語の間に置いてください。",
+      "too_short": "短すぎて2つに分けられません。"
+    },
+    "saveFailed": {
+      "title": "最後の変更を保存できませんでした",
+      "message": "ディスクの空き容量を確認してください。変更はここに残っていて、次の編集で保存し直します。"
+    },
+    "recognition": {
+      "title": "認識の詳細",
+      "languages": "言語",
+      "engine": "エンジン",
+      "caption": "字幕 {{number}}",
+      "captions_other": "{{count}} 件",
+      "chooseCaption": "字幕を選ぶと詳細が表示されます。",
+      "count_other": "{{count}} 言語",
+      "share": "音声の {{percent}}",
+      "sure": "確信度 {{percent}}",
+      "reasons": {
+        "supported": "Parakeet が対応している言語です。",
+        "unsupported": "Parakeet が対応していない言語のため、Whisper を使いました。",
+        "parakeet_failed": "Parakeet の結果が音声と合わなかったため、Whisper を使いました。",
+        "parakeet_kept": "Whisper も試しましたが、Parakeet の結果のほうが良好でした。",
+        "parakeet_unavailable": "Parakeet を読み込めなかったため、Whisper を使いました。",
+        "manual": "エンジンまたは言語を自分で選びました。"
+      }
+    },
+    "weakLanguage": {
+      "hint_other": "{{languages}}：小さい Whisper モデルはこの言語で間違いが多くなります。モデル一覧で、より大きい Whisper モデルを選べます。",
+      "models": "モデル一覧を開く"
+    },
+    "warnings": {
+      "parakeet_unavailable": {
+        "title": "Whisper だけを使いました",
+        "message": "Parakeet を読み込めませんでした。多くはメモリ不足が原因です。ほかのアプリを閉じてもう一度文字起こしすると、結果が良くなります。"
+      },
+      "other": "予定と異なる処理がありました（{{code}}）。"
+    },
+    "review": {
+      "filter": "要確認",
+      "filterHint": "確認が必要な字幕だけを表示",
+      "previous": "前の要確認",
+      "next": "次の要確認",
+      "pending": "確認が必要：{{count}} 件",
+      "markReviewed": "確認済みにする",
+      "markAll": "すべて確認済みにする",
+      "allDone": "確認が必要な字幕はもうありません",
+      "noText": "テキストのない音声、{{seconds}} 秒",
+      "addCaption": "字幕を追加",
+      "dismiss": "無視する",
+      "reasons": {
+        "wrong_language": "別の言語の文章に見えます",
+        "wrong_script": "別の言語の文字が含まれています",
+        "language_uncertain": "言語がはっきりしません",
+        "low_confidence": "聞き取りが間違っている可能性があります",
+        "repeated": "同じ言葉が繰り返されています",
+        "too_fast": "時間の割に言葉が多すぎます",
+        "too_slow": "時間の割に言葉が少なすぎます",
+        "other": "確認してください"
+      }
+    },
+    "transcribeAgain": {
+      "description": "{{start}} から {{end}} までだけが変わります。元に戻すこともできます。",
+      "scope": "対象の範囲",
+      "onlyCaption": "この字幕",
+      "section": "同じ区間（{{count}} 件）",
+      "sectionHint": "前後に続く同じ言語の字幕です：{{language}}。",
+      "language": "話されている言語",
+      "automatic": "自動",
+      "notThisLanguage": "この言語は非対応",
+      "running": "この部分を聞き直しています",
+      "stop": "停止",
+      "nothingFound": "この部分に言葉が見つかりませんでした。何も変更していません。",
+      "busy": "実行中の文字起こしが終わるまでお待ちください。",
+      "failed": "この部分を文字起こしできませんでした",
+      "done": "この部分をもう一度文字起こししました"
     }
   },
   "theme": {
@@ -604,13 +775,6 @@
       "delete_title": "文字起こしを削除しますか？",
       "delete_description": "履歴から文字起こしが完全に削除されます。この操作は取り消せません。"
     },
-    "update": {
-      "downloading": "アップデートをダウンロード中",
-      "installing": "アップデートをインストール中",
-      "restarting": "AutoSubs を再起動中",
-      "installUpdateNow": "インストールして再起動",
-      "newVersionAvailable": "アップデートがあります"
-    },
     "resolve": {
       "productName": "DaVinci Resolve",
       "description": "ワークスペーススクリプト連携",
@@ -618,7 +782,7 @@
         "canGetAudio": "タイムラインから音声を取得し、字幕を送信できます。",
         "cantConnect": "タイムラインに接続できません",
         "connected": "接続済み",
-        "openResolve": "Resolve で Workspace → Scripts → AutoSubs を実行してください。"
+        "openResolve": "Resolve で {{path}} を実行してください。"
       }
     },
     "premiere": {
@@ -659,11 +823,6 @@
     "replaceAll": "すべて置換 ({{count}})"
   },
   "captions": {
-    "track": {
-      "label": "出力トラック",
-      "placeholder": "トラックを選択",
-      "none": "トラックなし"
-    },
     "style": {
       "loading": "テンプレートを読み込み中...",
       "noTemplates": "テンプレートが見つかりません。",
@@ -686,10 +845,10 @@
     },
     "notConnected": "タイムラインに字幕を送るには DaVinci Resolve に接続してください。",
     "noSubtitles": "送信する字幕がありません",
-    "chooseTrack": "出力トラックを選択",
     "errors": {
       "notConnected": "エディターが接続されていません。テンプレートをカスタマイズするには DaVinci Resolve、Adobe Premiere Pro、または After Effects に接続してください。",
-      "timedOut": "接続がタイムアウトしました。編集ソフトが起動しているか確認して、もう一度お試しください。"
+      "timedOut": "接続がタイムアウトしました。編集ソフトが起動しているか確認して、もう一度お試しください。",
+      "templatesFailed": "テンプレートを読み込めませんでした"
     },
     "sentAgain": "送信済み · もう一度送信",
     "title": "出力設定",
@@ -702,13 +861,7 @@
       "failed": "タイムラインのスタイルを更新できませんでした"
     },
     "send": {
-      "adding": "送信中...",
-      "placedPartial": "{{total}}件中{{placed}}件の字幕を配置しました",
-      "blockedHint": "一部のキャプションがブロックされました。出力トラックに「Add to New Track」を選択してください。",
-      "skippedHint": "タイムラインの範囲外の字幕はスキップされました。"
-    },
-    "conflict": {
-      "hasConflicts": "このトラックには競合するクリップがあります。字幕が既存のコンテンツと重複する可能性があります。"
+      "adding": "送信中..."
     },
     "preset": {
       "new": "新規プリセット",
@@ -746,7 +899,8 @@
       "errors": {
         "invalidJson": "有効なプリセットファイルのように見えません。",
         "captureFailed": "Resolveから字幕設定を読み取れませんでした。",
-        "nameRequired": "名前を入力してください。"
+        "nameRequired": "名前を入力してください。",
+        "saveFailed": "プリセットを保存できませんでした"
       },
       "previewFailed": "プレビューを作成できません",
       "needsResolve": "DaVinci Resolve を開くと編集できます。",
@@ -756,21 +910,83 @@
     },
     "chooseStyle": "スタイルを選択",
     "speakerCount_one": "話者 {{count}} 人",
-    "speakerCount_other": "話者 {{count}} 人"
+    "speakerCount_other": "話者 {{count}} 人",
+    "font": {
+      "swapped": {
+        "title": "フォントを {{font}} に変更しました",
+        "message": "通常のフォントではこの言語を表示できません。別のフォントは字幕スタイルで選べます。"
+      },
+      "missing": {
+        "title": "この言語のフォントがありません",
+        "message": "字幕が空の四角で表示される場合があります。{{script}} 用のフォント（無料の Noto フォントなど）を入れてから、もう一度追加してください。"
+      }
+    },
+    "mode": {
+      "label": "追加方法",
+      "newTrack": "新しいトラックに追加します。ほかは変わりません。",
+      "textplus": {
+        "name": "Text+ タイトル",
+        "description": "字幕ごとに装飾付きタイトルを自動で配置します。"
+      },
+      "native": {
+        "name": "字幕トラック",
+        "description": "Resolve 標準の字幕です。最後に2回クリックします。"
+      }
+    },
+    "native": {
+      "title": "Resolve で2回クリック",
+      "description": "字幕はメディアプールに用意してあり、新しいトラックも追加済みです。",
+      "steps": {
+        "find": "DaVinci Resolve のメディアプールで、このクリップを探します：",
+        "insert": "右クリックして、次を選びます：",
+        "back": "ここに戻ります。アプリが字幕を1つずつ確認します。"
+      },
+      "waiting": "トラックに字幕が現れるのを待っています",
+      "unreachable": "Resolve が応答しません。アプリは確認を続けます。",
+      "retry": "Resolve で元に戻し、タイムコードを使う項目でクリップをもう一度挿入してください。",
+      "keep": "このままにする",
+      "check": "今すぐ確認",
+      "trackLeft": {
+        "title": "空のトラックが残っています",
+        "message": "アプリから削除できませんでした。Resolve で削除してください。"
+      }
+    },
+    "result": {
+      "placed_other": "{{count}} 件の字幕を配置しました",
+      "partial": "{{count}} 件中 {{placed}} 件の字幕を配置しました",
+      "track": "新しいトラック：{{track}}",
+      "skipped_other": "{{count}} 件の字幕を除外しました。空か、タイムラインの範囲外です。",
+      "extra_other": "トラックに余分な字幕が {{count}} 件あります。",
+      "missing": "字幕 {{number}} が {{at}} にありません。",
+      "moved": "字幕 {{number}} の開始が {{want}} ではなく {{got}} です。",
+      "resized": "字幕 {{number}} の長さが {{want}} フレームではなく {{got}} フレームです。",
+      "more": "ほか {{count}} 件",
+      "rolledBack": "追加した分は取り除きました。タイムラインは元のままです。",
+      "notRolledBack": "新しいトラックに字幕が残っている場合があります。Resolve でそのトラックを削除してください。"
+    }
   },
   "errorDialog": {
     "addToTimelineFailed": "字幕をタイムラインに追加できませんでした",
-    "clipsBlocked": "出力トラックにキャプションを配置できませんでした。「Add to New Track」を試してください。",
     "reformatFailed": "再整形に失敗",
-    "translationUnavailable": {
-      "title": "翻訳できませんでした",
-      "message": "翻訳サービスに接続できませんでした。字幕は元の言語のままです。"
+    "copied": "コピーしました",
+    "unknownHint": "もう一度お試しください。繰り返す場合は、診断情報をコピーして問い合わせに添えてください。",
+    "details": "詳細",
+    "openLogs": "ログを開く",
+    "copyDiagnostic": "診断情報をコピー",
+    "copiedHint": "問い合わせ先に貼り付けてください。ファイルの場所は含まれず、何も送信していません。",
+    "copyFailed": "コピーできませんでした",
+    "logsFailed": "ログフォルダを開けませんでした",
+    "modelsFailed": "モデルを準備できませんでした",
+    "transcriptionFailed": "文字起こしが止まりました",
+    "exportFailed": "書き出しに失敗しました",
+    "noSpeech": {
+      "title": "話し声が見つかりませんでした",
+      "timeline": "選んだトラックに話し声がありません。会話のトラックが選ばれていて、ミュートになっていないか確認してから、もう一度お試しください。",
+      "file": "このファイルには話し声がないか、声が小さすぎます。再生して音を確認してください。"
     },
-    "copyLogsAndReport": "ログをコピーして報告",
-    "copied": "クリップボードにコピーしました",
-    "sameLanguageSourceAndTarget": {
-      "title": "元の言語と翻訳先の言語が同じです",
-      "message": "翻訳する前に、元の言語または翻訳先の言語を変更してください。"
+    "notTranslated": {
+      "title": "翻訳されませんでした",
+      "message": "このモデルはこの組み合わせの翻訳ができません。字幕は話されている言語のままです。"
     }
   },
   "workspace": {
@@ -782,12 +998,22 @@
       "choose": "エディターを選択",
       "connect": {
         "davinciTitle": "ResolveでAutoSubsを開く",
-        "davinciBody": "Workspace › Scripts › AutoSubs を実行してから戻ってください。タイムラインが自動で表示されます。",
         "premiereTitle": "Premiere Proを開く",
         "aftereffectsTitle": "After Effectsを開く",
         "adobeBody": "AutoSubs拡張機能は自動で接続します。タイムラインがここに表示されます。",
         "notConnected": "未接続",
-        "refresh": "再確認"
+        "refresh": "再確認",
+        "checking": "接続を確認中",
+        "noTimeline": "タイムラインなし",
+        "noTimelineTitle": "タイムラインを開く",
+        "noTimelineBody": "Resolve に接続しました。タイムラインを開くと、トラックがここに表示されます。",
+        "stillNoTimeline": "Resolve でまだタイムラインが開かれていません。",
+        "stillNotConnected": "Resolve からまだ応答がありません。Resolve を開くたびに、メニューから AutoSubs を起動してください。",
+        "steps": {
+          "open": "DaVinci Resolve でプロジェクトを開きます。",
+          "menu": "メニューバーで次を選びます：",
+          "back": "ここに戻ります。タイムラインは自動で表示されます。"
+        }
       }
     },
     "moreActions": "その他の操作",
@@ -829,19 +1055,33 @@
       "allFiles_one": "{{count}} ファイルを編集中",
       "allFiles_other": "全 {{count}} ファイルを編集中"
     },
-    "reformattingFiles": "{{total}} 件中 {{done}} 件を再フォーマット中…"
+    "reformattingFiles": "{{total}} 件中 {{done}} 件を再フォーマット中…",
+    "redo": "やり直す",
+    "resizePanes": "パネルの幅を変更",
+    "flow": {
+      "label": "字幕を追加するまでの手順",
+      "connect": "接続",
+      "configure": "設定",
+      "transcribe": "文字起こし",
+      "review": "確認",
+      "insert": "挿入",
+      "export": "書き出し",
+      "done": "完了"
+    }
   },
   "format": {
     "style": {
       "label": "字幕スタイル",
       "youtube": "YouTube",
-      "social": "ショート・リール",
+      "social": "縦型（Reels、TikTok）",
       "broadcast": "放送",
       "film": "映画・ドラマ",
       "custom": "カスタム",
       "reference": "{{name}}風",
       "adapts": "言語に合わせて調整",
-      "reset": "スタイルに戻す"
+      "reset": "スタイルに戻す",
+      "standard": "標準",
+      "customDescription": "行数、長さ、タイミングを自分で設定"
     },
     "sample": {
       "restore": "サンプルテキストを元に戻す",
@@ -855,6 +1095,152 @@
     "lineLimit": {
       "label": "行の長さ",
       "clear": "スタイルの長さを使う"
+    }
+  },
+  "resolveMenu": {
+    "workspace": "Workspace",
+    "scripts": "Scripts",
+    "insertSelected": "Insert Selected Subtitles to...",
+    "usingTimecode": "Timeline Using Timecode",
+    "namesInEnglish": "メニュー名は英語版 Resolve のものです。",
+    "inEnglish": "英語：{{path}}"
+  },
+  "adobe": {
+    "connected": "{{app}} に接続しました",
+    "disconnected": "{{app}} との接続が切れました",
+    "noAnswer": "編集ソフトが応答しませんでした。プロジェクトが開いていて、AutoSubs 拡張機能が動いているか確認してから、もう一度お試しください。",
+    "trackCreated": "字幕を新しいトラックに追加しました",
+    "srtImported": "字幕を SRT ファイルとしてプロジェクトに読み込みました"
+  },
+  "player": {
+    "audio": "音声プレーヤー",
+    "video": "動画プレーヤー",
+    "speed": "再生速度",
+    "play": "再生",
+    "pause": "一時停止",
+    "failed": "このファイルはプレビューできませんが、文字起こしはできます。"
+  },
+  "help": {
+    "resolve": "DaVinci Resolve に接続",
+    "keys": {
+      "title": "リストのキー操作",
+      "choose": "字幕を選ぶ",
+      "edit": "テキストを編集",
+      "moveWord": "単語を上下に移動",
+      "review": "要確認の字幕を順に見る"
+    },
+    "madeWith": "使用しているもの",
+    "basedOn": "このアプリの土台です",
+    "local": "すべてこのコンピューターで動きます。何もアップロードしません。"
+  },
+  "errors": {
+    "no_project": {
+      "title": "プロジェクトが開かれていません",
+      "message": "DaVinci Resolve でプロジェクトを開いてから、もう一度確認してください。"
+    },
+    "no_timeline": {
+      "title": "タイムラインが開かれていません",
+      "message": "DaVinci Resolve でタイムラインを開いてから、もう一度確認してください。"
+    },
+    "no_audio_track": {
+      "title": "使える音声がありません",
+      "message": "タイムラインのこの範囲に音があるトラックを1つ以上選んでから、もう一度お試しください。"
+    },
+    "track_toggle_failed": {
+      "title": "Resolve でトラックを切り替えられませんでした",
+      "message": "Resolve でトラックがロックされていないか確認してから、もう一度お試しください。"
+    },
+    "render_failed": {
+      "title": "Resolve が音声を書き出せませんでした",
+      "message": "ディスクの空き容量と、タイムラインが再生できるかを確認してから、もう一度お試しください。"
+    },
+    "render_busy": {
+      "title": "Resolve はすでに書き出し中です",
+      "message": "終わるまで待つか、Resolve で停止してから、もう一度お試しください。"
+    },
+    "render_cancelled": {
+      "title": "音声の書き出しを停止しました",
+      "message": "タイムラインは変わっていません。いつでもやり直せます。"
+    },
+    "locked_timeline": {
+      "title": "トラックを追加できませんでした",
+      "message": "タイムラインがロックされているか、ほかの人が使用中の可能性があります。Resolve でロックを解除するか、コピーを使って、もう一度お試しください。"
+    },
+    "template_missing": {
+      "title": "字幕のテンプレートがありません",
+      "message": "別の字幕スタイルを選んで、もう一度お試しください。"
+    },
+    "insert_mismatch": {
+      "title": "一部の字幕が正しい位置に入りませんでした",
+      "message": "Resolve がすべての字幕を正確な時刻に配置できませんでした。もう一度試すか、字幕トラックを使ってください。"
+    },
+    "insert_failed": {
+      "title": "字幕を追加できませんでした",
+      "message": "文字起こししたタイムラインかどうかを確認し、追加が終わるまで開いたままにして、もう一度お試しください。"
+    },
+    "native_waiting": {
+      "title": "字幕はまだトラックにありません",
+      "message": "Resolve のメディアプールからクリップを挿入してから、ここに戻ってください。"
+    },
+    "bridge_timeout": {
+      "title": "Resolve が応答しません",
+      "message": "処理中か、ウィンドウが開いている可能性があります。Resolve で開いているウィンドウを閉じてから、もう一度お試しください。"
+    },
+    "bridge_protocol": {
+      "title": "アプリと Resolve のスクリプトが合っていません",
+      "message": "Resolve を閉じてから開き直し、メニューから AutoSubs を起動してください。続く場合は、このアプリを入れ直してください。"
+    },
+    "script_not_running": {
+      "title": "Resolve で AutoSubs が動いていません",
+      "message": "Resolve で Workspace > Scripts > AutoSubs を選んでから、もう一度確認してください。"
+    },
+    "clips_blocked": {
+      "title": "Resolve が字幕を受け付けませんでした",
+      "message": "もう一度試すか、字幕トラックを使ってください。"
+    },
+    "models_missing": {
+      "title": "モデルが足りません",
+      "message": "モデル一覧からダウンロードするか、フォルダから読み込んで、もう一度お試しください。"
+    },
+    "no_network": {
+      "title": "インターネットに接続されていません",
+      "message": "接続してもう一度試すか、フォルダからモデルを読み込んでください。入れた後はインターネットは不要です。"
+    },
+    "download_stalled": {
+      "title": "ダウンロードが止まりました",
+      "message": "接続が切れたか、とても遅くなっています。もう一度試すと、途中から再開します。"
+    },
+    "http_error": {
+      "title": "サーバーからモデルを取得できませんでした",
+      "message": "モデルの配布元に問題があります。後でもう一度試すか、フォルダからモデルを読み込んでください。"
+    },
+    "disk_full": {
+      "title": "ディスクの空きがありません",
+      "message": "空き容量を増やしてから、もう一度お試しください。ダウンロード済みの分は残ります。"
+    },
+    "bad_hash": {
+      "title": "モデルファイルが破損しています",
+      "message": "元のファイルと異なるため、保存しませんでした。もう一度お試しください。続く場合は、フォルダからモデルを読み込んでください。"
+    },
+    "unknown_model": {
+      "title": "このモデルは使えません",
+      "message": "このバージョンのアプリにはありません。モデル一覧で別のモデルを選んでください。"
+    },
+    "not_a_folder": {
+      "title": "フォルダではありません",
+      "message": "中のファイルではなく、モデルが入っているフォルダを選んでください。"
+    },
+    "io_error": {
+      "title": "ファイルを読み書きできませんでした",
+      "message": "ディスクが接続され、空きがあり、保存できる状態か確認してから、もう一度お試しください。"
+    },
+    "audio_missing": {
+      "title": "音声がもうありません",
+      "message": "音声はアプリを閉じるまでしか残りません。この部分を直すには、全体をもう一度文字起こししてください。"
+    },
+    "bad_range": {
+      "title": "この部分には音声がありません",
+      "message": "時刻が音声の範囲外です。字幕の開始と終了を直してから、もう一度お試しください。"
     }
   }
 }
