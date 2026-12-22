@@ -33,6 +33,7 @@ thiserror = "2"
 base64 = "0.22"
 rustfft = "6"
 unicode-normalization = "0.1"
+whatlang = "0.18"
 
 [features]
 coreml = ["whisper-rs/coreml", "diarize/coreml", "ort/coreml"]

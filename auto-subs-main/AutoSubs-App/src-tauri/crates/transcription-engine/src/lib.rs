@@ -1,5 +1,6 @@
 pub mod align;
 pub mod audio;
+pub mod auto;
 pub mod engine;
 pub mod keyword_boost;
 pub mod engines;

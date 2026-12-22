@@ -42,6 +42,52 @@ pub fn get_segments(
     Ok(build_segments(&raw, int_samples))
 }
 
+/// How speech is told apart from silence.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VadSettings {
+    /// Audio given to the recogniser before and after each stretch of speech.
+    pub start_pad_ms: u32,
+    pub end_pad_ms: u32,
+    /// Shorter silences do not separate two stretches of speech.
+    pub min_silence_ms: u32,
+    /// Speech probability, 0 to 1, above which a frame counts as speech.
+    pub threshold: f32,
+}
+
+impl Default for VadSettings {
+    fn default() -> Self {
+        Self { start_pad_ms: 200, end_pad_ms: 200, min_silence_ms: 200, threshold: 0.5 }
+    }
+}
+
+/// Start and end of every stretch of speech, in seconds and without padding.
+/// `samples` are 16 kHz mono.
+pub fn detect_speech(vad_model: &str, samples: &[f32], settings: &VadSettings) -> Result<Vec<(f64, f64)>> {
+    /// Long enough for a "sí" or a "no", too long for a click.
+    const MIN_SPEECH_MS: i32 = 100;
+    if samples.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut ctx_params = WhisperVadContextParams::new();
+    ctx_params.set_n_threads(1); // See `get_segments`.
+    let mut vad = WhisperVadContext::new(vad_model, ctx_params)?;
+    let mut params = WhisperVadParams::new();
+    params.set_threshold(settings.threshold.clamp(0.05, 0.95));
+    params.set_min_silence_duration(settings.min_silence_ms.min(5_000) as i32);
+    params.set_min_speech_duration(MIN_SPEECH_MS);
+    params.set_speech_pad(0);
+    let total = samples.len() as f64 / 16_000.0;
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for segment in vad.segments_from_samples(params, samples)? {
+        let start = (segment.start as f64 / 100.0).clamp(out.last().map_or(0.0, |s| s.1), total);
+        let end = (segment.end as f64 / 100.0).min(total);
+        if end > start {
+            out.push((start, end));
+        }
+    }
+    Ok(out)
+}
+
 /// Pad the raw VAD boundaries and cut the matching samples out of `int_samples`.
 /// Indices are computed in f64 and clamped as `usize`: an f32 clamp bound cannot
 /// represent sample counts above 2^24 exactly and can round past the buffer end.
