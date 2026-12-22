@@ -15,7 +15,7 @@ use transcription_engine::manifest::DEFAULT_MODEL_ID;
 use transcription_engine::model_manager::ModelError;
 use transcription_engine::vad::VadSettings;
 use transcription_engine::{
-    Callbacks, CaptionOptions, CensorStyle, CueTiming, DiarizeBackend, Engine, EngineConfig, FormatStyle,
+    Callbacks, CaptionOptions, CensorStyle, CueTiming, DiarizeBackend, Engine, EngineConfig, FormatStyle, FrameRate,
     LabeledProgressFn, ModelManager, PostProcessConfig, ProgressType, Segment as WDSegment, SegmentStage, StyleScript,
     TextCase, TextDensity, TranscribeOptions, TranscribeOutput, format_captions,
 };
@@ -169,6 +169,8 @@ pub struct FrontendTranscribeOptions {
     /// A caption style, which replaces the line count, line limit and timing
     /// with its values for the text's script.
     pub caption_style: Option<FormatStyle>,
+    /// The timeline's rate, so the gap between subtitles is in whole frames.
+    pub frame_rate: Option<FrameRate>,
     // Content formatting (applied after structural line wrapping).
     pub text_case: Option<String>,
     pub remove_punctuation: Option<bool>,
@@ -229,6 +231,7 @@ impl FrontendTranscribeOptions {
             max_chars_per_line: self.custom_max_chars_per_line,
             max_words_per_line: self.custom_max_words_per_line,
             timing: self.timing.to_engine()?,
+            frame_rate: self.frame_rate,
             text_case: parse_text_case(self.text_case.as_deref()),
             remove_punctuation: self.remove_punctuation.unwrap_or(false),
             censored_words: self.censored_words.clone().unwrap_or_default(),
@@ -813,7 +816,7 @@ fn wd_to_app_segment(seg: &WDSegment) -> Segment {
     }
 }
 
-fn to_engine_segment(seg: &Segment) -> WDSegment {
+pub(crate) fn to_engine_segment(seg: &Segment) -> WDSegment {
     let words = seg.words.as_ref().map(|words| {
         words
             .iter()
@@ -897,6 +900,8 @@ pub struct FrontendFormattingOptions {
     /// A caption style, which sets the line count, line limit and timing for
     /// the text's script; the options above that are given replace its values.
     pub caption_style: Option<FormatStyle>,
+    /// The timeline's rate, so the gap between subtitles is in whole frames.
+    pub frame_rate: Option<FrameRate>,
     // Content formatting (applied after structural line wrapping).
     pub text_case: Option<String>,
     pub remove_punctuation: Option<bool>,
@@ -918,6 +923,7 @@ pub async fn reformat_subtitles(
         max_chars_per_line: options.custom_max_chars_per_line,
         max_words_per_line: options.custom_max_words_per_line,
         timing: options.timing.to_engine()?,
+        frame_rate: options.frame_rate,
         text_case: parse_text_case(options.text_case.as_deref()),
         remove_punctuation: options.remove_punctuation.unwrap_or(false),
         censored_words: options.censored_words.unwrap_or_default(),
@@ -945,6 +951,7 @@ pub struct CaptionStyleValues {
 
 #[derive(Debug, Serialize)]
 pub struct CaptionStyles {
+    pub standard: CaptionStyleValues,
     pub youtube: CaptionStyleValues,
     pub social: CaptionStyleValues,
     pub broadcast: CaptionStyleValues,
@@ -983,6 +990,7 @@ pub fn caption_styles(lang: Option<String>, text: Option<String>) -> CaptionStyl
         }
     };
     CaptionStyles {
+        standard: resolve(FormatStyle::Standard),
         youtube: resolve(FormatStyle::Youtube),
         social: resolve(FormatStyle::Social),
         broadcast: resolve(FormatStyle::Broadcast),

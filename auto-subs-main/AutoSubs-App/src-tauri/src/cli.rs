@@ -23,11 +23,12 @@ use tauri_plugin_cli::{CliExt, Matches};
 #[allow(unused_imports)]
 use std::process::Command;
 
-use crate::transcript_types::{Segment, Transcript};
-use crate::transcription_api::{FrontendTranscribeOptions, transcribe_audio};
+use crate::transcript_types::Transcript;
+use crate::transcription_api::{FrontendTranscribeOptions, to_engine_segment, transcribe_audio};
 use transcription_engine::auto::LanguageMode;
+use transcription_engine::export::{FileCue, to_srt, to_vtt};
 use transcription_engine::manifest::{DEFAULT_MODEL_ID, MANIFEST};
-use transcription_engine::{ModelManager, TextDensity};
+use transcription_engine::{FormatStyle, FrameRate, ModelManager, TextDensity};
 
 /// True when the app was launched with CLI arguments, meaning "run headless,
 /// don't open a window". Checked against raw `argv` *before* the Tauri app is
@@ -142,6 +143,9 @@ async fn run_transcribe<R: Runtime>(app: AppHandle<R>, m: Matches) -> ! {
         None
     };
 
+    let max_chars = arg_num(&m, "max-chars-per-line");
+    let max_words = arg_num(&m, "max-words-per-line");
+
     // Validate --density up front: an unknown value is a usage error rather than
     // a silent fall back to the default density (which would produce wrapping the
     // user didn't ask for). The accepted values match `TextDensity`'s serde repr.
@@ -152,6 +156,28 @@ async fn run_transcribe<R: Runtime>(app: AppHandle<R>, m: Matches) -> ! {
                 eprintln!(
                     "autosubs: unknown density '{s}' (expected less, standard, more, single, or custom)"
                 );
+                flush_and_exit(2);
+            }
+        },
+        None => None,
+    };
+
+    let style = match arg_str(&m, "style").as_deref().map(parse_style) {
+        Some(Some(style)) => Some(style),
+        Some(None) => {
+            eprintln!("autosubs: unknown style (expected standard, youtube, vertical, broadcast, or film)");
+            flush_and_exit(2);
+        }
+        // The same subtitles as the app makes, unless their size is asked for.
+        None if density.is_some() || max_chars.is_some() || max_words.is_some() => None,
+        None => Some(FormatStyle::Standard),
+    };
+
+    let frame_rate = match arg_str(&m, "frame-rate") {
+        Some(rate) => match rate.trim().parse().ok().and_then(FrameRate::from_decimal) {
+            Some(rate) => Some(rate),
+            None => {
+                eprintln!("autosubs: unknown frame rate '{rate}' (expected one such as 23.976, 25 or 29.97)");
                 flush_and_exit(2);
             }
         },
@@ -199,10 +225,11 @@ async fn run_transcribe<R: Runtime>(app: AppHandle<R>, m: Matches) -> ! {
         diarize_backend,
         density,
         max_lines: arg_num(&m, "max-lines"),
-        custom_max_chars_per_line: arg_num(&m, "max-chars-per-line"),
-        custom_max_words_per_line: arg_num(&m, "max-words-per-line"),
+        custom_max_chars_per_line: max_chars,
+        custom_max_words_per_line: max_words,
         timing: Default::default(),
-        caption_style: None,
+        caption_style: style,
+        frame_rate,
         text_case: arg_str(&m, "text-case"),
         remove_punctuation: Some(arg_flag(&m, "remove-punctuation")),
         censored_words: None,
@@ -277,8 +304,8 @@ async fn run_transcribe<R: Runtime>(app: AppHandle<R>, m: Matches) -> ! {
                 OutputFormat::Json => serde_json::to_string_pretty(&transcript)
                     .unwrap_or_else(|e| fail(&format!("failed to serialize transcript: {e}"))),
                 OutputFormat::Text => render_text(&transcript),
-                OutputFormat::Srt => render_srt(&transcript),
-                OutputFormat::Vtt => render_vtt(&transcript),
+                OutputFormat::Srt => to_srt(&file_cues(&transcript)),
+                OutputFormat::Vtt => to_vtt(&file_cues(&transcript)),
             };
             if !rendered.ends_with('\n') {
                 rendered.push('\n');
@@ -374,15 +401,6 @@ fn resolve_format(explicit: Option<&str>, output: Option<&str>) -> Result<Output
     Ok(OutputFormat::Text)
 }
 
-/// Speaker label for a segment, e.g. `Speaker 1`. `speaker_id` is the engine's
-/// numeric id ("1", "2", …) or "?" when unknown.
-fn speaker_prefix(seg: &Segment) -> String {
-    seg.speaker_id
-        .as_deref()
-        .map(|id| format!("Speaker {id}: "))
-        .unwrap_or_default()
-}
-
 fn hms(seconds: f64) -> (u64, u64, u64, u64) {
     let total_ms = (seconds.max(0.0) * 1000.0).round() as u64;
     (
@@ -391,16 +409,6 @@ fn hms(seconds: f64) -> (u64, u64, u64, u64) {
         (total_ms / 1000) % 60,
         total_ms % 1000,
     )
-}
-
-fn ts_srt(s: f64) -> String {
-    let (h, m, s, ms) = hms(s);
-    format!("{h:02}:{m:02}:{s:02},{ms:03}")
-}
-
-fn ts_vtt(s: f64) -> String {
-    let (h, m, s, ms) = hms(s);
-    format!("{h:02}:{m:02}:{s:02}.{ms:03}")
 }
 
 fn ts_clock(s: f64) -> String {
@@ -466,35 +474,9 @@ fn text_line(start: f64, speaker: &Option<String>, text: &str) -> String {
     format!("[{}] {prefix}{text}\n", ts_clock(start))
 }
 
-fn render_srt(t: &Transcript) -> String {
-    let mut out = String::new();
-    for (i, seg) in t.segments.iter().enumerate() {
-        let end = seg.end.max(seg.start);
-        out.push_str(&format!(
-            "{}\n{} --> {}\n{}{}\n\n",
-            i + 1,
-            ts_srt(seg.start),
-            ts_srt(end),
-            speaker_prefix(seg),
-            seg.text.trim()
-        ));
-    }
-    out
-}
-
-fn render_vtt(t: &Transcript) -> String {
-    let mut out = String::from("WEBVTT\n\n");
-    for seg in &t.segments {
-        let end = seg.end.max(seg.start);
-        out.push_str(&format!(
-            "{} --> {}\n{}{}\n\n",
-            ts_vtt(seg.start),
-            ts_vtt(end),
-            speaker_prefix(seg),
-            seg.text.trim()
-        ));
-    }
-    out
+/// The cues of an SRT or VTT file, with "Speaker N: " when there are speakers.
+fn file_cues(t: &Transcript) -> Vec<FileCue> {
+    t.segments.iter().map(|seg| FileCue::with_speaker(&to_engine_segment(seg))).collect()
 }
 
 /// Print an error as a JSON object on stderr and exit non-zero. Never returns.
@@ -562,7 +544,14 @@ fn arg_flag(m: &Matches, name: &str) -> bool {
 }
 
 fn arg_num<T: std::str::FromStr>(m: &Matches, name: &str) -> Option<T> {
-    arg_str(m, name).and_then(|s| s.parse().ok())
+    let text = arg_str(m, name)?;
+    match text.trim().parse() {
+        Ok(number) => Some(number),
+        Err(_) => {
+            eprintln!("autosubs: --{name} takes a whole number, not '{text}'");
+            flush_and_exit(2);
+        }
+    }
 }
 
 /// Parse a `--density` value into `TextDensity`, case-insensitively. Returns
@@ -570,6 +559,10 @@ fn arg_num<T: std::str::FromStr>(m: &Matches, name: &str) -> Option<T> {
 fn parse_density(s: &str) -> Option<TextDensity> {
     let lower = s.trim().to_ascii_lowercase();
     serde_json::from_value(serde_json::Value::String(lower)).ok()
+}
+
+fn parse_style(s: &str) -> Option<FormatStyle> {
+    serde_json::from_value(serde_json::Value::String(s.trim().to_ascii_lowercase())).ok()
 }
 
 /// If clap captured `--help`, return the rendered help text it wants printed.

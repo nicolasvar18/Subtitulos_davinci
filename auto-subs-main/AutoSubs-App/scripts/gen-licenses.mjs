@@ -164,6 +164,12 @@ const OTHER_PARTS = [
     files: [path.join(srcTauri, 'crates', 'diarize', 'crates', 'knf-rs', 'sys', 'knf', 'LICENSE')],
   },
   {
+    name: 'BudouX',
+    license: 'Apache-2.0',
+    source: 'https://github.com/google/budoux',
+    files: [path.join(srcTauri, 'crates', 'transcription-engine', 'src', 'formatting', 'budoux', 'LICENSE')],
+  },
+  {
     name: 'dkjson',
     license: 'MIT',
     source: 'http://dkolf.de/src/dkjson-lua.fsl/',

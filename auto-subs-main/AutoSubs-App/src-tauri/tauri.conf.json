@@ -214,6 +214,16 @@
           "description": "Disable Speech Detection (VAD); use if words are missed."
         },
         {
+          "name": "style",
+          "description": "How the text is split into subtitles: standard (default), youtube, vertical, broadcast, or film.",
+          "takesValue": true
+        },
+        {
+          "name": "frame-rate",
+          "description": "Frame rate of the video, such as 23.976 or 25, to leave whole frames between subtitles.",
+          "takesValue": true
+        },
+        {
           "name": "density",
           "description": "Subtitle text density: less, standard, more, single, or custom.",
           "takesValue": true

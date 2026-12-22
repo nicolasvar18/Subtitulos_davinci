@@ -7,20 +7,12 @@
 
 use crate::types::WordTimestamp;
 
+/// The formatter marks each subtitle by the same limit as whole sections.
+pub use crate::formatting::review_confidence;
+
 /// Mean word confidence under which a section is worth a second opinion. Clean
 /// speech never gets there; with loud music behind it, asking again fixes some.
 pub const RETRY_CONFIDENCE: f32 = 0.8;
-/// Mean word confidence under which a person should look at the text. Measured
-/// on speech the engine had never seen: nearly every clip of Parakeet is over
-/// 0.95, and those under 0.85 had one word in three wrong. Whisper base gets
-/// there at 0.75.
-pub fn review_confidence(engine: &str) -> f32 {
-    if engine == "parakeet" {
-        0.85
-    } else {
-        0.75
-    }
-}
 /// Speech without any text shorter than this is not reported: a breath, a
 /// cough or a click can pass for speech that long.
 const MIN_EMPTY_SECS: f64 = 0.8;

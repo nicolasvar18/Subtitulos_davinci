@@ -27,6 +27,7 @@ mod tests {
         let en = caption_styles(Some("en".into()), None);
         assert_eq!((en.film.max_lines_per_subtitle, en.film.custom_density_unit, en.film.amount), (2, "chars", 42));
         assert_eq!(en.film.reading_speed, 20.0);
+        assert_eq!((en.standard.max_lines_per_subtitle, en.standard.amount, en.standard.reading_speed), (2, 42, 17.0));
         assert_eq!((en.social.custom_density_unit, en.social.amount), ("words", 3));
         assert_eq!((en.youtube.max_lines_per_subtitle, en.youtube.amount), (1, 42));
 

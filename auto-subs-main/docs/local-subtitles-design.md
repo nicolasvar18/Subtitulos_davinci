@@ -16,6 +16,7 @@ What this fork adds to AutoSubs 3.11.0, and the interfaces between its parts. Re
 - `frame = timelineStartFrame + floor(seconds * num / den + 0.5)`. A cue's end is converted the same way; its duration is the difference. Never add rounded durations together.
 - SRT for Resolve's "using timecode" import: `ms = floor((frame + 0.3) * 1000 * den / num + 0.5)` with the absolute timeline frame. Resolve reads SRT time as real time; 28 of 28 cues landed on the exact frame at 23.976, 25, 29.97 DF and 30 fps, from 00:00:00:00 and 01:00:00:00.
 - Exported SRT/VTT files start at zero and use the cue times rounded (not floored) to milliseconds.
+- `frameRate: { num, den }` in the options of `transcribe_audio` and `reformat_subtitles` is the timeline's rate. With it, the gap a style leaves between captions is a whole number of frames (2 in Standard); without it, a time.
 
 ## Automatic model (`model: "auto"`)
 
@@ -60,6 +61,8 @@ Every segment and cue may carry `asr` (absent for transcripts made by other mode
 - `confidence`: mean word confidence, 0 to 1.
 - `reason`: why that engine was used. `supported` (Parakeet knows the language), `unsupported` (language outside Parakeet's list), `parakeet_failed` (its text did not pass validation, Whisper won), `parakeet_kept` (validation failed twice and Whisper was not better), `parakeet_unavailable` (could not load), `manual` (engine or language forced for a section).
 - `review`: absent or empty when nothing looks wrong. Codes: `low_confidence` (mean word confidence under 0.85 for Parakeet and 0.75 for Whisper base, where one word in three starts to be wrong), `wrong_script`, `wrong_language`, `too_fast`, `too_slow`, `repeated`, `language_uncertain`.
+
+A caption takes these from the segment most of it comes from, except what its own words can tell: `confidence` is theirs and decides `low_confidence`, and `too_fast` is added when the caption still reads at more than 1.35 times the limit of its style after all the time it could be given.
 
 ### Other options
 

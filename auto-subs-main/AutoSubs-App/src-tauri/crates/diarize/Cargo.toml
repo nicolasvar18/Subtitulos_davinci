@@ -14,7 +14,6 @@ ndarray = "0.16"
 # `api-23`: Microsoft made no ONNX Runtime after 1.23 for Macs with an Intel processor.
 ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "ndarray", "tracing", "api-23"] }
 knf-rs = { path = "crates/knf-rs", version = "0.3.2", features = [] }
-sysinfo = "0.37.2"
 ndarray-npy = { version = "0.9.1", default-features = false, features = ["npz"] }
 tracing = "0.1"
 realfft = "3"

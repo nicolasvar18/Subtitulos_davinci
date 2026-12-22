@@ -5,6 +5,7 @@ use crate::formatting::{
     process_segments_until, style_script, CensorStyle, CueTiming, FormatStyle, PostProcessConfig, TextCase,
     TextDensity,
 };
+use crate::timebase::FrameRate;
 use crate::types::Segment;
 
 /// Everything a person can choose about the captions.
@@ -19,6 +20,8 @@ pub struct CaptionOptions {
     pub max_chars_per_line: Option<usize>,
     pub max_words_per_line: Option<usize>,
     pub timing: CueTiming,
+    /// The timeline's rate. With it, a style's gap is a whole number of frames.
+    pub frame_rate: Option<FrameRate>,
     pub text_case: TextCase,
     pub remove_punctuation: bool,
     pub censored_words: Vec<String>,
@@ -46,6 +49,7 @@ impl CaptionOptions {
         if let Some(lines) = self.max_lines {
             config.max_lines = lines;
         }
+        config.frame_rate = self.frame_rate;
         config.text_case = self.text_case;
         config.remove_punctuation = self.remove_punctuation;
         config.censored_words = self.censored_words.clone();
@@ -64,24 +68,9 @@ pub fn format_captions(
     media_end: f64,
     options: &CaptionOptions,
 ) -> Result<Vec<Segment>, String> {
-    let language_of = |s: &Segment| s.asr.as_ref().map_or_else(|| language.to_string(), |a| a.language.clone());
-    let mut captions = Vec::new();
-    let mut rest = segments;
-    while let Some(first) = rest.first() {
-        let spoken = language_of(first);
-        let (run, next) = rest.split_at(rest.iter().position(|s| language_of(s) != spoken).unwrap_or(rest.len()));
-        let text = run.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
-        let config = options.config(&spoken, &text)?;
-        let end = match (run.last(), next.first()) {
-            // Leave the minimum gap before the next language too, if it fits.
-            (Some(last), Some(next)) if next.start - config.min_gap_sec > last.start => next.start - config.min_gap_sec,
-            (_, Some(next)) => next.start,
-            _ => media_end,
-        };
-        captions.extend(process_segments_until(run, &config, end.min(media_end)));
-        rest = next;
-    }
-    Ok(captions)
+    let text = segments.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
+    let config = options.config(language, &text)?;
+    Ok(process_segments_until(segments, &config, media_end))
 }
 
 #[cfg(test)]
@@ -128,6 +117,29 @@ mod tests {
         let options = CaptionOptions { style: Some(FormatStyle::Film), ..Default::default() };
         let captions = format_captions(&segments, "es", 5.0, &options).unwrap();
         assert!((captions[1].start - captions[0].end - 0.083).abs() < 0.002, "{captions:?}");
+    }
+
+    #[test]
+    fn a_line_limit_means_the_same_in_every_script() {
+        // 42 letters make a line; 42 kanji would be more than two.
+        let japanese: Vec<(&str, f64, f64)> = (0..40).map(|i| ("漢", f64::from(i) * 0.1, f64::from(i) * 0.1 + 0.1)).collect();
+        let options = CaptionOptions {
+            density: Some(TextDensity::Custom),
+            max_chars_per_line: Some(42),
+            max_lines: Some(1),
+            ..Default::default()
+        };
+        let captions = format_captions(&[segment(&japanese, Some("ja"))], "es", 10.0, &options).unwrap();
+        assert!(captions.iter().all(|c| c.text.chars().count() <= 16), "{captions:?}");
+    }
+
+    #[test]
+    fn the_gap_is_in_frames_when_the_rate_is_known() {
+        let segments = [segment(&[(" Hola.", 1.0, 1.5)], Some("es")), segment(&[(" Hello.", 1.5, 2.0)], Some("en"))];
+        let rate = FrameRate::FPS_59_94;
+        let options = CaptionOptions { style: Some(FormatStyle::Standard), frame_rate: Some(rate), ..Default::default() };
+        let captions = format_captions(&segments, "es", 5.0, &options).unwrap();
+        assert_eq!(rate.frame_at(captions[1].start) - rate.frame_at(captions[0].end), 2);
     }
 
     #[test]
