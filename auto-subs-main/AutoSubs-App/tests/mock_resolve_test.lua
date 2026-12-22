@@ -1046,6 +1046,9 @@ local function scenarios(sandbox)
 
         result = app:ask("AddSubtitles", add_request({ { 1, 2, long } }, { templateName = "Basic Template" })).result
         check(result.textFit and sizes(5)[1] == result.textFit.to, "a title of the user is sized too")
+        result = app:ask("AddSubtitles", add_request({ { 1, 2, "Привет" }, { 2, 3, "Как дела" }, { 3, 4, ("ж"):rep(50) } },
+            { templateName = "Basic Template" })).result
+        same(result.fontSwap and result.fontSwap.captions, 3, "each caption counts once in the change of font")
         world.no_pictures = true
         result = app:ask("AddSubtitles", add_request({ { 1, 2, long } }, { presetSettings = style })).result
         check(result.ok and result.textFit and width(long, result.textFit.to) < 0.95, "also when Resolve doesn't draw it",

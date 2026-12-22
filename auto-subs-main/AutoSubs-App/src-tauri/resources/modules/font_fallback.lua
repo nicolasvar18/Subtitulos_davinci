@@ -541,11 +541,6 @@ function Plan:note(script, from, font)
     self.used[script] = entry
 end
 
--- Forget what was changed so far, after writing captions that will be written again.
-function Plan:start_count()
-    self.used = {}
-end
-
 -- Macro inputs for one caption: the preset's own, with another font if needed.
 function Plan:settings_for(text, language)
     if not self.animated then return self.settings end

@@ -300,11 +300,13 @@ end
 -- isn't the one of the style (see caption_fit).
 local function style_captions(ctx, timeline, placed, segments, style, report)
     local function write(entry, size)
+        ctx.guard(timeline)
         local segment = segments[entry.cue.index]
-        local ok, comp, tool = pcall(function()
+        local ok, err = pcall(function()
             local comp = entry.item:GetFusionCompByIndex(1)
             if not comp then error("the template has no Fusion composition") end
-            return comp, (caption_style.apply(comp, {
+            entry.comp = comp
+            entry.tool = caption_style.apply(comp, {
                 templateName = style.template_name,
                 text = segment.text,
                 words = segment.words,
@@ -314,13 +316,12 @@ local function style_captions(ctx, timeline, placed, segments, style, report)
                 language = type(segment.asr) == "table" and segment.asr.language or nil,
                 speaker = style.speaker_of(segment),
                 size = size,
-            }))
+            })
         end)
         if not ok then
             fail("insert_failed", "Could not write the caption text into the template",
-                "caption " .. entry.cue.index .. ": " .. tostring(comp))
+                "caption " .. entry.cue.index .. ": " .. tostring(err))
         end
-        return comp, tool
     end
 
     local texts, captions = {}, {}
@@ -329,19 +330,21 @@ local function style_captions(ctx, timeline, placed, segments, style, report)
         captions[n] = {
             text = texts[n],
             draw = function()
-                ctx.guard(timeline)
-                local comp = write(entry)
-                return comp, caption_style.text_tool(comp)
+                write(entry)
+                return entry.comp, caption_style.text_tool(entry.comp)
             end,
         }
     end
     local fit = caption_fit.plan(texts, captions)
-    style.fonts:start_count()
 
     for n, entry in ipairs(placed) do
-        ctx.guard(timeline)
-        local _, tool = write(entry, fit and fit.size_of(texts[n]))
-        M.tag(tool, style.transcript_id, entry.cue.index, segments[entry.cue.index].speaker_id)
+        local size = fit and fit.size_of(texts[n])
+        if not entry.tool then
+            write(entry, size)
+        elseif size then
+            caption_style.text_tool(entry.comp):SetInput("Size", size)
+        end
+        M.tag(entry.tool, style.transcript_id, entry.cue.index, segments[entry.cue.index].speaker_id)
         entry.item:SetClipColor("Green")
         report(1)
     end

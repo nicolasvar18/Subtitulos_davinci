@@ -673,7 +673,9 @@ function BatchApplyStyle(req)
     local function settings_of(match)
         local subtitle = subtitles[match.segmentIndex]
         if not restyles or not subtitle then return presetSettings end
-        return fonts:settings_for(subtitle.text, type(subtitle.asr) == "table" and subtitle.asr.language or nil)
+        match.settings = match.settings or fonts:settings_for(subtitle.text,
+            type(subtitle.asr) == "table" and subtitle.asr.language or nil)
+        return match.settings
     end
 
     -- The preset brings its own text size, which may not fit these captions.
@@ -695,7 +697,6 @@ function BatchApplyStyle(req)
         end
         local ok, result = pcall(caption_fit.plan, texts, captions)
         if ok then fit = result else print("[AutoSubs] Could not size the captions: " .. tostring(result)) end
-        fonts:start_count()
     end
 
     local updated = 0
