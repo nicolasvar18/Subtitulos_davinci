@@ -969,7 +969,7 @@ local function scenarios(sandbox)
         same(spans(tl.tracks.video[2]), "0+60 61+57", "without overlaps")
     end)
 
-    for _, page in ipairs({ "edit", "deliver" }) do
+    for _, page in ipairs({ "edit", "color", "fusion", "media", "fairlight", "deliver" }) do
         scene("preview from the " .. page .. " page", {
             page = page, timeline = { video = { {}, { enabled = false } }, subtitle = { {} }, timecode = "00:00:03:00" },
         }, function(app, world, tl)
@@ -1003,6 +1003,51 @@ local function scenarios(sandbox)
         app:ask("CancelPresetEdit")
         same(mock.snapshot(tl), before, "also after opening another timeline")
         same(world.timeline, other, "which stays open")
+    end)
+
+    scene("words appear when they are said", { timeline = { start_frame = 86400 } }, function(app, world, tl)
+        local function add(preset)
+            local request = add_request({ { 1, 3, "uno dos tres" }, { 3.02, 5, "cuatro" } }, { presetSettings = preset })
+            local segments = request.subtitleData.segments
+            segments[1].words = { { word = "uno", start = 1, ["end"] = 1.3 }, { word = " dos", start = 1.5, ["end"] = 1.8 },
+                { word = " tres", start = 2.021, ["end"] = 2.5 } }
+            segments[2].words = { { word = "cuatro", start = 3.02, ["end"] = 3.5 } }
+            return app:ask("AddSubtitles", request).result
+        end
+        local function moments(track, n)
+            local comp = tl.tracks.video[track].items[n].comp
+            return table.concat(comp.tools["Follower1Retrasarporposicióndelcarácter"].moments, " "), comp.tools.AutoSubs, comp
+        end
+        local result = add({ Font = "Arial Rounded MT Bold", AnimationLength = 0.2, HighlightColorRed = 0.5 })
+        same(result.untimed, 0, "every word gets its moment")
+        same((moments(2, 1)), "0=0 3=12 7=25", "in frames of the clip, whatever the curve is called")
+        same((moments(2, 2)), "0=0", "also when the caption starts between two frames")
+        local _, tool, comp = moments(2, 1)
+        same(tool.__highlight, "uno dos tres", "and the highlight follows the text")
+        same(tool.__written, 1, "only the values that change are written")
+        same(comp.locks, 0, "the composition is unlocked again")
+
+        world.no_callbacks = true
+        result = add()
+        same(result.untimed, 0, "the script does it when Resolve doesn't")
+        same((moments(3, 1)), "0=0 3=12 7=25", "with the same result")
+
+        -- A caption from a version that didn't know the name of the curve.
+        local old = tl.tracks.video[3].items[1].comp
+        for _, word in ipairs(old.tools.AutoSubs.__data.WordTiming) do word.revealFrame = nil end
+        old.tools["Follower1Retrasarporposicióndelcarácter"].moments = { "0=0", "8=10", "16=20" }
+        old.tools.AutoSubs.__data.DelaySpline = "Follower1DelaybyCharacterPosition"
+        app:ask("BatchApplyStyle", { subtitleData = transcript({ { 1, 3, "uno dos tres" }, { 3.02, 5, "cuatro" } }),
+            presetSettings = { HighlightColorRed = 0.7 } })
+        same((moments(3, 1)), "0=0 3=12 7=25", "restyling repairs old captions")
+        same(old.locks, 0, "and unlocks them")
+
+        local source = mock.UPDATE_TEXT
+        mock.UPDATE_TEXT = ""
+        result = add()
+        same(result.ok, true, "a macro that can't time words still gives captions")
+        same(result.untimed, 2, "and the app is told")
+        mock.UPDATE_TEXT = source
     end)
 
     scene("captions inside the frame", { timeline = {} }, function(app, world, tl)

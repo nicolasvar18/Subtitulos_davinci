@@ -53,15 +53,32 @@ end
 -- Fusion compositions
 -- ---------------------------------------------------------------------------
 
--- The bundled macro carries its own setter as Lua source. It also rebuilds the
--- highlight of the words, which otherwise stays on the sample text's. The macro's
--- TextSize is the Size of the Text+ tool inside.
+-- The bundled macro carries its helpers as Lua source. Its TextSize is the Size of the
+-- Text+ tool inside.
 local SETTER = [[return function(comp, tool, settings)
-    for k, v in pairs(settings) do tool.__inputs[k] = v end
+    for k, v in pairs(settings) do
+        tool.__inputs[k] = v
+        tool.__written = (tool.__written or 0) + 1
+    end
     if settings.TextSize then comp:FindTool("Template"):SetInput("Size", settings.TextSize) end
-    tool.__highlight = comp:FindTool("Template").__inputs.Text
 end]]
-local GETTER = "return function(tool) return { Font = tool.__inputs.Font } end"
+-- Measured: this one fails when the curve isn't called what the macro thinks, as in any
+-- Resolve that isn't in English, and then the words keep the sample's rhythm.
+M.UPDATE_TEXT = [[return function(comp, tool, text)
+    local curve = assert(comp:FindTool(tool.__data.DelaySpline), "attempt to index local 'spline' (a nil value)")
+    curve.moments = {}
+    for n, word in ipairs(tool.__data.WordTiming or {}) do
+        word.revealFrame = word.startFrame
+        curve.moments[n] = word.startIndex .. "=" .. word.startFrame
+    end
+    tool.__highlight = tool.__inputs.HighlightEnabled == 1 and text or "none"
+end]]
+local WORD_CURVE = "Follower1Retrasarporposicióndelcarácter"
+local GETTER = [[return function(tool)
+    local out = { TextSize = tool.__text_tool.__inputs.Size }
+    for k, v in pairs(tool.__inputs) do if k ~= "TextSize" then out[k] = v end end
+    return out
+end]]
 
 local function new_tool(world, inputs, connected)
     local tool = { __inputs = inputs or {}, __data = {}, __connected = connected or {} }
@@ -104,26 +121,44 @@ end
 
 local function new_comp(world, template)
     local tools = {}
+    local comp = { tools = tools, locks = 0 }
     if template.animated then
         tools.AutoSubs = new_tool(world, {
             Font = "Arial Rounded MT Bold", Style = "Regular", AnimationMode = 0, AnimationLength = 0.2,
+            HighlightEnabled = 1,
         })
-        tools.AutoSubs.__data = { SetInputValues = SETTER, GetInputValues = GETTER }
+        tools.AutoSubs.__data = { SetInputValues = SETTER, GetInputValues = GETTER, UpdateTextContent = M.UPDATE_TEXT,
+            DelaySpline = "Follower1DelaybyCharacterPosition" }
+        tools[WORD_CURVE] = { Name = WORD_CURVE, moments = { "0=0", "8=10", "16=20" } }
+        tools.Follower1 = { DelayByCharacterPosition = {
+            GetConnectedOutput = function() return { GetTool = function() return tools[WORD_CURVE] end } end,
+        } }
         tools.Template = new_tool(world, { Text = "", Size = 0.08, LayoutType = 0 }, { StyledText = true })
+        tools.AutoSubs.__text_tool = tools.Template
         tools.CharacterLevelStyling1 = new_tool(world, { Text = "" })
+        -- Resolve runs the macro's script for Text some time after it is written.
+        local set_input = tools.Template.SetInput
+        rawset(tools.Template, "SetInput", function(self, name, value)
+            set_input(self, name, value)
+            if name == "Text" and not world.no_callbacks then
+                world.callbacks[#world.callbacks + 1] = function()
+                    pcall(function() loadstring(tools.AutoSubs.__data.UpdateTextContent)()(comp, tools.AutoSubs, value) end)
+                end
+            end
+        end)
     elseif not template.no_text_tool then
         tools.Template = new_tool(world, {
             StyledText = "", Font = template.font or "Arial Rounded MT Bold", Style = "Regular",
             Size = template.size or 0.075, LayoutType = template.wraps and 1 or 0,
         })
     end
-    return {
-        tools = tools,
-        FindTool = function(_, name) return tools[name] end,
-        FindToolByID = function(_, id) return id == "TextPlus" and tools.Template or nil end,
-        GetPrefs = function(_, key) if key == "Comp.FrameFormat.Rate" then return 24 end end,
-        GetAttrs = function() return { COMPN_RenderStart = 0, COMPN_RenderEnd = 47 } end,
-    }
+    function comp:FindTool(name) return tools[name] end
+    function comp:FindToolByID(id) return id == "TextPlus" and tools.Template or nil end
+    function comp:GetPrefs(key) if key == "Comp.FrameFormat.Rate" then return 24 end end
+    function comp:GetAttrs() return { COMPN_RenderStart = 0, COMPN_RenderEnd = 47 } end
+    function comp:Lock() self.locks = self.locks + 1 end
+    function comp:Unlock() self.locks = self.locks - 1 end
+    return comp
 end
 
 -- ---------------------------------------------------------------------------
@@ -643,7 +678,7 @@ local SANDBOXED = { "io", "require", "package", "ffi", "loadfile", "dofile" }
 -- Install the globals a script sees. `opts.sandbox` hides what 21.1.2 hides.
 function M.install(opts)
     opts = opts or {}
-    local world = { page = opts.page or "edit", prefs = {}, clock = real.time(), waits = 0, dir = opts.dir }
+    local world = { page = opts.page or "edit", prefs = {}, clock = real.time(), waits = 0, dir = opts.dir, callbacks = {} }
     for k, v in pairs(opts.world or {}) do world[k] = v end
 
     world.project = new_project(world)
@@ -732,6 +767,9 @@ function M.install(opts)
             if world.waits > 60000 then error("the script waits forever") end
             world.clock = world.clock + (seconds or 0)
             world.render:advance()
+            local due = world.callbacks
+            world.callbacks = {}
+            for _, callback in ipairs(due) do callback() end
             if world.on_wait then world.on_wait(seconds or 0) end
         end,
     }

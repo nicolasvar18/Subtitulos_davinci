@@ -297,7 +297,8 @@ local function place_lane(ctx, timeline, lane, track, template, report)
 end
 
 -- Write every caption's text and style. Returns the size that fits the frame when it
--- isn't the one of the style (see caption_fit).
+-- isn't the one of the style (see caption_fit), and how many captions are left without
+-- the moment of each word.
 local function style_captions(ctx, timeline, placed, segments, style, report)
     local function write(entry, size)
         ctx.guard(timeline)
@@ -306,16 +307,17 @@ local function style_captions(ctx, timeline, placed, segments, style, report)
             local comp = entry.item:GetFusionCompByIndex(1)
             if not comp then error("the template has no Fusion composition") end
             entry.comp = comp
-            entry.tool = caption_style.apply(comp, {
+            entry.tool, entry.kind = caption_style.apply(comp, {
                 templateName = style.template_name,
                 text = segment.text,
                 words = segment.words,
-                start = segment.start,
+                to_frame = function(seconds) return style.to_frame(seconds) - entry.cue.start end,
                 settings = style.settings,
                 fonts = style.fonts,
                 language = type(segment.asr) == "table" and segment.asr.language or nil,
                 speaker = style.speaker_of(segment),
                 size = size,
+                cache = style.cache,
             })
         end)
         if not ok then
@@ -331,6 +333,9 @@ local function style_captions(ctx, timeline, placed, segments, style, report)
             text = texts[n],
             draw = function()
                 write(entry)
+                if entry.kind == "autosubs" then
+                    caption_style.finish_timing(entry.comp, entry.tool, os.time() + 2)
+                end
                 return entry.comp, caption_style.text_tool(entry.comp)
             end,
         }
@@ -348,7 +353,22 @@ local function style_captions(ctx, timeline, placed, segments, style, report)
         entry.item:SetClipColor("Green")
         report(1)
     end
-    return fit
+
+    -- Proof that the words appear when they are said, and not like the sample's.
+    local untimed, deadline = 0, os.time() + 5
+    for _, entry in ipairs(placed) do
+        if entry.kind == "autosubs" then
+            ctx.guard(timeline)
+            local ok, why = caption_style.finish_timing(entry.comp, entry.tool, deadline)
+            if not ok then
+                untimed = untimed + 1
+                if untimed == 1 then
+                    print("[AutoSubs] No word animation in caption " .. entry.cue.index .. ": " .. tostring(why))
+                end
+            end
+        end
+    end
+    return fit, untimed
 end
 
 local function add_textplus(ctx, request)
@@ -362,9 +382,10 @@ local function add_textplus(ctx, request)
     local speakers = type(doc.speakers) == "table" and doc.speakers or {}
     local lane_of, speaker_of, lane_names = lanes_by_speaker(segments, speakers)
 
+    local first_frame = timeline:GetStartFrame()
     local plan = caption_plan.plan(segments, {
         rate = rate,
-        start_frame = timeline:GetStartFrame(),
+        start_frame = first_frame,
         end_frame = timeline:GetEndFrame(),
         min_duration = caption_plan.min_duration(rate, template_rate),
         lane_of = lane_of,
@@ -384,7 +405,7 @@ local function add_textplus(ctx, request)
         end
     end
 
-    local tracks, placed, fit = {}, {}, nil
+    local tracks, placed, fit, untimed = {}, {}, nil, 0
     local count = 0
     local function report(stage, total)
         count = 0
@@ -413,12 +434,14 @@ local function add_textplus(ctx, request)
                 placed[#placed + 1] = { cue = cue, item = result.item_of[cue].item }
             end
         end
-        fit = style_captions(ctx, timeline, placed, segments, {
+        fit, untimed = style_captions(ctx, timeline, placed, segments, {
             template_name = template.name,
             settings = request.presetSettings,
             fonts = fonts,
             speaker_of = speaker_of,
             transcript_id = transcript_id(doc, request),
+            to_frame = function(seconds) return first_frame + timecode.to_frames(seconds, rate) end,
+            cache = {},
         }, report("text", #placed))
 
         -- Last look, now that nothing else changes.
@@ -467,6 +490,7 @@ local function add_textplus(ctx, request)
         skippedCaptions = plan.skipped,
         fontSwap = fonts:swap(),
         textFit = caption_fit.report(fit),
+        untimed = untimed,
         -- What the app's partial result warning has always read.
         total = #segments,
         failed = #plan.skipped,

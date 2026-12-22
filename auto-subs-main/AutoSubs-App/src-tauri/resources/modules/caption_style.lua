@@ -104,18 +104,20 @@ function caption_style.kind_of(comp, templateName)
     return "textplus"
 end
 
---- Per-word highlight timing, as frame offsets into the caption's own comp.
-function caption_style.word_timing(words, frameRate, segmentStart)
+--- When each word is said, in frames of the caption's own comp. `to_frame` turns
+--- seconds of the transcript into those.
+function caption_style.word_timing(words, to_frame)
     local result = {}
     local startIndex = 0
 
     for _, word in ipairs(words or {}) do
         local endIndex = startIndex + utf8len(word.word) - 1
+        local startFrame = math.max(0, to_frame(word.start))
         table.insert(result, {
             startIndex = startIndex,
             endIndex   = endIndex,
-            startFrame = math.floor((word.start - segmentStart) * frameRate),
-            endFrame   = math.floor((word["end"] - segmentStart) * frameRate),
+            startFrame = startFrame,
+            endFrame   = math.max(startFrame, to_frame(word["end"])),
         })
         startIndex = endIndex + 1
     end
@@ -132,14 +134,118 @@ function caption_style.read(tool)
     return load_text(getter)()(tool)
 end
 
---- Write input values through the macro's own SetInputValues helper. It also
---- rebuilds the animation and the highlight, so it matters without values too.
-function caption_style.write(comp, tool, settings)
-    local setter = tool and tool:GetData("SetInputValues")
-    if not setter or setter == "" then
+-- Run one of the macro's scripts. false when this version of the macro lacks it.
+local function run_script(comp, tool, name, ...)
+    local source = tool:GetData(name)
+    if not source or source == "" then return false end
+    load_text(source)()(comp, tool, ...)
+    return true
+end
+
+-- Change a comp without Resolve drawing it again after every value.
+local function locked(comp, work)
+    comp:Lock()
+    local ok, err = pcall(work)
+    comp:Unlock()
+    if not ok then error(err, 0) end
+end
+
+local function same_value(a, b)
+    if type(a) == "number" and type(b) == "number" then return math.abs(a - b) < 1e-7 end
+    if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+    for k, v in pairs(a) do if not same_value(v, b[k]) then return false end end
+    return true
+end
+
+-- Controls of the macro that it copies to inputs of its Text+ tool.
+local COPIED = {
+    HighlightExtendHorizontal = "ExtendHorizontal4",
+    HighlightExtendVertical = "ExtendVertical4",
+    HighlightRound = "Round4",
+}
+
+-- Write input values through the macro's own SetInputValues helper, which also
+-- rebuilds the animation. Returns the ones that were written: those that stay the same
+-- as in `current` are left out, since each one makes Resolve run a script of the macro
+-- and a whole preset took 0.4 to 0.9 seconds per caption on 21.0.4.5.
+local function write(comp, tool, settings, current)
+    local changed = {}
+    for key, value in pairs(settings or {}) do
+        if not current or not same_value(value, current[key]) then changed[key] = value end
+    end
+    if next(changed) == nil then return changed end
+    if not run_script(comp, tool, "SetInputValues", changed) then
         error("Caption macro is missing its SetInputValues helper")
     end
-    load_text(setter)()(comp, tool, settings)
+    -- The helper leaves the rest to the scripts Resolve runs, and now and then one of
+    -- those doesn't run: identical insertions came out with different styles.
+    if caption_style.read_plain(tool, "HighlightEnabled") ~= 1 then run_script(comp, tool, "RemoveHighlight") end
+    local template = caption_style.text_tool(comp)
+    for control, input in pairs(COPIED) do
+        if template and changed[control] ~= nil then template:SetInput(input, changed[control]) end
+    end
+    return changed
+end
+
+local function values_of(tool)
+    local ok, values = pcall(caption_style.read, tool)
+    return ok and values or nil
+end
+
+--- The macro looks its word timing curve up by name, and Resolve gives that curve a
+--- translated one ("Follower1Retrasarporposicióndelcarácter" in Spanish). Without it
+--- the words come in with the rhythm of the template's sample text. Tell the macro the
+--- name it has here. `cache` keeps it for the other captions of the same template.
+function caption_style.name_word_curve(comp, tool, cache)
+    local name = cache and cache.word_curve
+    if not name then
+        local follower = comp:FindTool("Follower1")
+        local input = follower and follower.DelayByCharacterPosition
+        local output = input and input:GetConnectedOutput()
+        local curve = output and output:GetTool()
+        name = curve and curve.Name
+        if not name then return end
+        if cache then cache.word_curve = name end
+    end
+    tool:SetData("DelaySpline", name)
+end
+
+--- Change the style of a caption that already has its text.
+function caption_style.restyle(comp, tool, settings)
+    local current = values_of(tool)
+    locked(comp, function()
+        caption_style.name_word_curve(comp, tool)
+        local changed = write(comp, tool, settings, current)
+        -- Words that appear one by one, or the whole line at once.
+        if changed.AnimationLevel ~= nil then run_script(comp, tool, "ApplyAnimationLevel") end
+    end)
+end
+
+--- Whether the macro has given every word its moment. It does so by itself a little
+--- after the text is written: 30 to 330 ms later on 21.0.4.5.
+function caption_style.is_timed(tool)
+    local timing = tool:GetData("WordTiming")
+    if type(timing) ~= "table" then return false end
+    for _, word in ipairs(timing) do
+        if word.revealFrame == nil then return false end
+    end
+    return true
+end
+
+--- Wait for that, and do it from here when it doesn't happen. Returns whether the words
+--- have their moment, or false plus the reason.
+function caption_style.finish_timing(comp, tool, deadline)
+    while not caption_style.is_timed(tool) do
+        if os.time() >= deadline then
+            local template = caption_style.text_tool(comp)
+            local text = template and caption_style.read_plain(template, "Text")
+            local ok, ran = pcall(run_script, comp, tool, "UpdateTextContent", text or "")
+            if not ok then return false, tostring(ran) end
+            return caption_style.is_timed(tool), "the macro did not time the words"
+        end
+        bmd.wait(0.05)
+    end
+    return true
 end
 
 --- Copy a preset with another text size. nil leaves it as it is.
@@ -204,16 +310,20 @@ end
                  decides whether the bundled macro's helpers may be run
       text     - the caption's text (optional; nil leaves the text alone)
       words    - transcript words, for the per-word highlight (autosubs only)
-      start    - the segment's start in seconds, which word times are relative to
+      to_frame - turns seconds of the transcript into frames of the clip. Without it
+                 the seconds count from the clip's start
       settings - macro input values (autosubs only)
       fonts    - font_fallback plan of the transcript (optional)
       language - the caption's own language, for that plan (optional)
       speaker  - speaker whose colour to overlay (optional)
       size     - text size that keeps the caption in the frame, see caption_fit
                  (optional)
+      cache    - a table the caller keeps for the captions of one template, for what
+                 is the same in all of them (optional)
 
     Returns the tool that carries this caption's style, which is what callers
-    tag so later batch operations can find it again.
+    tag so later batch operations can find it again, and the kind of caption. The
+    words of an animated one get their moment a little later: see finish_timing.
 ]]
 function caption_style.apply(comp, opts)
     local kind = caption_style.kind_of(comp, opts.templateName)
@@ -243,27 +353,8 @@ function caption_style.apply(comp, opts)
 
     local tool = comp:FindTool(AUTOSUBS_TOOL)
     local template = caption_style.text_tool(comp)
-
-    if opts.text ~= nil then
-        if not template then
-            error("AutoSubs caption is missing its text tool")
-        end
-        local frameRate = tonumber(comp:GetPrefs("Comp.FrameFormat.Rate")) or 24
-        -- WordTiming is turned into keyframes by the macro's ExecuteOnChange
-        -- when Text is set, so it has to be in place first.
-        tool:SetData(
-            "WordTiming",
-            caption_style.word_timing(opts.words, frameRate, opts.start or 0)
-        )
-        template:SetInput("Text", opts.text)
-
-        -- Sync CharacterLevelStyling1.Text so the Follower1 -> CLS binding
-        -- chain re-evaluates on playback. The macro's own callback does this
-        -- too, but Fusion sometimes skips it.
-        local cls = comp:FindTool("CharacterLevelStyling1")
-        if cls then
-            pcall(cls.SetInput, cls, "Text", opts.text)
-        end
+    if not template then
+        error("AutoSubs caption is missing its text tool")
     end
 
     local settings = opts.fonts and opts.fonts:settings_for(opts.text, opts.language) or opts.settings
@@ -271,9 +362,38 @@ function caption_style.apply(comp, opts)
     if opts.speaker then
         settings = caption_style.with_speaker(settings, opts.speaker)
     end
-    -- Also when there is nothing to set: until it runs, every word after the first
-    -- is highlighted where the words of the template's own text were.
-    caption_style.write(comp, tool, settings or {})
+    local cache = opts.cache or {}
+    cache.values = cache.values or values_of(tool)
+
+    locked(comp, function()
+        caption_style.name_word_curve(comp, tool, cache)
+        -- The style goes first. When Text changes, a script of the macro turns
+        -- WordTiming into the moment each word appears and is highlighted, which
+        -- depends on the animation and the colours.
+        write(comp, tool, settings, cache.values)
+        if opts.text ~= nil then
+            local rate = tonumber(comp:GetPrefs("Comp.FrameFormat.Rate")) or 24
+            tool:SetData("WordTiming", caption_style.word_timing(opts.words, opts.to_frame
+                or function(seconds) return math.floor(seconds * rate + 0.5) end))
+            template:SetInput("Text", opts.text)
+
+            -- Sync CharacterLevelStyling1.Text so the Follower1 -> CLS binding
+            -- chain re-evaluates on playback. The macro's own callback does this
+            -- too, but Fusion sometimes skips it.
+            local cls = comp:FindTool("CharacterLevelStyling1")
+            if cls then
+                pcall(cls.SetInput, cls, "Text", opts.text)
+            end
+
+            -- That script is almost three times faster while the comp is locked. If it
+            -- doesn't run here at all, only the first caption waits for it.
+            for _ = 1, cache.late and 0 or 100 do
+                if caption_style.is_timed(tool) then break end
+                bmd.wait(0.005)
+            end
+            cache.late = not caption_style.is_timed(tool)
+        end
+    end)
 
     return tool, kind
 end

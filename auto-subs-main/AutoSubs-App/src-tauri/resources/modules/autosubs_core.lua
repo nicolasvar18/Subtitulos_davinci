@@ -154,14 +154,23 @@ local function while_exporting(short)
     end
 end
 
--- Tracks can't be turned on or off on the Deliver page: SetTrackEnable returns
--- true and does nothing. Work that needs it runs on Edit and then goes back.
-local function away_from_deliver(work)
+-- The pages whose viewer and playhead are the timeline's. On Fusion and Media the
+-- playhead can't be read, and Deliver has one of its own and ignores changes to tracks.
+local TIMELINE_PAGES = { edit = true, cut = true, color = true }
+
+-- Go to the edit page unless the timeline is in view. Returns the page to go back to.
+local function show_timeline()
     local page = call_api(resolve, "GetCurrentPage")
-    if page ~= "deliver" then return work() end
+    if TIMELINE_PAGES[page] then return nil end
     call_api(resolve, "OpenPage", "edit")
+    return page
+end
+
+-- Do some work with the timeline in view, then put the page back.
+local function with_timeline_shown(work)
+    local page = show_timeline()
     local ok, result = pcall(work)
-    call_api(resolve, "OpenPage", page)
+    if page then call_api(resolve, "OpenPage", page) end
     if not ok then error(result, 0) end
     return result
 end
@@ -689,7 +698,7 @@ function BatchApplyStyle(req)
                 captions[#captions + 1] = {
                     text = subtitle.text,
                     draw = function()
-                        caption_style.write(match.comp, match.styleTool, settings_of(match))
+                        caption_style.restyle(match.comp, match.styleTool, settings_of(match))
                         return match.comp, match.template
                     end,
                 }
@@ -716,7 +725,9 @@ function BatchApplyStyle(req)
                 local clipSettings = caption_style.with_speaker(
                     caption_style.with_size(settings_of(match), size), speaker)
                 if next(clipSettings) ~= nil then
-                    caption_style.write(match.comp, match.styleTool, clipSettings)
+                    caption_style.restyle(match.comp, match.styleTool, clipSettings)
+                    -- Captions from versions that didn't know the name of the curve.
+                    caption_style.finish_timing(match.comp, match.styleTool, os.time())
                     didUpdate = true
                 end
             else
@@ -907,7 +918,7 @@ function GeneratePreview(req)
         return make_error(FAILED, template.error, "template_missing")
     end
 
-    return away_from_deliver(function()
+    return with_timeline_shown(function()
         local savedTimecode = call_api(timeline, "GetCurrentTimecode")
         local timelineItem, placeErr = place_sample_clip(timeline, template)
         if not timelineItem then return make_error(FAILED, placeErr) end
@@ -917,15 +928,15 @@ function GeneratePreview(req)
         local ok, path, err = pcall(function()
             local comp = call_api(timelineItem, "GetFusionCompByIndex", 1)
             if not comp then error("Template has no Fusion composition to render from", 0) end
-            caption_style.apply(comp, {
+            local tool, kind = caption_style.apply(comp, {
                 templateName = template.name,
                 text = PREVIEW_TEXT,
                 words = PREVIEW_WORDS,
-                start = 0,
                 settings = req.presetSettings,
                 fonts = fonts,
                 speaker = req.speaker,
             })
+            if kind == "autosubs" then caption_style.finish_timing(comp, tool, os.time() + 2) end
             return export_still(timeline, timelineItem, req.exportDir)
         end)
 
@@ -1099,14 +1110,15 @@ function OpenPresetEdit(req)
             code = "template_missing" }
     end
 
+    -- The Inspector, where the user edits the caption, needs the timeline in view.
+    show_timeline()
+
     -- Read before the protected block so the failure path below can restore
     -- it even when setup throws before the session exists.
     local originalTimecode = nil
     pcall(function() originalTimecode = timeline:GetCurrentTimecode() end)
 
     local ok, err = pcall(function()
-        -- The Inspector, where the user edits the caption, isn't on Deliver.
-        if call_api(resolve, "GetCurrentPage") == "deliver" then call_api(resolve, "OpenPage", "edit") end
         local timelineItem, placeErr = place_sample_clip(timeline, template)
         if not timelineItem then error(placeErr, 0) end
         call_api(timeline, "SetTrackName", "video", track_index_of_item(timeline, timelineItem),
@@ -1129,9 +1141,7 @@ function OpenPresetEdit(req)
         -- Seed with the preset's current look so editing starts from it
         -- rather than from the macro defaults. caption_style owns reading and
         -- writing the macro's inputs, here as everywhere else.
-        if tool and initialSettings ~= nil and next(initialSettings) ~= nil then
-            pcall(caption_style.write, comp, tool, initialSettings)
-        end
+        if tool then caption_style.restyle(comp, tool, initialSettings) end
 
         presetEditSession = {
             timelineId = timeline:GetUniqueId(),
