@@ -53,8 +53,14 @@ end
 -- Fusion compositions
 -- ---------------------------------------------------------------------------
 
--- The bundled macro carries its own setter as Lua source.
-local SETTER = "return function(comp, tool, settings) for k, v in pairs(settings) do tool.__inputs[k] = v end end"
+-- The bundled macro carries its own setter as Lua source. It also rebuilds the
+-- highlight of the words, which otherwise stays on the sample text's. The macro's
+-- TextSize is the Size of the Text+ tool inside.
+local SETTER = [[return function(comp, tool, settings)
+    for k, v in pairs(settings) do tool.__inputs[k] = v end
+    if settings.TextSize then comp:FindTool("Template"):SetInput("Size", settings.TextSize) end
+    tool.__highlight = comp:FindTool("Template").__inputs.Text
+end]]
 local GETTER = "return function(tool) return { Font = tool.__inputs.Font } end"
 
 local function new_tool(world, inputs, connected)
@@ -73,6 +79,7 @@ local function new_tool(world, inputs, connected)
     function methods:GetData(name) return self.__data[name] end
     return setmetatable(tool, { __index = function(self, name)
         if methods[name] then return methods[name] end
+        if name == "Output" and self.__inputs.Size then return { GetValue = function() return M.draw(world, self) end } end
         if self.__inputs[name] == nil and not self.__connected[name] then return nil end
         return {
             GetConnectedOutput = function() if self.__connected[name] then return {} end end,
@@ -81,16 +88,33 @@ local function new_tool(world, inputs, connected)
     end })
 end
 
+-- A picture of centred text. As measured, its data window ends at the frame, however
+-- much wider the text is.
+M.CHARACTER_WIDTH = 0.35 -- of the text size, so that 42 of them at 0.07 take 1.03 frames
+function M.draw(world, tool)
+    world.drawings = (world.drawings or 0) + 1
+    if world.no_pictures then return nil end
+    local text, longest = tool.__inputs.StyledText or tool.__inputs.Text or "", 0
+    for line in text:gmatch("[^\n]+") do longest = math.max(longest, #line) end
+    if longest == 0 then return { Width = 1920, Height = 1080 } end
+    local half = longest * tool.__inputs.Size * M.CHARACTER_WIDTH / 2
+    local function x(at) return math.floor(math.max(0, math.min(1, at)) * 1920 + 0.5) end
+    return { Width = 1920, Height = 1080, DataWindow = { x(0.5 - half), 60, x(0.5 + half), 200 } }
+end
+
 local function new_comp(world, template)
     local tools = {}
     if template.animated then
-        tools.AutoSubs = new_tool(world, { Font = "Arial Rounded MT Bold", Style = "Regular" })
+        tools.AutoSubs = new_tool(world, {
+            Font = "Arial Rounded MT Bold", Style = "Regular", AnimationMode = 0, AnimationLength = 0.2,
+        })
         tools.AutoSubs.__data = { SetInputValues = SETTER, GetInputValues = GETTER }
-        tools.Template = new_tool(world, { Text = "" }, { StyledText = true })
+        tools.Template = new_tool(world, { Text = "", Size = 0.08, LayoutType = 0 }, { StyledText = true })
         tools.CharacterLevelStyling1 = new_tool(world, { Text = "" })
     elseif not template.no_text_tool then
         tools.Template = new_tool(world, {
             StyledText = "", Font = template.font or "Arial Rounded MT Bold", Style = "Regular",
+            Size = template.size or 0.075, LayoutType = template.wraps and 1 or 0,
         })
     end
     return {
@@ -98,6 +122,7 @@ local function new_comp(world, template)
         FindTool = function(_, name) return tools[name] end,
         FindToolByID = function(_, id) return id == "TextPlus" and tools.Template or nil end,
         GetPrefs = function(_, key) if key == "Comp.FrameFormat.Rate" then return 24 end end,
+        GetAttrs = function() return { COMPN_RenderStart = 0, COMPN_RenderEnd = 47 } end,
     }
 end
 

@@ -70,6 +70,11 @@ function caption_style.read_plain(tool, name)
     return value
 end
 
+--- The Text+ tool that draws a caption, in both kinds.
+function caption_style.text_tool(comp)
+    return comp:FindTool("Template") or comp:FindToolByID("TextPlus")
+end
+
 --- Convert a hex colour to Resolve's 0-1 range. Returns nil if unparseable.
 function caption_style.hex_to_rgb(hex)
     local r, g, b = hex:match("^#?(%x%x)(%x%x)(%x%x)$")
@@ -137,6 +142,15 @@ function caption_style.write(comp, tool, settings)
     load_text(setter)()(comp, tool, settings)
 end
 
+--- Copy a preset with another text size. nil leaves it as it is.
+function caption_style.with_size(settings, size)
+    if not size then return settings end
+    local out = {}
+    for k, v in pairs(type(settings) == "table" and settings or {}) do out[k] = v end
+    out.TextSize = size
+    return out
+end
+
 --- Copy a preset and overlay one speaker's colour, so each caption can diverge
 --- without mutating the shared preset table.
 function caption_style.with_speaker(settings, speaker)
@@ -195,6 +209,8 @@ end
       fonts    - font_fallback plan of the transcript (optional)
       language - the caption's own language, for that plan (optional)
       speaker  - speaker whose colour to overlay (optional)
+      size     - text size that keeps the caption in the frame, see caption_fit
+                 (optional)
 
     Returns the tool that carries this caption's style, which is what callers
     tag so later batch operations can find it again.
@@ -203,7 +219,7 @@ function caption_style.apply(comp, opts)
     local kind = caption_style.kind_of(comp, opts.templateName)
 
     if kind == "textplus" then
-        local tool = comp:FindTool("Template") or comp:FindToolByID("TextPlus")
+        local tool = caption_style.text_tool(comp)
         if not tool then
             error("Caption clip has no Text+ tool")
         end
@@ -220,12 +236,13 @@ function caption_style.apply(comp, opts)
             tool:SetInput("Font", font.Font)
             if font.Style then tool:SetInput("Style", font.Style) end
         end
+        if opts.size then tool:SetInput("Size", opts.size) end
         caption_style.apply_speaker_to_textplus(tool, opts.speaker)
         return tool, kind
     end
 
     local tool = comp:FindTool(AUTOSUBS_TOOL)
-    local template = comp:FindTool("Template") or comp:FindToolByID("TextPlus")
+    local template = caption_style.text_tool(comp)
 
     if opts.text ~= nil then
         if not template then
@@ -250,6 +267,7 @@ function caption_style.apply(comp, opts)
     end
 
     local settings = opts.fonts and opts.fonts:settings_for(opts.text, opts.language) or opts.settings
+    settings = caption_style.with_size(settings, opts.size)
     if opts.speaker then
         settings = caption_style.with_speaker(settings, opts.speaker)
     end

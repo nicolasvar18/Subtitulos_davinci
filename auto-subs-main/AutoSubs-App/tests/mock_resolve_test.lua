@@ -352,6 +352,11 @@ do
     same(p:settings_for("こんにちは").Style, "W6", "to a bold weight")
     p = plan({ "Добрый день" }, { Font = "Comic Test" }, "ru")
     same(p:settings_for("Добрый день").Font, "Comic Test", "a font the app knows nothing about is the user's choice")
+    -- Geeza Pro has no full stop, comma or 0 to 9, and Resolve draws a box for them.
+    p = plan({ "مرحبا بك", "كيف حالك؟" }, nil, "ar")
+    same(p:settings_for("مرحبا بك").Font, "Geeza Pro", "Arabic gets a font of its own")
+    p = plan({ "مرحبا بك.", "كيف حالك؟" }, nil, "ar")
+    same(p:settings_for("كيف حالك؟").Font, "Arial", "one that has the signs of the text")
     p = plan({ "ᠮᠣᠩᠭᠣᠯ", "ស្តី" }, nil, "km")
     p:settings_for("ស្តី")
     same(p:swap().missing, true, "a script no installed font has is reported")
@@ -998,6 +1003,61 @@ local function scenarios(sandbox)
         app:ask("CancelPresetEdit")
         same(mock.snapshot(tl), before, "also after opening another timeline")
         same(world.timeline, other, "which stays open")
+    end)
+
+    scene("captions inside the frame", { timeline = {} }, function(app, world, tl)
+        local long = ("a"):rep(42)
+        local function sizes(index)
+            local out = {}
+            for n, item in ipairs(tl.tracks.video[index].items) do out[n] = item.comp.tools.Template.__inputs.Size end
+            return out
+        end
+        local function width(text, size) return #text * size * mock.CHARACTER_WIDTH end
+        local style = { TextSize = 0.07 }
+        local list = { { 1, 2, "corto" }, { 2, 3, long .. "\nab" }, { 3, 4, ("b"):rep(38) }, { 4, 5, "otro" } }
+        local result = app:ask("AddSubtitles", add_request(list, { presetSettings = style })).result
+        local got = sizes(2)
+        check(result.textFit and result.textFit.from == 0.07 and result.textFit.to < 0.07, "a long line makes the text smaller")
+        same(result.textFit.own, 0, "for all captions alike")
+        for n = 1, 4 do same(got[n], result.textFit.to, "caption " .. n .. " has the common size") end
+        check(width(long, got[2]) <= 0.921 and width(long, got[2]) > 0.9, "which fills the frame up to its margins", width(long, got[2]))
+        for _, item in ipairs(tl.tracks.video[2].items) do
+            same(item.comp.tools.AutoSubs.__highlight, item.comp.tools.Template.__inputs.Text, "the words are highlighted in their own text")
+        end
+
+        local restyled = app:ask("BatchApplyStyle", { subtitleData = transcript(list), presetSettings = style })
+        same(sizes(2)[1], result.textFit.to, "restyling comes to the same size")
+        same(restyled.textFit and restyled.textFit.to, result.textFit.to, "and says so")
+
+        world.drawings = 0
+        result = app:ask("AddSubtitles", add_request({ { 1, 2, "corto" }, { 2, 3, ("a"):rep(20) } }, { presetSettings = style })).result
+        same(result.textFit, nil, "short lines keep the size of the style")
+        same(sizes(3)[1], 0.07, "exactly")
+        same(world.drawings, 0, "and nothing needs measuring")
+
+        list = {}
+        for n = 1, 30 do list[n] = { n, n + 0.9, ("c"):rep(n % 3 + 30) } end
+        list[31] = { 31, 32, ("d"):rep(100) }
+        result = app:ask("AddSubtitles", add_request(list, { presetSettings = style })).result
+        got = sizes(4)
+        same(result.textFit.own, 1, "a caption far longer than the others")
+        same(got[1], 0.07, "doesn't shrink them")
+        check(width(("d"):rep(100), got[31]) <= 0.93, "and fits by itself", got[31])
+
+        result = app:ask("AddSubtitles", add_request({ { 1, 2, long } }, { templateName = "Basic Template" })).result
+        check(result.textFit and sizes(5)[1] == result.textFit.to, "a title of the user is sized too")
+        world.no_pictures = true
+        result = app:ask("AddSubtitles", add_request({ { 1, 2, long } }, { presetSettings = style })).result
+        check(result.ok and result.textFit and width(long, result.textFit.to) < 0.95, "also when Resolve doesn't draw it",
+            result.textFit and result.textFit.to)
+        world.no_pictures = nil
+    end)
+
+    scene("a title that wraps its text", { timeline = {} }, function(app, world, tl)
+        world.pool:AddSubFolder(world.pool.root, "Titles").clips = { mock.template({ name = "Boxed", fps = 24, wraps = true }) }
+        local result = app:ask("AddSubtitles", add_request({ { 1, 2, ("a"):rep(90) } }, { templateName = "Boxed" })).result
+        same(result.ok and result.textFit, nil, "keeps its size")
+        same(tl.tracks.video[2].items[1].comp.tools.Template.__inputs.Size, 0.075, "exactly")
     end)
 
     scene("restyle", { timeline = {} }, function(app, _, tl)

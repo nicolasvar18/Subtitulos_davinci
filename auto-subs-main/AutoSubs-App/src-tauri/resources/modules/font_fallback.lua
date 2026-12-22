@@ -139,7 +139,7 @@ local function script_of(cp)
 end
 
 -- Code points of a UTF-8 string; bytes that are not valid UTF-8 are skipped.
-local function each_codepoint(text)
+function M.each_codepoint(text)
     local i, n = 1, #text
     return function()
         while i <= n do
@@ -163,20 +163,25 @@ local function each_codepoint(text)
     end
 end
 
--- Characters a font can't draw, counted per script, and whether the text has
--- plain Latin letters too. `covers` tells which characters the font has.
+-- Characters a font can't draw, counted per script, and whether the text has plain
+-- Latin letters, and digits or punctuation, too. `covers` tells which characters the
+-- font has.
 function M.missing_scripts(text, covers)
-    local counts, has_latin = {}, false
-    if type(text) ~= "string" then return counts, false end
-    for cp in each_codepoint(text) do
+    local counts, has_latin, has_signs = {}, false, false
+    if type(text) ~= "string" then return counts, false, false end
+    for cp in M.each_codepoint(text) do
         if cp < 0x80 then
-            has_latin = has_latin or (cp >= 0x41 and cp <= 0x5A) or (cp >= 0x61 and cp <= 0x7A)
+            if (cp >= 0x41 and cp <= 0x5A) or (cp >= 0x61 and cp <= 0x7A) then
+                has_latin = true
+            elseif cp > 0x20 then
+                has_signs = true
+            end
         elseif not covers(cp) then
             local script = script_of(cp)
             if script then counts[script] = (counts[script] or 0) + 1 end
         end
     end
-    return counts, has_latin
+    return counts, has_latin, has_signs
 end
 
 -- Japanese, Chinese and Korean draw the same Han characters differently. Kana or
@@ -303,17 +308,20 @@ M.CANDIDATES = {
     },
 }
 
--- These have their own script and digits but no A to Z. They are skipped when
--- the captions also have Latin words, unless nothing else is installed.
-local NO_LATIN = {}
-for _, name in ipairs({
-    "geeza pro", "arial hebrew", "kohinoor gujarati", "mshtakan", "kailasa", "noto sans armenian",
-    "noto sans kannada", "noto sans oriya", "noto sans myanmar", "noto sans arabic", "noto naskh arabic",
-    "noto sans hebrew", "noto sans thai", "noto sans devanagari", "noto sans bengali", "noto sans gurmukhi",
-    "noto sans gujarati", "noto sans tamil", "noto sans telugu", "noto sans malayalam", "noto sans sinhala",
-    "noto sans georgian", "noto sans ethiopic", "noto sans khmer", "noto sans lao", "noto serif tibetan",
-    "noto sans tibetan",
-}) do NO_LATIN[name] = true end
+-- What these can't draw besides their own script: "letters" is A to Z, "signs" also
+-- the digits and the full stop, comma and the like. They are skipped when the captions
+-- have those, unless nothing else is installed. The macOS ones were read from their
+-- character maps; for the Noto fonts of a Linux system the worst is assumed.
+local LACKS = {
+    ["arial hebrew"] = "letters", ["kohinoor gujarati"] = "letters", ["mshtakan"] = "letters",
+    ["noto sans kannada"] = "letters", ["noto sans oriya"] = "letters",
+    ["geeza pro"] = "signs", ["kailasa"] = "signs", ["kokonor"] = "signs",
+}
+for _, name in ipairs({ "armenian", "myanmar", "arabic", "hebrew", "thai", "devanagari", "bengali", "gurmukhi",
+    "gujarati", "tamil", "telugu", "malayalam", "sinhala", "georgian", "ethiopic", "khmer", "lao", "tibetan" }) do
+    LACKS["noto sans " .. name] = "signs"
+end
+LACKS["noto naskh arabic"], LACKS["noto serif tibetan"] = "signs", "signs"
 
 local PLATFORMS = { "OSX", "Windows", "Linux" }
 
@@ -378,21 +386,23 @@ local function first_installed(names, installed)
 end
 
 -- The family for a script, or nil when none is installed.
-local function family_for(script, needs_latin, installed)
+local function family_for(script, needs, installed)
     local by_platform = M.CANDIDATES[script]
     if not by_platform then return nil end
     local own = rawget(_G, "AUTOSUBS_PLATFORM") or "OSX"
-    local names, without_latin = {}, {}
+    local names, incomplete = {}, {}
     local function add(list)
         for _, name in ipairs(list or {}) do
-            table.insert(needs_latin and NO_LATIN[name:lower()] and without_latin or names, name)
+            local lacks = LACKS[name:lower()]
+            local gaps = lacks and (needs.latin or (needs.signs and lacks == "signs"))
+            table.insert(gaps and incomplete or names, name)
         end
     end
     add(by_platform[own])
     for _, platform in ipairs(PLATFORMS) do
         if platform ~= own then add(by_platform[platform]) end
     end
-    return first_installed(names, installed) or first_installed(without_latin, installed)
+    return first_installed(names, installed) or first_installed(incomplete, installed)
 end
 
 -- A stand-in for a font the preset names but this computer doesn't have.
@@ -477,8 +487,8 @@ function Plan:profile(name)
 
     local characters, captions, with_text = {}, {}, 0
     for _, segment in ipairs(self.segments) do
-        local counts, has_latin = M.missing_scripts(segment.text, profile.covers)
-        profile.latin = profile.latin or has_latin
+        local counts, has_latin, has_signs = M.missing_scripts(segment.text, profile.covers)
+        profile.latin, profile.signs = profile.latin or has_latin, profile.signs or has_signs
         with_text = with_text + 1
         for script, count in pairs(counts) do
             characters[script] = (characters[script] or 0) + count
@@ -509,7 +519,7 @@ function Plan:pick(text, current, current_style, language)
         local key = current:lower() .. "/" .. script
         if self.families[key] == nil then
             self.families[key] = EUROPEAN_SCRIPTS[script] and first_installed(profile.instead, self.installed)
-                or family_for(script, profile.latin, self.installed) or false
+                or family_for(script, profile, self.installed) or false
         end
         font = self.families[key] or nil
         self:note(script, current, font)
@@ -529,6 +539,11 @@ function Plan:note(script, from, font)
     local entry = self.used[script] or { count = 0 }
     entry.count, entry.from, entry.font = entry.count + 1, from, font
     self.used[script] = entry
+end
+
+-- Forget what was changed so far, after writing captions that will be written again.
+function Plan:start_count()
+    self.used = {}
 end
 
 -- Macro inputs for one caption: the preset's own, with another font if needed.

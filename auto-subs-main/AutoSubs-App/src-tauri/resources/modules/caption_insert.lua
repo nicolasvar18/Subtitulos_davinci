@@ -23,6 +23,7 @@ local files = AutoSubs_require("files")
 local timecode = AutoSubs_require("timecode")
 local caption_plan = AutoSubs_require("caption_plan")
 local caption_style = AutoSubs_require("caption_style")
+local caption_fit = AutoSubs_require("caption_fit")
 local font_fallback = AutoSubs_require("font_fallback")
 local speaker_list = AutoSubs_require("speakers")
 local call = env.call
@@ -295,15 +296,15 @@ local function place_lane(ctx, timeline, lane, track, template, report)
     return result
 end
 
+-- Write every caption's text and style. Returns the size that fits the frame when it
+-- isn't the one of the style (see caption_fit).
 local function style_captions(ctx, timeline, placed, segments, style, report)
-    for _, entry in ipairs(placed) do
-        ctx.guard(timeline)
-        local cue, item = entry.cue, entry.item
-        local segment = segments[cue.index]
-        local ok, err = pcall(function()
-            local comp = item:GetFusionCompByIndex(1)
+    local function write(entry, size)
+        local segment = segments[entry.cue.index]
+        local ok, comp, tool = pcall(function()
+            local comp = entry.item:GetFusionCompByIndex(1)
             if not comp then error("the template has no Fusion composition") end
-            local tool = caption_style.apply(comp, {
+            return comp, (caption_style.apply(comp, {
                 templateName = style.template_name,
                 text = segment.text,
                 words = segment.words,
@@ -312,16 +313,39 @@ local function style_captions(ctx, timeline, placed, segments, style, report)
                 fonts = style.fonts,
                 language = type(segment.asr) == "table" and segment.asr.language or nil,
                 speaker = style.speaker_of(segment),
-            })
-            M.tag(tool, style.transcript_id, cue.index, segment.speaker_id)
-            item:SetClipColor("Green")
+                size = size,
+            }))
         end)
         if not ok then
             fail("insert_failed", "Could not write the caption text into the template",
-                "caption " .. cue.index .. ": " .. tostring(err))
+                "caption " .. entry.cue.index .. ": " .. tostring(comp))
         end
+        return comp, tool
+    end
+
+    local texts, captions = {}, {}
+    for n, entry in ipairs(placed) do
+        texts[n] = segments[entry.cue.index].text
+        captions[n] = {
+            text = texts[n],
+            draw = function()
+                ctx.guard(timeline)
+                local comp = write(entry)
+                return comp, caption_style.text_tool(comp)
+            end,
+        }
+    end
+    local fit = caption_fit.plan(texts, captions)
+    style.fonts:start_count()
+
+    for n, entry in ipairs(placed) do
+        ctx.guard(timeline)
+        local _, tool = write(entry, fit and fit.size_of(texts[n]))
+        M.tag(tool, style.transcript_id, entry.cue.index, segments[entry.cue.index].speaker_id)
+        entry.item:SetClipColor("Green")
         report(1)
     end
+    return fit
 end
 
 local function add_textplus(ctx, request)
@@ -357,7 +381,7 @@ local function add_textplus(ctx, request)
         end
     end
 
-    local tracks, placed = {}, {}
+    local tracks, placed, fit = {}, {}, nil
     local count = 0
     local function report(stage, total)
         count = 0
@@ -386,7 +410,7 @@ local function add_textplus(ctx, request)
                 placed[#placed + 1] = { cue = cue, item = result.item_of[cue].item }
             end
         end
-        style_captions(ctx, timeline, placed, segments, {
+        fit = style_captions(ctx, timeline, placed, segments, {
             template_name = template.name,
             settings = request.presetSettings,
             fonts = fonts,
@@ -439,6 +463,7 @@ local function add_textplus(ctx, request)
         adjusted = adjusted,
         skippedCaptions = plan.skipped,
         fontSwap = fonts:swap(),
+        textFit = caption_fit.report(fit),
         -- What the app's partial result warning has always read.
         total = #segments,
         failed = #plan.skipped,

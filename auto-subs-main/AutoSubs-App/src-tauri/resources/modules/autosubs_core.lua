@@ -38,6 +38,7 @@ local json = AutoSubs_require("dkjson")
 local timecode = AutoSubs_require("timecode")
 local mailbox = AutoSubs_require("mailbox")
 local font_fallback = AutoSubs_require("font_fallback")
+local caption_fit = AutoSubs_require("caption_fit")
 local speaker_list = AutoSubs_require("speakers")
 local audio_export = AutoSubs_require("audio_export")
 local caption_insert = AutoSubs_require("caption_insert")
@@ -669,6 +670,33 @@ function BatchApplyStyle(req)
 
     local restyles = type(presetSettings) == "table" and next(presetSettings) ~= nil
     local fonts = font_fallback.plan(subtitles, presetSettings, data["language"], true)
+    local function settings_of(match)
+        local subtitle = subtitles[match.segmentIndex]
+        if not restyles or not subtitle then return presetSettings end
+        return fonts:settings_for(subtitle.text, type(subtitle.asr) == "table" and subtitle.asr.language or nil)
+    end
+
+    -- The preset brings its own text size, which may not fit these captions.
+    local fit
+    if restyles then
+        local texts, captions = {}, {}
+        for n, subtitle in ipairs(subtitles) do texts[n] = subtitle.text end
+        for _, match in ipairs(matches) do
+            local subtitle = subtitles[match.segmentIndex]
+            if match.isAnimated and match.template and subtitle then
+                captions[#captions + 1] = {
+                    text = subtitle.text,
+                    draw = function()
+                        caption_style.write(match.comp, match.styleTool, settings_of(match))
+                        return match.comp, match.template
+                    end,
+                }
+            end
+        end
+        local ok, result = pcall(caption_fit.plan, texts, captions)
+        if ok then fit = result else print("[AutoSubs] Could not size the captions: " .. tostring(result)) end
+        fonts:start_count()
+    end
 
     local updated = 0
     local skipped = 0
@@ -683,12 +711,9 @@ function BatchApplyStyle(req)
 
             if match.isAnimated then
                 local subtitle = subtitles[match.segmentIndex]
-                local clipSettings = presetSettings
-                if restyles and subtitle then
-                    clipSettings = fonts:settings_for(subtitle.text,
-                        type(subtitle.asr) == "table" and subtitle.asr.language or nil)
-                end
-                clipSettings = caption_style.with_speaker(clipSettings, speaker)
+                local size = fit and subtitle and fit.size_of(subtitle.text)
+                local clipSettings = caption_style.with_speaker(
+                    caption_style.with_size(settings_of(match), size), speaker)
                 if next(clipSettings) ~= nil then
                     caption_style.write(match.comp, match.styleTool, clipSettings)
                     didUpdate = true
@@ -730,7 +755,8 @@ function BatchApplyStyle(req)
         migrated = discovery.migrated,
         warning = failed > 0 and ("Failed to update " .. failed .. " caption clips") or nil,
         detail = firstError,
-        fontSwap = fonts:swap()
+        fontSwap = fonts:swap(),
+        textFit = caption_fit.report(fit)
     }
 end
 
