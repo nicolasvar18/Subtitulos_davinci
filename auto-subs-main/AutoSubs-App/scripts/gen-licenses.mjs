@@ -103,7 +103,7 @@ v. 2.0. A copy of it is at https://mozilla.org/MPL/2.0/. The source code of this
 library is at the address above.`,
 };
 
-/** Code that is neither a Rust nor an npm library. */
+/** What isn't a library from crates.io or npm: code copied into this repository, or C++. */
 const OTHER_PARTS = [
   {
     name: 'AutoSubs',
@@ -132,6 +132,30 @@ const OTHER_PARTS = [
     source: 'https://www.nuget.org/packages/Microsoft.AI.DirectML',
     files: [path.join(root, 'licenses', 'directml-LICENSE.txt')],
     only: 'windows',
+  },
+  {
+    name: 'transcribe-rs',
+    license: 'MIT',
+    source: 'https://github.com/cjpais/transcribe-rs',
+    files: [path.join(root, 'licenses', 'transcribe-rs-LICENSE.txt')],
+  },
+  {
+    name: 'parakeet-rs',
+    license: 'MIT',
+    source: 'https://github.com/altunenes/parakeet-rs',
+    files: [path.join(root, 'licenses', 'parakeet-rs-LICENSE.txt')],
+  },
+  {
+    name: 'pyannote-rs and knf-rs',
+    license: 'MIT',
+    source: 'https://github.com/thewh1teagle/pyannote-rs',
+    files: [path.join(srcTauri, 'crates', 'diarize', 'LICENSE')],
+  },
+  {
+    name: 'whisper-rs-sys',
+    license: 'Unlicense',
+    source: 'https://codeberg.org/tazz4843/whisper-rs',
+    text: STANDARD_TEXTS.Unlicense,
   },
   {
     name: 'kaldi-native-fbank',
