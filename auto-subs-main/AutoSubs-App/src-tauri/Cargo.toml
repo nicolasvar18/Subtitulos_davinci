@@ -1,6 +1,7 @@
 [workspace]
 members = [
   ".",
+  "crates/audio-input",
   "crates/diarize",
   "crates/transcription-engine",
 ]
@@ -96,6 +97,18 @@ mac-aarch = ["transcription-engine/mac-aarch"]
 mac-x86_64 = ["transcription-engine/mac-x86_64"]
 windows = ["transcription-engine/windows"]
 linux = ["transcription-engine/linux"]
+
+# Decoding, resampling and checking models are far too slow without optimisation.
+[profile.dev.package]
+audio-input.opt-level = 3
+sha2.opt-level = 3
+symphonia-bundle-flac.opt-level = 3
+symphonia-bundle-mp3.opt-level = 3
+symphonia-codec-aac.opt-level = 3
+symphonia-codec-alac.opt-level = 3
+symphonia-codec-vorbis.opt-level = 3
+symphonia-core.opt-level = 3
+symphonia-opus.opt-level = 3
 
 [patch.crates-io]
 whisper-rs-sys = { path = "vendor/whisper-rs-sys" }
