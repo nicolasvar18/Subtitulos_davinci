@@ -82,7 +82,9 @@ local templatesCache = { fingerprint = nil, list = nil }
 -- must reset the one-shot import guard so get_templates() will try
 -- the import again. The template list cache is per project too.
 local function refresh_project()
-    project = projectManager:GetCurrentProject()
+    local current = call_api(projectManager, "GetCurrentProject")
+    if not current then error("No project is open in DaVinci Resolve", 0) end
+    project = current
     mediaPool = project:GetMediaPool()
     local currentId = project:GetUniqueId()
     if currentId ~= lastProjectId then
@@ -984,23 +986,6 @@ local function find_preset_edit_track(timeline)
     return nil
 end
 
--- Look up one of the project's timelines by unique id, for when the user has
--- switched timelines mid session: cleanup still has to reach the timeline the
--- preview clip actually sits on.
-local function find_timeline_by_id(timelineId)
-    if not (project and timelineId) then return nil end
-    local ok, count = pcall(project.GetTimelineCount, project)
-    if not ok or type(count) ~= "number" then return nil end
-    for index = 1, count do
-        local got, candidate = pcall(project.GetTimelineByIndex, project, index)
-        if got and candidate then
-            local hasId, id = pcall(candidate.GetUniqueId, candidate)
-            if hasId and id == timelineId then return candidate end
-        end
-    end
-    return nil
-end
-
 -- Remove the temp clip + track, if any, and return to the edit page in case
 -- the user wandered off to Fusion mid session. Safe to call without an active
 -- session.
@@ -1008,53 +993,40 @@ local function teardown_preset_edit_session()
     local session = presetEditSession
     presetEditSession = nil
 
-    local timeline = project and project:GetCurrentTimeline()
-
-    -- Only ever touch the timeline the clip was added to: after a timeline
-    -- switch the current one is somewhere else entirely. Go and fetch the
-    -- session's own timeline rather than giving up, which used to strand the
-    -- preview clip and its track until the user came back and edited a preset
-    -- there again.
-    -- Closing the timeline leaves no current one at all, which is just as much
-    -- a reason to go looking for the session's own as having switched to
-    -- another. Only an unreadable id on a timeline we do have is taken as a
-    -- match, so a Resolve build without GetUniqueId still cleans up in place.
-    if session then
-        local sameTimeline = timeline ~= nil
-        if timeline then
-            pcall(function()
-                sameTimeline = timeline:GetUniqueId() == session.timelineId
-            end)
-        end
-        if not sameTimeline then
-            timeline = find_timeline_by_id(session.timelineId)
-        end
+    -- Only ever touch the timeline the clip was added to: the user may have
+    -- opened another one since, or closed it. Without an id, or without a
+    -- session, that is the one that is open.
+    local timeline
+    if session and session.timelineId then
+        timeline = resolve_env.timeline_by_id(project, session.timelineId)
+    else
+        timeline = call_api(project, "GetCurrentTimeline")
     end
 
-    -- The track has to be identified before the clip goes: once it is empty
-    -- nothing on it can show it was ours.
-    local trackIndex = nil
-    if timeline and session and session.timelineItem then
-        local candidate = track_index_of_item(timeline, session.timelineItem)
-        -- Only the track our preview clip has to itself. The user may have
-        -- dropped clips of their own on it mid session.
-        if candidate and preset_edit_track_is_ours(timeline, candidate) then
-            trackIndex = candidate
-        end
-        pcall(function() timeline:DeleteClips({ session.timelineItem }) end)
-    elseif timeline then
-        trackIndex = find_preset_edit_track(timeline)
+    if timeline then
+        resolve_env.on_timeline(project, timeline, function()
+            -- The track has to be identified before the clip goes: once it is empty
+            -- nothing on it can show it was ours.
+            local trackIndex
+            if session then
+                trackIndex = track_index_of_item(timeline, session.timelineItem)
+                -- Only the track our preview clip has to itself. The user may have
+                -- dropped clips of their own on it mid session.
+                if trackIndex and not preset_edit_track_is_ours(timeline, trackIndex) then
+                    trackIndex = nil
+                end
+                call_api(timeline, "DeleteClips", { session.timelineItem })
+            else
+                trackIndex = find_preset_edit_track(timeline)
+            end
+            if trackIndex then call_api(timeline, "DeleteTrack", "video", trackIndex) end
+            if session and session.timecode then
+                call_api(timeline, "SetCurrentTimecode", session.timecode)
+            end
+        end)
     end
 
-    if timeline and trackIndex then
-        pcall(function() timeline:DeleteTrack("video", trackIndex) end)
-    end
-
-    if timeline and session and session.timecode then
-        pcall(function() timeline:SetCurrentTimecode(session.timecode) end)
-    end
-
-    pcall(function() resolve:OpenPage("edit") end)
+    call_api(resolve, "OpenPage", "edit")
 end
 
 -- Remove a preview track left behind by a crash, a server restart or a hot
@@ -1309,6 +1281,9 @@ end
 -- stops or reloads the server.
 local function serve(request, instance_id)
     local id, data = request.id, request.data
+    -- An ack from a script Resolve left behind would keep the app waiting for an
+    -- answer that can't come.
+    if not resolve_env.is_connected(resolve) then return { gone = true } end
     -- Ack before claiming: the ack is the app's only liveness signal on a short
     -- deadline, while the claim costs several marshaled prefs round trips plus a
     -- settle wait, so answering "seen" first keeps a congested Resolve UI queue
@@ -1403,8 +1378,7 @@ StartServer = function()
     if lost_ownership() then return end
 
     -- An export this script could not finish, because it or Resolve was closed.
-    refresh_project()
-    audio_export.recover(context())
+    if pcall(refresh_project) then audio_export.recover(context()) end
 
     local control = nil
     local tick = 0
@@ -1417,6 +1391,9 @@ StartServer = function()
         tick = tick + 1
         if tick >= 10 then
             tick = 0
+            -- Resolve was closed: leave without a word, the next one has its own
+            -- script.
+            if not resolve_env.is_connected(resolve) then return end
             audio_export.tick(context())
             local stop = get_bridge_pref("Stop") or ""
             if (stop ~= "" and stop ~= stop_snapshot) or lost_ownership() then
@@ -1432,8 +1409,10 @@ StartServer = function()
         local taken, request = pcall(box.take, box)
         if not taken then
             print("[AutoSubs Server] Could not read the mailbox: " .. tostring(request))
+            bmd.wait(1)
         elseif request then
             local asked = serve(request, instance_id)
+            if asked and asked.gone then return end
             if asked and asked.quit then
                 control = asked
                 -- Wind down a raced duplicate too: it would otherwise outlive an

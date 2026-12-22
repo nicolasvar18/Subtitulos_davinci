@@ -182,14 +182,16 @@ function M.new_timeline(world, opts)
     end
 
     function tl:GetTrackCount(kind) return #self.tracks[kind] end
+    -- Measured: only the timeline that is open changes.
+    local function closed() return world.timeline ~= tl end
     function tl:AddTrack(kind)
-        if self.locked then return false end
+        if self.locked or closed() then return false end
         -- The second and later subtitle tracks start turned off.
         add(kind, { enabled = kind ~= "subtitle" or #self.tracks.subtitle == 0 })
         return true
     end
     function tl:DeleteTrack(kind, i)
-        if not self.tracks[kind][i] or self.locked then return false end
+        if not self.tracks[kind][i] or self.locked or closed() then return false end
         table.remove(self.tracks[kind], i)
         return true
     end
@@ -211,6 +213,7 @@ function M.new_timeline(world, opts)
         return list
     end
     function tl:DeleteClips(items)
+        if closed() then return false end
         for _, gone in ipairs(items) do
             gone.deleted = true
             for _, tracks in pairs(self.tracks) do
@@ -707,6 +710,15 @@ function M.install(opts)
             if world.on_wait then world.on_wait(seconds or 0) end
         end,
     }
+
+    -- Measured: the script's process outlives Resolve, and every method is nil then.
+    function world.disconnect()
+        for _, object in ipairs({ resolve_object, fusion_methods, manager, world.project, world.pool, world.timeline }) do
+            for name, value in pairs(object) do
+                if type(value) == "function" then object[name] = nil end
+            end
+        end
+    end
 
     -- Time passes only while the script waits, so tests don't.
     os.time = function(t) return t and real.time(t) or math.floor(world.clock) end

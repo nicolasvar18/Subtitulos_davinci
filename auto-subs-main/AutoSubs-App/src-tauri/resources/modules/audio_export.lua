@@ -222,16 +222,12 @@ end
 -- could not be restored, as a list for the user.
 local function restore_state(ctx, project, timeline, state)
     local problems = {}
-    -- Marks and tracks only change on the timeline that is open.
-    local open_timeline = call(project, "GetCurrentTimeline")
-    local elsewhere = timeline and call(open_timeline, "GetUniqueId") ~= call(timeline, "GetUniqueId")
-    if elsewhere then call(project, "SetCurrentTimeline", timeline) end
     if state.format or state.preset then
         if not restore_render_settings(project, state) then
             problems[#problems + 1] = "the render settings on the Deliver page"
         end
     end
-    if timeline then
+    local function restore_timeline()
         call(ctx.resolve, "OpenPage", "edit")
         if not restore_marks(timeline, state.marks) then
             problems[#problems + 1] = "the In and Out points"
@@ -242,9 +238,12 @@ local function restore_state(ctx, project, timeline, state)
         end
         restore_playhead(timeline, state.timecode)
     end
-    if elsewhere and open_timeline then call(project, "SetCurrentTimeline", open_timeline) end
+    if timeline then env.on_timeline(project, timeline, restore_timeline) end
     return_to_page(ctx, state.page)
-    if timeline and not elsewhere then restore_playhead(timeline, state.timecode) end
+    -- Deliver has just moved it back to its own.
+    if timeline and call(call(project, "GetCurrentTimeline"), "GetUniqueId") == call(timeline, "GetUniqueId") then
+        restore_playhead(timeline, state.timecode)
+    end
     return problems
 end
 
@@ -271,14 +270,6 @@ local function clear_state_file(ctx)
     end
 end
 
-local function timeline_by_id(project, id)
-    for i = 1, call(project, "GetTimelineCount") or 0 do
-        local timeline = call(project, "GetTimelineByIndex", i)
-        if call(timeline, "GetUniqueId") == id then return timeline end
-    end
-    return nil
-end
-
 -- Finish the restore an earlier run of this script could not do. Only for the
 -- project that is open, and only when the audio tracks are still the same ones.
 function M.recover(ctx)
@@ -288,7 +279,7 @@ function M.recover(ctx)
     local project = ctx.project()
     if call(project, "GetUniqueId") ~= state.projectId then return end
     if call(project, "IsRenderingInProgress") then return end
-    local timeline = timeline_by_id(project, state.timelineId)
+    local timeline = env.timeline_by_id(project, state.timelineId)
     if timeline and (call(timeline, "GetTrackCount", "audio") or 0) ~= #state.tracks then
         timeline = nil
     end

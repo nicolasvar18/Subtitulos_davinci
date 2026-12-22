@@ -110,9 +110,7 @@ local function locate_track(timeline, track)
     return nil
 end
 
--- Remove the clips made here, and each track that holds nothing else. Returns
--- whether everything is gone.
-local function roll_back(timeline, tracks)
+local function remove_tracks(timeline, tracks)
     local clean = true
     for n = #tracks, 1, -1 do
         local track = tracks[n]
@@ -122,18 +120,33 @@ local function roll_back(timeline, tracks)
             for _, item in ipairs(read_track(timeline, track.kind, index)) do
                 if track.ids[item.id] then ours[#ours + 1] = item.item else foreign = foreign + 1 end
             end
-            if #ours > 0 then call(timeline, "DeleteClips", ours, false) end
             local before = call(timeline, "GetTrackCount", track.kind)
-            if foreign == 0 and #read_track(timeline, track.kind, index) == 0 then
+            -- The track with its clips goes in one call; clip by clip takes Resolve
+            -- a hundred times longer.
+            if foreign == 0 then
                 call(timeline, "DeleteTrack", track.kind, index)
+            else
+                call(timeline, "DeleteClips", ours, false)
             end
-            if call(timeline, "GetTrackCount", track.kind) ~= before - 1 then
+            local removed
+            if foreign == 0 then
+                removed = call(timeline, "GetTrackCount", track.kind) == before - 1
+            else
+                removed = #read_track(timeline, track.kind, index) == foreign
+            end
+            if not removed then
                 clean = false
-                print("[AutoSubs] Could not remove the track '" .. track.name .. "'")
+                print("[AutoSubs] Could not empty the track '" .. track.name .. "'")
             end
         end
     end
     return clean
+end
+
+-- Remove the tracks made here. One where the user has put something meanwhile
+-- only loses our clips. Returns whether everything of ours is gone.
+local function roll_back(ctx, timeline, tracks)
+    return env.on_timeline(ctx.project(), timeline, function() return remove_tracks(timeline, tracks) end)
 end
 
 -- ---------------------------------------------------------------------------
@@ -243,16 +256,22 @@ local function place_lane(ctx, timeline, lane, track, template, report)
                 trackIndex = track.index,
             }
         end
-        call(pool, "AppendToTimeline", clips)
+        -- The answer doesn't prove that a clip is there, but it does tell which
+        -- ones are ours to take away again.
+        local made = call(pool, "AppendToTimeline", clips)
+        for _, item in ipairs(type(made) == "table" and made or {}) do
+            local id = call(item, "GetUniqueId")
+            if id then track.ids[id] = true end
+        end
         report(#cues)
     end
 
     local function read()
-        local items = read_track(timeline, "video", track.index)
-        for _, item in ipairs(items) do
-            if item.id then track.ids[item.id] = true end
+        local result = caption_plan.compare(lane.cues, read_track(timeline, "video", track.index))
+        for cue, item in pairs(result.item_of) do
+            if item.id and item.start == cue.start then track.ids[item.id] = true end
         end
-        return caption_plan.compare(lane.cues, items)
+        return result
     end
 
     local batch = {}
@@ -389,7 +408,7 @@ local function add_textplus(ctx, request)
     if not ok then
         local reply = as_error(err)
         reply.requested, reply.placed = #segments, 0
-        reply.rolledBack = roll_back(timeline, tracks)
+        reply.rolledBack = roll_back(ctx, timeline, tracks)
         reply.mismatches = reply.mismatches or {}
         return reply
     end
@@ -433,16 +452,45 @@ end
 -- Native subtitles
 -- ---------------------------------------------------------------------------
 
-local function close_native_session(ctx, session, remove_track)
-    local project = ctx.project()
-    local timeline
-    for i = 1, call(project, "GetTimelineCount") or 0 do
-        local candidate = call(project, "GetTimelineByIndex", i)
-        if call(candidate, "GetUniqueId") == session.timeline_id then timeline = candidate end
+local function one_line(text)
+    return (tostring(text):gsub("%s+", " "))
+end
+
+-- Of the subtitles on a track, count as ours the ones that came from our file:
+-- those that begin where it says or carry its text. A shifted one still has the
+-- text, and what the user put there has neither.
+local function adopt_inserted(session, items)
+    local starts, texts, adopted = {}, {}, false
+    for _, cue in ipairs(session.cues) do
+        starts[cue.start], texts[one_line(cue.text)] = true, true
     end
+    for _, item in ipairs(items) do
+        if item.id and (starts[item.start] or texts[one_line(call(item.item, "GetName"))]) then
+            session.track.ids[item.id], adopted = true, true
+        end
+    end
+    return adopted
+end
+
+-- The track made for an SRT, before or after the user inserted it.
+local function find_native_track(timeline, session)
+    local index = locate_track(timeline, session.track)
+    if index then return index end
+    for i = call(timeline, "GetTrackCount", "subtitle") or 0, 1, -1 do
+        if call(timeline, "GetTrackName", "subtitle", i) == session.track.name
+            and adopt_inserted(session, read_track(timeline, "subtitle", i)) then
+            return i
+        end
+    end
+    return nil
+end
+
+local function close_native_session(ctx, session, remove_track)
+    local timeline = env.timeline_by_id(ctx.project(), session.timeline_id)
     local clean = true
     if remove_track and timeline then
-        clean = roll_back(timeline, { session.track })
+        find_native_track(timeline, session)
+        clean = roll_back(ctx, timeline, { session.track })
     end
     if session.clip then call(ctx.media_pool(), "DeleteClips", { session.clip }) end
     files.remove(session.path)
@@ -462,9 +510,11 @@ local function add_native(ctx, request)
 
     -- One SRT at a time. An unused one would only be another clip to pick from.
     if native_session then
-        local empty = #read_track(timeline, "subtitle", native_session.track.index) == 0
-        if native_session.timeline_id == call(timeline, "GetUniqueId") and empty then
-            close_native_session(ctx, native_session, true)
+        if native_session.timeline_id == call(timeline, "GetUniqueId") then
+            local index = find_native_track(timeline, native_session)
+            if index and #read_track(timeline, "subtitle", index) == 0 then
+                close_native_session(ctx, native_session, true)
+            end
         end
         native_session = nil
     end
@@ -563,7 +613,8 @@ function M.check_native(ctx, request)
             fail("native_waiting", "There are no subtitles waiting to be inserted")
         end
         if session and session.track.index == index then
-            index = locate_track(timeline, session.track) or index
+            index = find_native_track(timeline, session) or index
+            session.track.index = index
         end
         local items = read_track(timeline, "subtitle", index)
         local reply = {
@@ -580,11 +631,7 @@ function M.check_native(ctx, request)
         local compared = caption_plan.compare(cues, items)
         reply.placed, reply.mismatches, reply.extra = compared.placed, compared.mismatches, compared.extra
         reply.ok = #compared.mismatches == 0 and compared.extra == 0
-        if session and session.track.index == index then
-            for _, item in ipairs(items) do
-                if item.id then session.track.ids[item.id] = true end
-            end
-        end
+        if session and session.track.index == index then adopt_inserted(session, items) end
         if not reply.ok then
             reply.code = "insert_mismatch"
             reply.detail = describe_mismatches(compared.mismatches)
