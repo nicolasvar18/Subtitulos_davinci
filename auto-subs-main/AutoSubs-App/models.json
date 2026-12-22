@@ -1,7 +1,9 @@
 {
-  "schemaVersion": 1,
-  "_comment": "Single source of truth for transcription model download/load metadata. Consumed by the Rust transcription-engine crate (compiled in via include_str!) and the frontend (src/lib/models.ts). To add a model hosted on Hugging Face, add an entry here. Files are listed as a plain string (downloaded by repo path, name kept) or { path, dest } (downloaded then flattened/renamed). Settings store model array indices, so append new models at the end.",
+  "schemaVersion": 2,
+  "_comment": "Single source of truth for transcription model download/load metadata. Consumed by the Rust transcription-engine crate (compiled in via include_str!) and the frontend (src/lib/models.ts). Every file is pinned: `revision` is a full Hugging Face commit hash, and `size` and `sha256` are checked on every download, on import and before a cached copy is used, so an entry without them doesn't parse. A file is { path, dest?, repo?, revision?, size, sha256 }: `dest` renames it, and `repo`/`revision` override the entry's source for that file. Run `node scripts/check-model-pins.mjs` after changing an entry to compare it with Hugging Face. Settings store model array indices, so append new models at the end.",
   "_ui_comment": "The `ui` block drives the model picker, and the picker's ordering is derived from it entirely — there is no hand-maintained sort order anywhere. `accuracy` and `speed` are 1-5 (5 = best), or null when unrated; they are the two meters shown per row. `ramMb` is peak memory at load and is a hard constraint, not a preference — a machine below it cannot run the model. `bestFor` lists the languages this model is a *proven strong* choice for, and it promotes the model within its accuracy tier. Omit `bestFor` to derive it from `languageSupport` (a restricted/single-language model is trained on exactly those languages, so its whole set qualifies); set it explicitly to narrow that default, as gigaam-multilingual does to drop `en`. An empty or absent list on a multilingual model means 'unproven, use as fallback' — that is what floats omni-asr to the top for languages nothing else covers well.",
+  "_whisperGgml_comment": "Where the `whisper-ggml` entries come from: `ggml-{model}.bin`, plus the optional Core ML encoder `ggml-{model}-encoder.mlmodelc.zip` on macOS builds that use it.",
+  "whisperGgml": { "repo": "ggerganov/whisper.cpp", "revision": "5359861c739e955e79d9a303bcbc70fb988958b1" },
   "models": [
     {
       "id": "orukeet",
@@ -10,96 +12,21 @@
       "source": {
         "type": "hf",
         "repo": "oruk/orukeet",
+        "revision": "1751fce6ecde442f14543cf1804800c49b3e415c",
         "files": [
-          {
-            "path": "onnx/combined-v0.1.0-int8/config.json",
-            "dest": "config.json",
-            "revision": "1751fce6ecde442f14543cf1804800c49b3e415c"
-          },
-          {
-            "path": "onnx/combined-v0.1.0-int8/encoder-model.int8.onnx",
-            "dest": "encoder-model.int8.onnx",
-            "revision": "1751fce6ecde442f14543cf1804800c49b3e415c"
-          },
-          {
-            "path": "onnx/combined-v0.1.0-int8/decoder_joint-model.int8.onnx",
-            "dest": "decoder_joint-model.int8.onnx",
-            "revision": "1751fce6ecde442f14543cf1804800c49b3e415c"
-          },
-          {
-            "path": "onnx/combined-v0.1.0-int8/nemo128.onnx",
-            "dest": "nemo128.onnx",
-            "revision": "1751fce6ecde442f14543cf1804800c49b3e415c"
-          },
-          {
-            "path": "onnx/combined-v0.1.0-int8/vocab.txt",
-            "dest": "vocab.txt",
-            "revision": "1751fce6ecde442f14543cf1804800c49b3e415c"
-          },
-          {
-            "path": "onnx/combined-v0.1.0-int8/LICENSE-WEIGHTS",
-            "dest": "LICENSE-WEIGHTS.txt",
-            "revision": "1751fce6ecde442f14543cf1804800c49b3e415c"
-          },
-          {
-            "path": "onnx/combined-v0.1.0-int8/NOTICE.md",
-            "dest": "NOTICE.txt",
-            "revision": "1751fce6ecde442f14543cf1804800c49b3e415c"
-          },
-          {
-            "path": "onnx/combined-v0.1.0-int8/LICENSE-PREPROCESSOR.txt",
-            "dest": "LICENSE-PREPROCESSOR.txt",
-            "revision": "1751fce6ecde442f14543cf1804800c49b3e415c"
-          },
-          {
-            "path": "onnx/combined-v0.1.0-int8/LICENSE-CONVERTER.txt",
-            "dest": "LICENSE-CONVERTER.txt",
-            "revision": "1751fce6ecde442f14543cf1804800c49b3e415c"
-          }
+          { "path": "onnx/combined-v0.1.0-int8/config.json", "size": 97, "sha256": "666903c76b9798caf2c210afd4f6cd60b08a8dbf9800ec8d7a3bc0d2148ac466" },
+          { "path": "onnx/combined-v0.1.0-int8/encoder-model.int8.onnx", "size": 653182378, "sha256": "7b55f2a504a20a8e462899f5befd45f4a1784948d76ed0127902d9cf39405487" },
+          { "path": "onnx/combined-v0.1.0-int8/decoder_joint-model.int8.onnx", "size": 18202844, "sha256": "95d3b1f53f9aadc5ef58e63664a3681a2184ee228b5010e1ef975a1c4ea8318a" },
+          { "path": "onnx/combined-v0.1.0-int8/nemo128.onnx", "size": 139764, "sha256": "a9fde1486ebfcc08f328d75ad4610c67835fea58c73ba57e3209a6f6cf019e9f" },
+          { "path": "onnx/combined-v0.1.0-int8/vocab.txt", "size": 93939, "sha256": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d" },
+          { "path": "onnx/combined-v0.1.0-int8/LICENSE-WEIGHTS", "dest": "LICENSE-WEIGHTS.txt", "size": 20137, "sha256": "23ee78c8bae49cf08ea2f0c84945c66b987ebe4520881fb51b3dad4fb43d07c2" },
+          { "path": "onnx/combined-v0.1.0-int8/NOTICE.md", "dest": "NOTICE.txt", "size": 5636, "sha256": "0a04b1a496cc7af09fbacd03425d49cae64d741bbe6e45d6adca3e550960e1e3" },
+          { "path": "onnx/combined-v0.1.0-int8/LICENSE-PREPROCESSOR.txt", "size": 18657, "sha256": "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411" },
+          { "path": "onnx/combined-v0.1.0-int8/LICENSE-CONVERTER.txt", "size": 1070, "sha256": "31123c45b4ff9cb5fd9e01083350fea6ccaf14969013fd48e4c95fdf89e6eb4b" }
         ]
       },
-      "ui": {
-        "size": "672MB",
-        "ramMb": 4096,
-        "accuracy": 5,
-        "speed": 5,
-        "bestFor": [
-          "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el",
-          "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "es",
-          "sv", "ru", "uk"
-        ],
-        "image": "grey-parrot.png",
-        "languageSupport": {
-          "kind": "restricted",
-          "languages": [
-            "bg",
-            "hr",
-            "cs",
-            "da",
-            "nl",
-            "en",
-            "et",
-            "fi",
-            "fr",
-            "de",
-            "el",
-            "hu",
-            "it",
-            "lv",
-            "lt",
-            "mt",
-            "pl",
-            "pt",
-            "ro",
-            "sk",
-            "sl",
-            "es",
-            "sv",
-            "ru",
-            "uk"
-          ]
-        }
-      }
+      "license": { "spdx": "CC-BY-SA-4.0", "url": "https://creativecommons.org/licenses/by-sa/4.0/", "attribution": "Orukeet by Oruk, a fine-tune of NVIDIA Parakeet TDT 0.6B v3 (CC BY 4.0)", "commercialUse": true },
+      "ui": {"size": "672MB", "ramMb": 4096, "accuracy": 5, "speed": 5, "bestFor": ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk"], "image": "grey-parrot.png", "languageSupport": {"kind": "restricted", "languages": ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk"]}}
     },
     {
       "id": "parakeet",
@@ -108,74 +35,126 @@
       "source": {
         "type": "hf",
         "repo": "istupakov/parakeet-tdt-0.6b-v3-onnx",
+        "revision": "2b137ccbd5ba5421c1e1391a227af0ab94a9beb5",
         "files": [
-          "encoder-model.int8.onnx",
-          "decoder_joint-model.int8.onnx",
-          "nemo128.onnx",
-          "vocab.txt",
-          "config.json"
+          { "path": "encoder-model.int8.onnx", "size": 636386400, "sha256": "e8d4ad9e39f32d3fa75d7b688bd125fb9e4e471f84ef633254d8407982c80642" },
+          { "path": "decoder_joint-model.int8.onnx", "size": 23543873, "sha256": "d72f8bc415771d70a03ce0bc5cb4d585ea1affb38d6c8177b44552915e5863b6" },
+          { "path": "nemo128.onnx", "size": 138778, "sha256": "52a876971ab68a567d3654ae5790234601146ca2808381204e00fdc5b99a3c07" },
+          { "path": "vocab.txt", "size": 93939, "sha256": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d" },
+          { "path": "config.json", "size": 221, "sha256": "eaab520009b972fb278a2ecdadb80661031aac7d14cda8b23b6a89eefe1ddd1c" }
         ]
       },
-      "ui": {"size": "700MB", "ramMb": 2048, "accuracy": 5, "speed": 4.5, "image": "macaw.png", "languageSupport": {"kind": "restricted", "languages": ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk"]}}
+      "license": { "spdx": "CC-BY-4.0", "url": "https://creativecommons.org/licenses/by/4.0/", "attribution": "NVIDIA Parakeet TDT 0.6B v3; ONNX conversion by istupakov", "commercialUse": true },
+      "ui": {"size": "660MB", "ramMb": 2048, "accuracy": 5, "speed": 4.5, "image": "macaw.png", "languageSupport": {"kind": "restricted", "languages": ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk"]}}
     },
     {
       "id": "tiny",
       "engine": "whisper",
-      "source": { "type": "whisper-ggml", "model": "tiny" },
+      "source": {
+        "type": "whisper-ggml", "model": "tiny",
+        "size": 77691713, "sha256": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+        "coreml": { "size": 15037446, "sha256": "c88cbd2648e1f5415092bcf5256add463a0f19943e6938f46e8d4ffdebd47739" }
+      },
+      "license": { "spdx": "MIT", "url": "https://github.com/openai/whisper/blob/main/LICENSE", "attribution": "OpenAI Whisper; GGML conversion by the whisper.cpp authors", "commercialUse": true },
       "ui": {"size": "80MB", "ramMb": 1024, "accuracy": 1, "speed": 5, "image": "hummingbird.png", "languageSupport": {"kind": "multilingual"}}
     },
     {
       "id": "tiny.en",
       "engine": "whisper",
-      "source": { "type": "whisper-ggml", "model": "tiny.en" },
+      "source": {
+        "type": "whisper-ggml", "model": "tiny.en",
+        "size": 77704715, "sha256": "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f",
+        "coreml": { "size": 15034655, "sha256": "82b32eef73c94bb0c432a776a047b757d9525c26d84038a15d8798d7c8d1ee58" }
+      },
+      "license": { "spdx": "MIT", "url": "https://github.com/openai/whisper/blob/main/LICENSE", "attribution": "OpenAI Whisper; GGML conversion by the whisper.cpp authors", "commercialUse": true },
       "ui": {"size": "80MB", "ramMb": 1024, "accuracy": 1, "speed": 5, "image": "hummingbird.png", "languageSupport": {"kind": "single_language", "language": "en"}}
     },
     {
       "id": "base",
       "engine": "whisper",
-      "source": { "type": "whisper-ggml", "model": "base" },
+      "source": {
+        "type": "whisper-ggml", "model": "base",
+        "size": 147951465, "sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+        "coreml": { "size": 37922638, "sha256": "7e6ab77041942572f239b5b602f8aaa1c3ed29d73e3d8f20abea03a773541089" }
+      },
+      "license": { "spdx": "MIT", "url": "https://github.com/openai/whisper/blob/main/LICENSE", "attribution": "OpenAI Whisper; GGML conversion by the whisper.cpp authors", "commercialUse": true },
       "ui": {"size": "150MB", "ramMb": 1024, "accuracy": 1, "speed": 4, "image": "otter.png", "languageSupport": {"kind": "multilingual"}}
     },
     {
       "id": "base.en",
       "engine": "whisper",
-      "source": { "type": "whisper-ggml", "model": "base.en" },
+      "source": {
+        "type": "whisper-ggml", "model": "base.en",
+        "size": 147964211, "sha256": "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
+        "coreml": { "size": 37950917, "sha256": "8cf860309e2449e2bdc8be834cf838ab2565747ecc8c0ef914ef5975115e192b" }
+      },
+      "license": { "spdx": "MIT", "url": "https://github.com/openai/whisper/blob/main/LICENSE", "attribution": "OpenAI Whisper; GGML conversion by the whisper.cpp authors", "commercialUse": true },
       "ui": {"size": "150MB", "ramMb": 1024, "accuracy": 1, "speed": 4, "image": "otter.png", "languageSupport": {"kind": "single_language", "language": "en"}}
     },
     {
       "id": "small",
       "engine": "whisper",
-      "source": { "type": "whisper-ggml", "model": "small" },
+      "source": {
+        "type": "whisper-ggml", "model": "small",
+        "size": 487601967, "sha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+        "coreml": { "size": 163083239, "sha256": "de43fb9fed471e95c19e60ae67575c2bf09e8fb607016da171b06ddad313988b" }
+      },
+      "license": { "spdx": "MIT", "url": "https://github.com/openai/whisper/blob/main/LICENSE", "attribution": "OpenAI Whisper; GGML conversion by the whisper.cpp authors", "commercialUse": true },
       "ui": {"size": "480MB", "ramMb": 2048, "accuracy": 3, "speed": 4, "image": "fox.png", "languageSupport": {"kind": "multilingual"}}
     },
     {
       "id": "small.en",
       "engine": "whisper",
-      "source": { "type": "whisper-ggml", "model": "small.en" },
+      "source": {
+        "type": "whisper-ggml", "model": "small.en",
+        "size": 487614201, "sha256": "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d",
+        "coreml": { "size": 162952446, "sha256": "b2ef1c506378b825b4b4341979a93e1656b5d6c129f17114cfb8fb78aabc2f89" }
+      },
+      "license": { "spdx": "MIT", "url": "https://github.com/openai/whisper/blob/main/LICENSE", "attribution": "OpenAI Whisper; GGML conversion by the whisper.cpp authors", "commercialUse": true },
       "ui": {"size": "480MB", "ramMb": 2048, "accuracy": 3.5, "speed": 4, "image": "fox.png", "languageSupport": {"kind": "single_language", "language": "en"}}
     },
     {
       "id": "medium",
       "engine": "whisper",
-      "source": { "type": "whisper-ggml", "model": "medium" },
+      "source": {
+        "type": "whisper-ggml", "model": "medium",
+        "size": 1533763059, "sha256": "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208",
+        "coreml": { "size": 567829413, "sha256": "79b0b8d436d47d3f24dd3afc91f19447dd686a4f37521b2f6d9c30a642133fbd" }
+      },
+      "license": { "spdx": "MIT", "url": "https://github.com/openai/whisper/blob/main/LICENSE", "attribution": "OpenAI Whisper; GGML conversion by the whisper.cpp authors", "commercialUse": true },
       "ui": {"size": "1.5GB", "ramMb": 5120, "accuracy": 4, "speed": 2, "image": "bear.png", "languageSupport": {"kind": "multilingual"}}
     },
     {
       "id": "medium.en",
       "engine": "whisper",
-      "source": { "type": "whisper-ggml", "model": "medium.en" },
+      "source": {
+        "type": "whisper-ggml", "model": "medium.en",
+        "size": 1533774781, "sha256": "cc37e93478338ec7700281a7ac30a10128929eb8f427dda2e865faa8f6da4356",
+        "coreml": { "size": 566993085, "sha256": "cdc44fee3c62b5743913e3147ed75f4e8ecfb52dd7a0f0f7387094b406ff0ee6" }
+      },
+      "license": { "spdx": "MIT", "url": "https://github.com/openai/whisper/blob/main/LICENSE", "attribution": "OpenAI Whisper; GGML conversion by the whisper.cpp authors", "commercialUse": true },
       "ui": {"size": "1.5GB", "ramMb": 5120, "accuracy": 5, "speed": 2, "image": "bear.png", "languageSupport": {"kind": "single_language", "language": "en"}}
     },
     {
       "id": "large-v3-turbo",
       "engine": "whisper",
-      "source": { "type": "whisper-ggml", "model": "large-v3-turbo" },
+      "source": {
+        "type": "whisper-ggml", "model": "large-v3-turbo",
+        "size": 1624555275, "sha256": "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
+        "coreml": { "size": 1173393014, "sha256": "84bedfe895bd7b5de6e8e89a0803dfc5addf8c0c5bc4c937451716bf7cf7988a" }
+      },
+      "license": { "spdx": "MIT", "url": "https://github.com/openai/whisper/blob/main/LICENSE", "attribution": "OpenAI Whisper; GGML conversion by the whisper.cpp authors", "commercialUse": true },
       "ui": {"size": "1.6GB", "ramMb": 6144, "accuracy": 4.5, "speed": 3, "bestFor": ["es", "it", "pt", "en", "pl", "ja", "de", "ru", "nl", "fr", "uk", "tr"], "image": "phoenix.png", "languageSupport": {"kind": "multilingual"}}
     },
     {
       "id": "large-v3",
       "engine": "whisper",
-      "source": { "type": "whisper-ggml", "model": "large-v3" },
+      "source": {
+        "type": "whisper-ggml", "model": "large-v3",
+        "size": 3095033483, "sha256": "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
+        "coreml": { "size": 1175711232, "sha256": "47837be7594a29429ec08620043390c4d6d467f8bd362df09e9390ace76a55a4" }
+      },
+      "license": { "spdx": "MIT", "url": "https://github.com/openai/whisper/blob/main/LICENSE", "attribution": "OpenAI Whisper; GGML conversion by the whisper.cpp authors", "commercialUse": true },
       "ui": {"size": "3.1GB", "ramMb": 10240, "accuracy": 5, "speed": 1, "bestFor": ["es", "it", "ko", "pt", "en", "pl", "ca", "ja", "de", "ru", "nl", "fr", "id", "uk", "tr", "ms", "sv", "zh", "fi", "no"], "image": "elephant.png", "languageSupport": {"kind": "multilingual"}}
     },
     {
@@ -185,13 +164,15 @@
       "source": {
         "type": "hf",
         "repo": "UsefulSensors/moonshine",
+        "revision": "48b4e427b587bcf67797a5be706d6ddc4a298149",
         "files": [
-          { "path": "onnx/merged/tiny/quantized/encoder_model.onnx", "dest": "encoder_model.onnx" },
-          { "path": "onnx/merged/tiny/quantized/decoder_model_merged.onnx", "dest": "decoder_model_merged.onnx" },
-          { "path": "onnx/merged/base/float/tokenizer.json", "dest": "tokenizer.json" }
+          { "path": "onnx/merged/tiny/quantized/encoder_model.onnx", "size": 7937661, "sha256": "c6fc4b7bc5af75c0591fd157a1f3829b533d18e9769a888fd95a62e470dd4f4a" },
+          { "path": "onnx/merged/tiny/quantized/decoder_model_merged.onnx", "size": 20243286, "sha256": "eed87831c3a6103534aae7d47a5d485025c659a1323901513961c39fe8a1a367" },
+          { "path": "onnx/merged/base/float/tokenizer.json", "size": 3761751, "sha256": "ad3a2ceb0e84e4da57451d86fa337f8116dcff5f5d106434f8aa0b0de89718b9" }
         ]
       },
-      "ui": {"size": "60MB", "ramMb": 1024, "accuracy": 1, "speed": 5, "image": "bat.png", "languageSupport": {"kind": "single_language", "language": "en"}}
+      "license": { "spdx": "MIT", "url": "https://github.com/moonshine-ai/moonshine/blob/main/LICENSE", "attribution": "Moonshine by Moonshine AI (Useful Sensors)", "commercialUse": true },
+      "ui": {"size": "32MB", "ramMb": 1024, "accuracy": 1, "speed": 5, "image": "bat.png", "languageSupport": {"kind": "single_language", "language": "en"}}
     },
     {
       "id": "moonshine-tiny-ar",
@@ -200,13 +181,15 @@
       "source": {
         "type": "hf",
         "repo": "UsefulSensors/moonshine",
+        "revision": "48b4e427b587bcf67797a5be706d6ddc4a298149",
         "files": [
-          { "path": "onnx/merged/tiny-ar/float/encoder_model.onnx", "dest": "encoder_model.onnx" },
-          { "path": "onnx/merged/tiny-ar/float/decoder_model_merged.onnx", "dest": "decoder_model_merged.onnx" },
-          { "path": "onnx/merged/base/float/tokenizer.json", "dest": "tokenizer.json" }
+          { "path": "onnx/merged/tiny-ar/float/encoder_model.onnx", "size": 30947926, "sha256": "a4f00f174e94614ad882cc129b3cd7d7da75749a497dcfae49f3c492a4ef206a" },
+          { "path": "onnx/merged/tiny-ar/float/decoder_model_merged.onnx", "size": 116273956, "sha256": "1c3f937331ed45c9d9ead1d7dcf1ffad974bf6338e82a4649e887ad83478e548" },
+          { "path": "onnx/merged/base/float/tokenizer.json", "size": 3761751, "sha256": "ad3a2ceb0e84e4da57451d86fa337f8116dcff5f5d106434f8aa0b0de89718b9" }
         ]
       },
-      "ui": {"size": "120MB", "ramMb": 1024, "accuracy": 3, "speed": 5, "image": "bat.png", "languageSupport": {"kind": "single_language", "language": "ar"}}
+      "license": { "spdx": "LicenseRef-Moonshine-Community", "url": "https://github.com/moonshine-ai/moonshine/blob/main/LICENSE", "attribution": "Moonshine by Moonshine AI (Useful Sensors)", "commercialUse": false },
+      "ui": {"size": "151MB", "ramMb": 1024, "accuracy": 3, "speed": 5, "image": "bat.png", "languageSupport": {"kind": "single_language", "language": "ar"}}
     },
     {
       "id": "moonshine-tiny-zh",
@@ -215,13 +198,15 @@
       "source": {
         "type": "hf",
         "repo": "UsefulSensors/moonshine",
+        "revision": "48b4e427b587bcf67797a5be706d6ddc4a298149",
         "files": [
-          { "path": "onnx/merged/tiny-zh/float/encoder_model.onnx", "dest": "encoder_model.onnx" },
-          { "path": "onnx/merged/tiny-zh/float/decoder_model_merged.onnx", "dest": "decoder_model_merged.onnx" },
-          { "path": "onnx/merged/base/float/tokenizer.json", "dest": "tokenizer.json" }
+          { "path": "onnx/merged/tiny-zh/float/encoder_model.onnx", "size": 30947926, "sha256": "59232640f7ff735793dfa8bd2b8078f7c1a1bfd63d56c92b93a5a3bcfd1c1c86" },
+          { "path": "onnx/merged/tiny-zh/float/decoder_model_merged.onnx", "size": 116273956, "sha256": "453ff921ce2749ca9333869bcfd69378a3abbd678801b6277a3510373d96f824" },
+          { "path": "onnx/merged/base/float/tokenizer.json", "size": 3761751, "sha256": "ad3a2ceb0e84e4da57451d86fa337f8116dcff5f5d106434f8aa0b0de89718b9" }
         ]
       },
-      "ui": {"size": "120MB", "ramMb": 1024, "accuracy": 3, "speed": 5, "image": "bat.png", "languageSupport": {"kind": "single_language", "language": "zh"}}
+      "license": { "spdx": "LicenseRef-Moonshine-Community", "url": "https://github.com/moonshine-ai/moonshine/blob/main/LICENSE", "attribution": "Moonshine by Moonshine AI (Useful Sensors)", "commercialUse": false },
+      "ui": {"size": "151MB", "ramMb": 1024, "accuracy": 3, "speed": 5, "image": "bat.png", "languageSupport": {"kind": "single_language", "language": "zh"}}
     },
     {
       "id": "moonshine-tiny-ja",
@@ -230,13 +215,15 @@
       "source": {
         "type": "hf",
         "repo": "UsefulSensors/moonshine",
+        "revision": "48b4e427b587bcf67797a5be706d6ddc4a298149",
         "files": [
-          { "path": "onnx/merged/tiny-ja/float/encoder_model.onnx", "dest": "encoder_model.onnx" },
-          { "path": "onnx/merged/tiny-ja/float/decoder_model_merged.onnx", "dest": "decoder_model_merged.onnx" },
-          { "path": "onnx/merged/base/float/tokenizer.json", "dest": "tokenizer.json" }
+          { "path": "onnx/merged/tiny-ja/float/encoder_model.onnx", "size": 30947926, "sha256": "706fce027c30b6635f9ea6e8bf7284ffbe750bc0e25b5536bf09cc88c9165e14" },
+          { "path": "onnx/merged/tiny-ja/float/decoder_model_merged.onnx", "size": 116273956, "sha256": "d272171fd7b2353fd55579206527c51e30fc05ea5dea7f4f967eb4dde977b6d0" },
+          { "path": "onnx/merged/base/float/tokenizer.json", "size": 3761751, "sha256": "ad3a2ceb0e84e4da57451d86fa337f8116dcff5f5d106434f8aa0b0de89718b9" }
         ]
       },
-      "ui": {"size": "120MB", "ramMb": 1024, "accuracy": 3, "speed": 5, "image": "bat.png", "languageSupport": {"kind": "single_language", "language": "ja"}}
+      "license": { "spdx": "LicenseRef-Moonshine-Community", "url": "https://github.com/moonshine-ai/moonshine/blob/main/LICENSE", "attribution": "Moonshine by Moonshine AI (Useful Sensors)", "commercialUse": false },
+      "ui": {"size": "151MB", "ramMb": 1024, "accuracy": 3, "speed": 5, "image": "bat.png", "languageSupport": {"kind": "single_language", "language": "ja"}}
     },
     {
       "id": "moonshine-tiny-ko",
@@ -245,13 +232,15 @@
       "source": {
         "type": "hf",
         "repo": "UsefulSensors/moonshine",
+        "revision": "48b4e427b587bcf67797a5be706d6ddc4a298149",
         "files": [
-          { "path": "onnx/merged/tiny-ko/float/encoder_model.onnx", "dest": "encoder_model.onnx" },
-          { "path": "onnx/merged/tiny-ko/float/decoder_model_merged.onnx", "dest": "decoder_model_merged.onnx" },
-          { "path": "onnx/merged/base/float/tokenizer.json", "dest": "tokenizer.json" }
+          { "path": "onnx/merged/tiny-ko/float/encoder_model.onnx", "size": 30947926, "sha256": "55db07d8cac4a7f482715025fa1a135da432678e9190af02ae6adfd02a1a4fb6" },
+          { "path": "onnx/merged/tiny-ko/float/decoder_model_merged.onnx", "size": 116273956, "sha256": "cc1455e7a87bed5a7b785eb7582446e36dc4a7aee19695e21002147c6b7cc226" },
+          { "path": "onnx/merged/base/float/tokenizer.json", "size": 3761751, "sha256": "ad3a2ceb0e84e4da57451d86fa337f8116dcff5f5d106434f8aa0b0de89718b9" }
         ]
       },
-      "ui": {"size": "120MB", "ramMb": 1024, "accuracy": 3, "speed": 5, "image": "bat.png", "languageSupport": {"kind": "single_language", "language": "ko"}}
+      "license": { "spdx": "LicenseRef-Moonshine-Community", "url": "https://github.com/moonshine-ai/moonshine/blob/main/LICENSE", "attribution": "Moonshine by Moonshine AI (Useful Sensors)", "commercialUse": false },
+      "ui": {"size": "151MB", "ramMb": 1024, "accuracy": 3, "speed": 5, "image": "bat.png", "languageSupport": {"kind": "single_language", "language": "ko"}}
     },
     {
       "id": "moonshine-tiny-uk",
@@ -260,13 +249,15 @@
       "source": {
         "type": "hf",
         "repo": "UsefulSensors/moonshine",
+        "revision": "48b4e427b587bcf67797a5be706d6ddc4a298149",
         "files": [
-          { "path": "onnx/merged/tiny-uk/float/encoder_model.onnx", "dest": "encoder_model.onnx" },
-          { "path": "onnx/merged/tiny-uk/float/decoder_model_merged.onnx", "dest": "decoder_model_merged.onnx" },
-          { "path": "onnx/merged/base/float/tokenizer.json", "dest": "tokenizer.json" }
+          { "path": "onnx/merged/tiny-uk/float/encoder_model.onnx", "size": 30947926, "sha256": "da4800da01cd9eea0b1b437fd5fee9c4c8647abdabb1acc455bead7f75e87d66" },
+          { "path": "onnx/merged/tiny-uk/float/decoder_model_merged.onnx", "size": 116273956, "sha256": "887df456e3ce3f424a1eda32627cc5ce6000efd530b8ac9888cd023e141a41b6" },
+          { "path": "onnx/merged/base/float/tokenizer.json", "size": 3761751, "sha256": "ad3a2ceb0e84e4da57451d86fa337f8116dcff5f5d106434f8aa0b0de89718b9" }
         ]
       },
-      "ui": {"size": "120MB", "ramMb": 1024, "accuracy": 2, "speed": 5, "image": "bat.png", "languageSupport": {"kind": "single_language", "language": "uk"}}
+      "license": { "spdx": "LicenseRef-Moonshine-Community", "url": "https://github.com/moonshine-ai/moonshine/blob/main/LICENSE", "attribution": "Moonshine by Moonshine AI (Useful Sensors)", "commercialUse": false },
+      "ui": {"size": "151MB", "ramMb": 1024, "accuracy": 2, "speed": 5, "image": "bat.png", "languageSupport": {"kind": "single_language", "language": "uk"}}
     },
     {
       "id": "moonshine-tiny-vi",
@@ -275,13 +266,15 @@
       "source": {
         "type": "hf",
         "repo": "UsefulSensors/moonshine",
+        "revision": "48b4e427b587bcf67797a5be706d6ddc4a298149",
         "files": [
-          { "path": "onnx/merged/tiny-vi/float/encoder_model.onnx", "dest": "encoder_model.onnx" },
-          { "path": "onnx/merged/tiny-vi/float/decoder_model_merged.onnx", "dest": "decoder_model_merged.onnx" },
-          { "path": "onnx/merged/base/float/tokenizer.json", "dest": "tokenizer.json" }
+          { "path": "onnx/merged/tiny-vi/float/encoder_model.onnx", "size": 30947926, "sha256": "902dfab6ed09693198477bcd651b330940b0ee66d5d7f00d785db9c2546ecd66" },
+          { "path": "onnx/merged/tiny-vi/float/decoder_model_merged.onnx", "size": 116273956, "sha256": "7835bc43ee9d9bb0d95f90c354c9d0fe1ad94ed62f13f9b1452c4a05a33d01ba" },
+          { "path": "onnx/merged/base/float/tokenizer.json", "size": 3761751, "sha256": "ad3a2ceb0e84e4da57451d86fa337f8116dcff5f5d106434f8aa0b0de89718b9" }
         ]
       },
-      "ui": {"size": "120MB", "ramMb": 1024, "accuracy": 3, "speed": 5, "image": "bat.png", "languageSupport": {"kind": "single_language", "language": "vi"}}
+      "license": { "spdx": "LicenseRef-Moonshine-Community", "url": "https://github.com/moonshine-ai/moonshine/blob/main/LICENSE", "attribution": "Moonshine by Moonshine AI (Useful Sensors)", "commercialUse": false },
+      "ui": {"size": "151MB", "ramMb": 1024, "accuracy": 3, "speed": 5, "image": "bat.png", "languageSupport": {"kind": "single_language", "language": "vi"}}
     },
     {
       "id": "moonshine-base",
@@ -290,13 +283,15 @@
       "source": {
         "type": "hf",
         "repo": "UsefulSensors/moonshine",
+        "revision": "48b4e427b587bcf67797a5be706d6ddc4a298149",
         "files": [
-          { "path": "onnx/merged/base/quantized/encoder_model.onnx", "dest": "encoder_model.onnx" },
-          { "path": "onnx/merged/base/quantized/decoder_model_merged.onnx", "dest": "decoder_model_merged.onnx" },
-          { "path": "onnx/merged/base/float/tokenizer.json", "dest": "tokenizer.json" }
+          { "path": "onnx/merged/base/quantized/encoder_model.onnx", "size": 20513063, "sha256": "1dd9ab0a7f987113d30affcba5a068d11c8f90fa0223caa3e491ade431ad9751" },
+          { "path": "onnx/merged/base/quantized/decoder_model_merged.onnx", "size": 42498870, "sha256": "cc9f3cd6698a369c6008b41aa60aa3fb3322e7f03c9bdf19d8e6b7200afca4f3" },
+          { "path": "onnx/merged/base/float/tokenizer.json", "size": 3761751, "sha256": "ad3a2ceb0e84e4da57451d86fa337f8116dcff5f5d106434f8aa0b0de89718b9" }
         ]
       },
-      "ui": {"size": "200MB", "ramMb": 1024, "accuracy": 2, "speed": 5, "image": "hedgehog.png", "languageSupport": {"kind": "single_language", "language": "en"}}
+      "license": { "spdx": "MIT", "url": "https://github.com/moonshine-ai/moonshine/blob/main/LICENSE", "attribution": "Moonshine by Moonshine AI (Useful Sensors)", "commercialUse": true },
+      "ui": {"size": "67MB", "ramMb": 1024, "accuracy": 2, "speed": 5, "image": "hedgehog.png", "languageSupport": {"kind": "single_language", "language": "en"}}
     },
     {
       "id": "sense-voice",
@@ -305,8 +300,13 @@
       "source": {
         "type": "hf",
         "repo": "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
-        "files": ["model.int8.onnx", "tokens.txt"]
+        "revision": "2365baeacb507f821a0c8120fcee3d484dba7a07",
+        "files": [
+          { "path": "model.int8.onnx", "size": 239233841, "sha256": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51" },
+          { "path": "tokens.txt", "size": 315894, "sha256": "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc" }
+        ]
       },
+      "license": { "spdx": "LicenseRef-FunASR-1.1", "url": "https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE", "attribution": "SenseVoiceSmall by FunAudioLLM (Alibaba Group); ONNX conversion by csukuangfj", "commercialUse": null },
       "ui": {"size": "230MB", "ramMb": 1024, "accuracy": 4, "speed": 5, "bestFor": ["zh", "ja", "ko", "yue"], "image": "panda.png", "languageSupport": {"kind": "restricted", "languages": ["zh", "en", "ja", "ko", "yue"]}}
     },
     {
@@ -317,13 +317,15 @@
       "source": {
         "type": "hf",
         "repo": "istupakov/canary-1b-v2-onnx",
+        "revision": "dde2d9c2f15edb274b8751790c1437e361594838",
         "files": [
-          "encoder-model.int8.onnx",
-          "decoder-model.int8.onnx",
-          "vocab.txt",
-          { "path": "nemo128.onnx", "repo": "istupakov/parakeet-tdt-0.6b-v3-onnx" }
+          { "path": "encoder-model.int8.onnx", "size": 859612949, "sha256": "4d3fe1b34237036de8d59f22376a2f769b17db968eb5852b189987fe9e02f436" },
+          { "path": "decoder-model.int8.onnx", "size": 190306760, "sha256": "feb2cf414fd7f791cc54d5921adea8121aa1cf07f1114de604b0ce186891d427" },
+          { "path": "vocab.txt", "size": 208022, "sha256": "2c9efe6104fd29522ea27ce0e3aef5d37c690af4e5a4232e643e23ca403ffea3" },
+          { "path": "nemo128.onnx", "repo": "istupakov/parakeet-tdt-0.6b-v3-onnx", "revision": "2b137ccbd5ba5421c1e1391a227af0ab94a9beb5", "size": 138778, "sha256": "52a876971ab68a567d3654ae5790234601146ca2808381204e00fdc5b99a3c07" }
         ]
       },
+      "license": { "spdx": "CC-BY-4.0", "url": "https://creativecommons.org/licenses/by/4.0/", "attribution": "NVIDIA Canary 1B v2; ONNX conversion by istupakov", "commercialUse": true },
       "ui": {"size": "1GB", "ramMb": 3072, "accuracy": 5, "speed": 4, "image": "parrot.png", "languageSupport": {"kind": "restricted", "languages": ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk"]}}
     },
     {
@@ -334,14 +336,16 @@
       "source": {
         "type": "hf",
         "repo": "cstr/cohere-transcribe-onnx-int4",
+        "revision": "2c870f89692c61348481884eb6e1222ec3ba25c9",
         "files": [
-          "cohere-encoder.int4.onnx",
-          "cohere-encoder.int4.onnx.data",
-          "cohere-decoder.int4.onnx",
-          "cohere-decoder.int4.onnx.data",
-          "tokens.txt"
+          { "path": "cohere-encoder.int4.onnx", "size": 6153388, "sha256": "1bd619df7113a27d75b136ddc9f35d6b65131baeec15a7680ddda0c18c0b20a5" },
+          { "path": "cohere-encoder.int4.onnx.data", "size": 1844879360, "sha256": "f5bffddbf657edff4b14e650926cdb39b62a8644feb9f6ee4e3287df38e7f900" },
+          { "path": "cohere-decoder.int4.onnx", "size": 371849, "sha256": "f176a71e8b743d32bb8e4b8ec19bf70f367c5c3c93b08857826d8f5b60b6ad1e" },
+          { "path": "cohere-decoder.int4.onnx.data", "size": 143245312, "sha256": "ed9461dd2233c44cd86f56c0a4d17c089de317bdbdcf18dc92e44a8a0cf525b3" },
+          { "path": "tokens.txt", "size": 207437, "sha256": "013ede043ae2480e3a9205cc34550d9686100cc682bacc90f702facdfbb93035" }
         ]
       },
+      "license": { "spdx": "Apache-2.0", "url": "https://www.apache.org/licenses/LICENSE-2.0", "attribution": "Cohere Transcribe by Cohere Labs; ONNX conversion by cstr", "commercialUse": true },
       "ui": {"size": "2GB", "ramMb": 4096, "accuracy": 5, "speed": 2, "image": "moose.png", "languageSupport": {"kind": "restricted", "languages": ["ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"]}}
     },
     {
@@ -352,11 +356,13 @@
       "source": {
         "type": "hf",
         "repo": "istupakov/gigaam-v3-onnx",
+        "revision": "7f6d12bba540bd0b3bb1c198ad18d7e5b0f043c2",
         "files": [
-          { "path": "v3_e2e_ctc.int8.onnx", "dest": "model.int8.onnx" },
-          { "path": "v3_e2e_ctc_vocab.txt", "dest": "vocab.txt" }
+          { "path": "v3_e2e_ctc.int8.onnx", "dest": "model.int8.onnx", "size": 224893347, "sha256": "2e3fcb7a7b66030336fd10c2fcfb033bd1dc7e1bf238fe5cfd83b1d0cfc9d28e" },
+          { "path": "v3_e2e_ctc_vocab.txt", "dest": "vocab.txt", "size": 2007, "sha256": "142de7570b3de5b3035ce111a89c228e80e6085273731d944093ddf24fa539cd" }
         ]
       },
+      "license": { "spdx": "MIT", "url": "https://huggingface.co/istupakov/gigaam-v3-onnx", "attribution": "GigaAM v3 by ai-sage; ONNX conversion by istupakov", "commercialUse": true },
       "ui": {"size": "225MB", "ramMb": 2048, "accuracy": 5, "speed": 5, "image": "arctic-wolf.png", "languageSupport": {"kind": "restricted", "languages": ["ru"]}}
     },
     {
@@ -367,11 +373,13 @@
       "source": {
         "type": "hf",
         "repo": "istupakov/gigaam-multilingual-large-ctc-onnx",
+        "revision": "b72b5e90e33bcbd8a5559350400ce09367717b91",
         "files": [
-          { "path": "multilingual_large_ctc.int8.onnx", "dest": "model.int8.onnx" },
-          { "path": "multilingual_vocab.txt", "dest": "vocab.txt" }
+          { "path": "multilingual_large_ctc.int8.onnx", "dest": "model.int8.onnx", "size": 591644782, "sha256": "b2ad9c38fc04197ba758105d33f7404fd13d977958722e0f49e3f3e22521f1c6" },
+          { "path": "multilingual_vocab.txt", "dest": "vocab.txt", "size": 393, "sha256": "4d130287892e1099fedfb3f93c4b4cf8a263151158801680b28977d1be4133f4" }
         ]
       },
+      "license": { "spdx": "MIT", "url": "https://huggingface.co/istupakov/gigaam-multilingual-large-ctc-onnx", "attribution": "GigaAM Multilingual by ai-sage; ONNX conversion by istupakov", "commercialUse": true },
       "ui": {"size": "592MB", "ramMb": 3072, "accuracy": 4, "speed": 4, "bestFor": ["ru", "kk", "ky", "uz"], "image": "snow-leopard.png", "languageSupport": {"kind": "restricted", "languages": ["ru", "kk", "ky", "uz", "en"]}}
     },
     {
@@ -381,9 +389,15 @@
       "source": {
         "type": "hf",
         "repo": "csukuangfj2/sherpa-onnx-omnilingual-asr-1600-languages-1B-ctc-v2-2026-02-05",
-        "files": ["model.onnx", "model.weights", "tokens.txt"]
+        "revision": "7b4ba9fecd0d238285353676c21dfeec7a356823",
+        "files": [
+          { "path": "model.onnx", "size": 1417766, "sha256": "3d08282016bdf2055bfbe6f8f7c36f59ee4d2d924e5106689675ee31e848730a" },
+          { "path": "model.weights", "size": 3902699712, "sha256": "27289649ac05b6db8275a8c437f4766a8a40991fb272c74e51542729bbdf0446" },
+          { "path": "tokens.txt", "size": 90630, "sha256": "7d99997ef207ff14c2cfe825f2aa037528ea250113cc3c6392bfe49326884ba6" }
+        ]
       },
-      "ui": {"size": "3.7GB", "ramMb": 4096, "accuracy": 3.5, "speed": 2, "image": "lyrebird.png", "languageSupport": {"kind": "multilingual"}}
+      "license": { "spdx": "Apache-2.0", "url": "https://www.apache.org/licenses/LICENSE-2.0", "attribution": "Omnilingual ASR by Meta; ONNX conversion by csukuangfj", "commercialUse": true },
+      "ui": {"size": "3.9GB", "ramMb": 4096, "accuracy": 3.5, "speed": 2, "image": "lyrebird.png", "languageSupport": {"kind": "multilingual"}}
     },
     {
       "id": "gigaam-v4-ctc",
@@ -392,41 +406,17 @@
       "source": {
         "type": "hf",
         "repo": "ai-babai/gigaam-v4-onnx",
+        "revision": "868283a297ad4a85b73ad06a080950d0e0aec07e",
         "files": [
-          {
-            "path": "ctc-e2e/model.int8.onnx",
-            "dest": "model.int8.onnx",
-            "revision": "868283a297ad4a85b73ad06a080950d0e0aec07e"
-          },
-          {
-            "path": "ctc-e2e/vocab.txt",
-            "dest": "vocab.txt",
-            "revision": "868283a297ad4a85b73ad06a080950d0e0aec07e"
-          },
-          {
-            "path": "ctc-e2e/LICENSE",
-            "dest": "LICENSE-WEIGHTS.txt",
-            "revision": "868283a297ad4a85b73ad06a080950d0e0aec07e"
-          },
-          {
-            "path": "LICENSE-APACHE-2.0",
-            "dest": "LICENSE-APACHE-2.0.txt",
-            "revision": "868283a297ad4a85b73ad06a080950d0e0aec07e"
-          },
-          {
-            "path": "NOTICE",
-            "dest": "NOTICE.txt",
-            "revision": "868283a297ad4a85b73ad06a080950d0e0aec07e"
-          }
+          { "path": "ctc-e2e/model.int8.onnx", "size": 242080937, "sha256": "0f61ec8ca69517cb68e24531c5000053b80ab84cf7071cc294571edfae493462" },
+          { "path": "ctc-e2e/vocab.txt", "size": 843, "sha256": "c6a37fab667d53c37e66835c90083808daa116c3993c5e93ce518b5a3896de6e" },
+          { "path": "ctc-e2e/LICENSE", "dest": "LICENSE-WEIGHTS.txt", "size": 1061, "sha256": "d02ed0afc408cb4ed5eb34b233096ad8c3db8b6751cd9385276a6725dbf92925" },
+          { "path": "LICENSE-APACHE-2.0", "dest": "LICENSE-APACHE-2.0.txt", "size": 11358, "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30" },
+          { "path": "NOTICE", "dest": "NOTICE.txt", "size": 208, "sha256": "3c8a3a8477970a4306a9af076b85fd2f0064a3bb59466a3fe7f9114fbba7f412" }
         ]
       },
-      "ui": {
-        "size": "242MB",
-        "ramMb": 2048,
-        "bestFor": [],
-        "image": "arctic-wolf.png",
-        "languageSupport": { "kind": "restricted", "languages": ["ru", "en"] }
-      }
+      "license": { "spdx": "MIT", "url": "https://huggingface.co/ai-babai/gigaam-v4-onnx/blob/main/LICENSE", "attribution": "GigaAM v4 by ai-sage; ONNX conversion by ai-babai (Apache-2.0, see NOTICE)", "commercialUse": true },
+      "ui": {"size": "242MB", "ramMb": 2048, "bestFor": [], "image": "arctic-wolf.png", "languageSupport": {"kind": "restricted", "languages": ["ru", "en"]}}
     },
     {
       "id": "cohere-2-nano",
@@ -436,12 +426,14 @@
       "source": {
         "type": "hf",
         "repo": "tom-moroney/cohere-transcribe-2.0-nano-onnx",
+        "revision": "141b242700ffaa232be588f5aef8fb822e395a2f",
         "files": [
-          { "path": "cohere-encoder.int8.onnx", "revision": "141b242700ffaa232be588f5aef8fb822e395a2f" },
-          { "path": "cohere-decoder.onnx", "revision": "141b242700ffaa232be588f5aef8fb822e395a2f" },
-          { "path": "tokens.txt", "revision": "141b242700ffaa232be588f5aef8fb822e395a2f" }
+          { "path": "cohere-encoder.int8.onnx", "size": 538067293, "sha256": "2715c5580f028ff705c0dc357aacd5875596561cb1722a86e0c121b8f1623b8b" },
+          { "path": "cohere-decoder.onnx", "size": 369390840, "sha256": "43522ff9e2096ff1c3cfc98ec6557cd0317f653f3100215fcda54a2f50b6176c" },
+          { "path": "tokens.txt", "size": 207432, "sha256": "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899" }
         ]
       },
+      "license": { "spdx": "Apache-2.0", "url": "https://www.apache.org/licenses/LICENSE-2.0", "attribution": "Cohere Transcribe 2.0 Nano by Cohere Labs; ONNX conversion by tom-moroney", "commercialUse": true },
       "ui": {"size": "910MB", "ramMb": 2048, "accuracy": 4.5, "speed": 3, "image": "moose.png", "languageSupport": {"kind": "restricted", "languages": ["ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"], "autoDetect": true}}
     },
     {
@@ -452,58 +444,71 @@
       "source": {
         "type": "hf",
         "repo": "tom-moroney/cohere-transcribe-2.0-onnx",
+        "revision": "ce482d9ea804fe10ba259d94f2ab1e5c87adf89e",
         "files": [
-          { "path": "cohere-encoder.int8.onnx", "revision": "ce482d9ea804fe10ba259d94f2ab1e5c87adf89e" },
-          { "path": "cohere-encoder.int8.onnx.data", "revision": "ce482d9ea804fe10ba259d94f2ab1e5c87adf89e" },
-          { "path": "cohere-decoder.onnx", "revision": "ce482d9ea804fe10ba259d94f2ab1e5c87adf89e" },
-          { "path": "tokens.txt", "revision": "ce482d9ea804fe10ba259d94f2ab1e5c87adf89e" }
+          { "path": "cohere-encoder.int8.onnx", "size": 954531363, "sha256": "e2439aaf45662ad50b53d2df6cde136f4e3630886e0518857edf8e7686c71de2" },
+          { "path": "cohere-encoder.int8.onnx.data", "size": 1972666368, "sha256": "4024218f38318982019195480351ad1ae710449c1736d3351d38787567e87b95" },
+          { "path": "cohere-decoder.onnx", "size": 604552511, "sha256": "4022055f793308c1e301f97cdb6f437b271d5540f1b602d7616a07eaf4927e04" },
+          { "path": "tokens.txt", "size": 207432, "sha256": "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899" }
         ]
       },
+      "license": { "spdx": "Apache-2.0", "url": "https://www.apache.org/licenses/LICENSE-2.0", "attribution": "Cohere Transcribe 2.0 by Cohere Labs; ONNX conversion by tom-moroney", "commercialUse": true },
       "ui": {"size": "3.5GB", "ramMb": 6144, "accuracy": 5, "speed": 2, "image": "moose.png", "languageSupport": {"kind": "restricted", "languages": ["ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"], "autoDetect": true}}
+    },
+    {
+      "id": "auto",
+      "_comment": "The default. Detects the language with Whisper base, transcribes with Parakeet when it knows the language and with Whisper base otherwise. It has no files of its own: `models` lists the entries it needs, and the voice-activity model is always needed too.",
+      "engine": "parakeet",
+      "quantization": "int8",
+      "source": { "type": "composite", "models": ["parakeet", "base"] },
+      "ui": {"size": "810MB", "ramMb": 3072, "accuracy": 4.5, "speed": 4.5, "bestFor": ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk"], "image": "owl.png", "languageSupport": {"kind": "multilingual"}}
     }
   ],
-  "_vad_comment": "Voice-activity detection model, auto-downloaded during transcription (not user-selectable).",
+  "_vad_comment": "Voice-activity detection model. Every run with voice detection on needs it; it has no row of its own in the picker.",
   "vad": {
+    "id": "silero-vad",
     "repo": "ggml-org/whisper-vad",
-    "file": "ggml-silero-v5.1.2.bin"
+    "revision": "9ffd54a1e1ee413ddf265af9913beaf518d1639b",
+    "files": [
+      { "path": "ggml-silero-v5.1.2.bin", "size": 885098, "sha256": "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf" }
+    ],
+    "license": { "spdx": "MIT", "url": "https://github.com/snakers4/silero-vad/blob/master/LICENSE", "attribution": "Silero VAD; GGML conversion by ggml-org", "commercialUse": true }
   },
   "_diarize_comment": "Speaker diarization model — user-downloadable, has its own UI card.",
   "diarize": {
     "id": "speaker-diarize",
     "repo": "altunenes/speaker-diarization-community-1-onnx",
-    "files": ["segmentation-community-1.onnx", "embedding_model.onnx"],
-    "ui": {"size": "40MB", "accuracy": 3, "image": "diarize.png", "languageSupport": {"kind": "multilingual"}}
+    "revision": "e2e09da94ae093a56cd5a60a09b138ae3da1959c",
+    "files": [
+      { "path": "segmentation-community-1.onnx", "size": 5916375, "sha256": "62d59a487d8ba877d0bd1638c53aa06a810bdb104fb776a27ec2204521711006" },
+      { "path": "embedding_model.onnx", "size": 26544032, "sha256": "b62448ababb2ee9fc1ce51870553507893ea427fb1fd77e199af425ff1ed0677" }
+    ],
+    "license": { "spdx": "CC-BY-4.0", "url": "https://creativecommons.org/licenses/by/4.0/", "attribution": "pyannote speaker-diarization-community-1; ONNX conversion by altunenes", "commercialUse": true },
+    "ui": {"size": "32MB", "accuracy": 3, "image": "diarize.png", "languageSupport": {"kind": "multilingual"}}
   },
   "_diarizeSortformer_comment": "Default speaker diarization model: NVIDIA Nemotron-3-Diarization (Sortformer v3, up to 8 speakers). The model above stays as the lighter option and handles more than 8 speakers.",
   "diarizeSortformer": {
     "id": "speaker-diarize-sortformer",
     "repo": "altunenes/parakeet-rs",
-    "files": ["nemotron-3-diarization/nemotron3_diar_v3.onnx"],
     "revision": "4d2a8bc71f5c896ec40faa59732e6716295edaf2",
-    "license": {
-      "spdx": "OpenMDW-1.1",
-      "url": "https://openmdw.ai/license/1-1/",
-      "attribution": "NVIDIA Nemotron-3-Diarization; ONNX conversion by altunenes",
-      "commercialUse": true
-    },
+    "files": [
+      { "path": "nemotron-3-diarization/nemotron3_diar_v3.onnx", "size": 400506656, "sha256": "915e4fa23b0192ed9fadeb1cdd26847df986d50c92012d177be28d0343bbe03a" }
+    ],
+    "license": { "spdx": "OpenMDW-1.1", "url": "https://openmdw.ai/license/1-1/", "attribution": "NVIDIA Nemotron-3-Diarization; ONNX conversion by altunenes", "commercialUse": true },
     "ui": {"size": "400MB", "ramMb": 1024, "accuracy": 4.5, "image": "diarize.png", "languageSupport": {"kind": "multilingual"}}
   },
-  "_aligner_comment": "Optional MMS forced-alignment model, downloaded separately under CC BY-NC 4.0.",
+  "_aligner_comment": "Optional MMS forced-alignment model, downloaded separately under CC BY-NC 4.0. The aligner loader expects the repo's own layout, so the model keeps its `onnx/` folder.",
   "aligner": {
     "id": "mms-forced-aligner",
     "repo": "onnx-community/mms-300m-1130-forced-aligner-ONNX",
+    "revision": "2100fb247d8e43962eef24491597fbeb8b469531",
     "files": [
-      "onnx/model_int8.onnx",
-      "vocab.json",
-      "config.json",
-      "preprocessor_config.json"
+      { "path": "onnx/model_int8.onnx", "dest": "onnx/model_int8.onnx", "size": 317341664, "sha256": "2eb5c3d2f6db2ef476aa7a7e1e5800145973e9064eb5292b1b9b8ada1207712a" },
+      { "path": "vocab.json", "size": 351, "sha256": "0ff83fc9d044537f7c72d92db15b04917f1e50cada799957963bca61e4305971" },
+      { "path": "config.json", "size": 2141, "sha256": "31719d7069b6e904a799af2fd29fd159e7e7ab2f7dc85e7dea80ca005224cc8f" },
+      { "path": "preprocessor_config.json", "size": 212, "sha256": "a2254a5b58f72cd4de3632f8eee64f3f098b7c1402128d2f419e7d00ae13e335" }
     ],
-    "license": {
-      "spdx": "CC-BY-NC-4.0",
-      "url": "https://creativecommons.org/licenses/by-nc/4.0/",
-      "attribution": "Meta MMS forced-alignment model; upstream conversion by MahmoudAshraf; ONNX conversion by onnx-community",
-      "commercialUse": false
-    },
+    "license": { "spdx": "CC-BY-NC-4.0", "url": "https://creativecommons.org/licenses/by-nc/4.0/", "attribution": "Meta MMS forced-alignment model; upstream conversion by MahmoudAshraf; ONNX conversion by onnx-community", "commercialUse": false },
     "ui": {"size": "317MB", "ramMb": 1024, "accuracy": 4, "image": "diarize.png", "languageSupport": {"kind": "multilingual"}}
   }
 }
