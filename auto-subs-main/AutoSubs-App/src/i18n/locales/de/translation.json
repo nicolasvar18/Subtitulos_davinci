@@ -969,7 +969,8 @@
       "trackLeft": {
         "title": "Die leere Spur ist noch da",
         "message": "Die App konnte sie nicht entfernen. Lösche sie in Resolve."
-      }
+      },
+      "done": "Untertitel eingefügt"
     },
     "result": {
       "placed_one": "{{count}} Untertitel ist an seinem Platz",

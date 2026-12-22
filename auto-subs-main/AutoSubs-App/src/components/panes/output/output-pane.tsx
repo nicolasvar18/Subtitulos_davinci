@@ -87,6 +87,7 @@ export function OutputPane({ isConnected, onExport, children }: OutputPaneProps)
   );
   const isTextPlus = isResolve && insertMode === "textplus";
   const insertion = useInsertCaptions();
+  const insertButtonRef = React.useRef<HTMLButtonElement>(null);
 
   const {
     expanded,
@@ -133,6 +134,14 @@ export function OutputPane({ isConnected, onExport, children }: OutputPaneProps)
     const timer = setTimeout(finishClose, OUTPUT_SHEET_ANIMATION_MS);
     return () => clearTimeout(timer);
   }, [closing, finishClose]);
+
+  // The button that closes the sheet goes away with the focus on it.
+  const summaryRef = React.useRef<HTMLButtonElement>(null);
+  const wasExpanded = React.useRef(false);
+  React.useEffect(() => {
+    if (wasExpanded.current && !expanded && document.activeElement === document.body) summaryRef.current?.focus();
+    wasExpanded.current = expanded;
+  }, [expanded]);
 
   // An edit session puts a clip on the user's timeline, so it must not outlive
   // the surface that owns it: collapsing the sheet or losing the editor both
@@ -230,7 +239,7 @@ export function OutputPane({ isConnected, onExport, children }: OutputPaneProps)
   }
 
   // ── Primary action label ────────────────────────────────────────────────
-  const { isInserting } = insertion;
+  const isInserting = insertion.running !== null;
   const actionDisabled = isInserting || !hasSubtitles;
 
   let actionLabel: React.ReactNode;
@@ -302,12 +311,16 @@ export function OutputPane({ isConnected, onExport, children }: OutputPaneProps)
           // field, so the list ends at an edge rather than being cut off.
           className="shrink-0 border-t pt-1.5"
         >
-          {insertion.isInserting && isTextPlus && (
+          {insertion.running?.canCancel && (
             <div className="px-3.5 pb-1 pt-2">
               <InsertProgressBar
-                progress={insertion.progress}
-                isCancelling={insertion.isCancelling}
-                onCancel={() => void insertion.cancel()}
+                progress={insertion.running.progress}
+                isCancelling={insertion.running.isCancelling}
+                onCancel={() => {
+                  // This button goes away when the insert has stopped.
+                  insertButtonRef.current?.focus();
+                  void insertion.cancel();
+                }}
               />
             </div>
           )}
@@ -316,7 +329,10 @@ export function OutputPane({ isConnected, onExport, children }: OutputPaneProps)
               <InsertResult
                 report={insertion.report}
                 frameRate={insertion.frameRate}
-                onDismiss={insertion.dismissReport}
+                onDismiss={() => {
+                  insertButtonRef.current?.focus();
+                  insertion.dismissReport();
+                }}
               />
             </div>
           )}
@@ -325,6 +341,7 @@ export function OutputPane({ isConnected, onExport, children }: OutputPaneProps)
           {editorConnected && (!expanded || closing) && (
             <div data-region="output-summary" className="px-3.5 pt-2">
               <button
+                ref={summaryRef}
                 type="button"
                 onClick={handleToggle}
                 aria-expanded={expanded}
@@ -385,10 +402,13 @@ export function OutputPane({ isConnected, onExport, children }: OutputPaneProps)
               <EditorPicker className={editorConnected ? undefined : "flex-1"} />
               {editorConnected && (
                 <PillButton
+                  ref={insertButtonRef}
                   variant="action"
                   size="lg"
                   className="min-w-36 flex-1"
                   disabled={actionDisabled}
+                  // The keyboard stays here, next to Cancel, while they go in.
+                  focusableWhenDisabled={isInserting}
                   onClick={handlePrimaryAction}
                 >
                   {actionLabel}

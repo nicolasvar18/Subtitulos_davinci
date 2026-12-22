@@ -954,7 +954,8 @@
       "trackLeft": {
         "title": "空轨道仍在时间线上",
         "message": "应用无法移除它。请在 Resolve 中删除。"
-      }
+      },
+      "done": "字幕已插入"
     },
     "result": {
       "placed_other": "{{count}} 条字幕已就位",

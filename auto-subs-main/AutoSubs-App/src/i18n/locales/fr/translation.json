@@ -969,7 +969,8 @@
       "trackLeft": {
         "title": "La piste vide est toujours là",
         "message": "L’app n’a pas pu la retirer. Supprimez-la dans Resolve."
-      }
+      },
+      "done": "Sous-titres insérés"
     },
     "result": {
       "placed_one": "{{count}} sous-titre est en place",

@@ -4,7 +4,7 @@ import { flowSteps } from '../src/lib/flow-steps.ts';
 
 type Input = Parameters<typeof flowSteps>[0];
 const show = (overrides: Partial<Input> = {}) =>
-    flowSteps({ mode: 'timeline', connected: true, view: 'source', outputOpen: false, inserted: false, ...overrides })
+    flowSteps({ mode: 'timeline', connected: true, view: 'source', preparing: false, inserted: false, ...overrides })
         .map(({ id, state }) => (state === 'done' ? `+${id}` : state === 'current' ? `[${id}]` : id)).join(' ');
 
 test('a timeline goes from connecting to inserting', () => {
@@ -12,7 +12,7 @@ test('a timeline goes from connecting to inserting', () => {
     assert.equal(show(), '+connect [configure] transcribe review insert');
     assert.equal(show({ view: 'running' }), '+connect +configure [transcribe] review insert');
     assert.equal(show({ view: 'document' }), '+connect +configure +transcribe [review] insert');
-    assert.equal(show({ view: 'document', outputOpen: true }), '+connect +configure +transcribe +review [insert]');
+    assert.equal(show({ view: 'document', preparing: true }), '+connect +configure +transcribe +review [insert]');
     assert.equal(show({ view: 'document', inserted: true }), '+connect +configure +transcribe +review +insert');
 });
 

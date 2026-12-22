@@ -189,8 +189,8 @@ export function NativeInsertView({ ticket, state, frameRate, isChecking, isCance
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{t("captions.native.title")}</DialogTitle>
-        <DialogDescription>{t("captions.native.description")}</DialogDescription>
+        <DialogTitle>{done?.ok ? t("captions.native.done") : t("captions.native.title")}</DialogTitle>
+        {!done?.ok && <DialogDescription>{t("captions.native.description")}</DialogDescription>}
       </DialogHeader>
 
       {!done?.ok && (

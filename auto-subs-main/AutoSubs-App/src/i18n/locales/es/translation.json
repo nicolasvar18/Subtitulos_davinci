@@ -946,7 +946,7 @@
       "newTrack": "Van en una pista nueva. Lo demás no se toca.",
       "textplus": {
         "name": "Títulos Text+",
-        "description": "Un título con estilo por subtítulo, puesto solo."
+        "description": "Un título con estilo por subtítulo. Se colocan solos."
       },
       "native": {
         "name": "Pista de subtítulos",
@@ -969,7 +969,8 @@
       "trackLeft": {
         "title": "La pista vacía sigue ahí",
         "message": "La app no pudo quitarla. Bórrala en Resolve."
-      }
+      },
+      "done": "Subtítulos insertados"
     },
     "result": {
       "placed_one": "{{count}} subtítulo está en su sitio",
@@ -1263,12 +1264,12 @@
       "message": "Sus tiempos quedan fuera del audio. Corrige el inicio y el fin del subtítulo e inténtalo de nuevo."
     },
     "insert_cancelled": {
-      "title": "Se detuvo el envío de los subtítulos",
-      "message": "Vuelve a enviarlos cuando quieras."
+      "title": "Se detuvo la inserción",
+      "message": "Vuelve a insertarlos cuando quieras."
     },
     "timeline_changed": {
       "title": "Se abrió otra línea de tiempo",
-      "message": "Abre la línea de tiempo de estos subtítulos y vuelve a enviarlos. Déjala abierta hasta que estén todos."
+      "message": "Abre la línea de tiempo de estos subtítulos y vuelve a insertarlos. Déjala abierta hasta que estén todos."
     },
     "bridge_failed": {
       "title": "La app no puede usar su carpeta compartida",

@@ -6,6 +6,7 @@ import { useTranscriptionRun } from "@/contexts/TranscriptionRunContext";
 import { useInserted } from "@/hooks/use-inserted";
 import { flowSteps, type FlowStep } from "@/lib/flow-steps";
 import { cn } from "@/lib/utils";
+import { useInsertStore } from "@/stores/insert-store";
 import { useOutputPanelStore } from "@/stores/output-panel-store";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 
@@ -15,10 +16,17 @@ export function FlowStepsBar() {
   const { active } = useActiveEditor();
   const view = useWorkspaceStore((s) => s.rightView);
   const outputOpen = useOutputPanelStore((s) => s.expanded && !s.closing);
+  const isInserting = useInsertStore((s) => s.running !== null || s.ticket !== null);
   const { inserted } = useInserted();
   return (
     <FlowStepsBarView
-      steps={flowSteps({ mode: audioInputMode, connected: Boolean(active?.connected), view, outputOpen, inserted })}
+      steps={flowSteps({
+        mode: audioInputMode,
+        connected: Boolean(active?.connected),
+        view,
+        preparing: outputOpen || isInserting,
+        inserted: inserted && !isInserting,
+      })}
     />
   );
 }

@@ -1,4 +1,3 @@
-import * as React from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@ui-sdk/react/toast";
 import {
@@ -8,7 +7,6 @@ import {
   onInsertProgress,
   type InsertProgress,
   type InsertReport,
-  type NativeInsertTicket,
 } from "@/api/insert-api";
 import { useAdobe } from "@/contexts/AdobeContext";
 import { useErrorDialog } from "@/contexts/ErrorDialogContext";
@@ -20,7 +18,11 @@ import type { ResolvedCaptionStyle } from "@/lib/caption-style";
 import { errorCodeOf } from "@/lib/error-codes";
 import { explainError } from "@/lib/explain-error";
 import { describeMismatches } from "@/lib/insert-report";
+import { useInsertStore } from "@/stores/insert-store";
 import type { InsertMode } from "@/types";
+
+const updateRun = (patch: { progress?: InsertProgress; isCancelling?: boolean }) =>
+  useInsertStore.setState(({ running }) => ({ running: running && { ...running, ...patch } }));
 
 /** Puts the open transcript on the timeline, and keeps what the editor answered. */
 export function useInsertCaptions() {
@@ -29,20 +31,10 @@ export function useInsertCaptions() {
   const { pushToTimeline, timelineInfo } = useResolve();
   const { pushToTimeline: pushToAdobe } = useAdobe();
   const { showError } = useErrorDialog();
-  const { currentSubtitleDocumentFilename: filename, flushPendingSubtitleSave, editGeneration, reformatGeneration } =
-    useSubtitleDocument();
-  const { inserted, markInserted } = useInserted();
-
-  const [isInserting, setIsInserting] = React.useState(false);
-  /** Null until the script says how far it is. */
-  const [progress, setProgress] = React.useState<InsertProgress | null>(null);
-  const [isCancelling, setIsCancelling] = React.useState(false);
-  const [report, setReport] = React.useState<InsertReport | null>(null);
-  /** Subtitles waiting for the user to put them on the timeline. */
-  const [ticket, setTicket] = React.useState<NativeInsertTicket | null>(null);
-
-  // The report is about the transcript as it was sent.
-  React.useEffect(() => setReport(null), [filename, editGeneration, reformatGeneration]);
+  const { currentSubtitleDocumentFilename: filename, flushPendingSubtitleSave } = useSubtitleDocument();
+  const { inserted, report, markInserted } = useInserted();
+  const running = useInsertStore((s) => s.running);
+  const ticket = useInsertStore((s) => s.ticket);
 
   const explainFailure = (error: unknown) => {
     if (errorCodeOf(error) === "insert_cancelled" && error instanceof InsertError && error.report.rolledBack) {
@@ -69,70 +61,67 @@ export function useInsertCaptions() {
   };
 
   const insert = async (mode: InsertMode, style: ResolvedCaptionStyle) => {
-    if (!filename || isInserting) return;
-    setIsInserting(true);
-    setIsCancelling(false);
-    setProgress(null);
-    setReport(null);
+    if (!filename || useInsertStore.getState().running) return;
+    const isResolve = selectedIntegration === "davinci";
+    if (inserted) markInserted(null);
+    useInsertStore.setState({
+      running: { canCancel: isResolve && mode === "textplus", progress: null, isCancelling: false },
+    });
     try {
       // The script reads the file, so the last edits have to be in it.
       if (!(await flushPendingSubtitleSave())) {
         showError({ title: t("subtitles.saveFailed.title"), message: t("subtitles.saveFailed.message") });
         return;
       }
-      if (selectedIntegration !== "davinci") {
+      if (!isResolve) {
         await pushToAdobe(filename);
-        markInserted();
+        markInserted(null);
       } else if (mode === "native") {
-        setTicket(await insertNative(filename));
+        useInsertStore.setState({ ticket: await insertNative(filename) });
       } else {
-        const stopListening = await onInsertProgress(setProgress);
+        const stopListening = await onInsertProgress((progress) => updateRun({ progress }));
         try {
-          setReport(await pushToTimeline(filename, style.templateName, style.presetSettings));
+          markInserted(await pushToTimeline(filename, style.templateName, style.presetSettings));
         } finally {
           stopListening();
         }
-        markInserted();
       }
     } catch (error) {
       console.error("Adding the captions to the timeline failed:", error);
       explainFailure(error);
     } finally {
-      setIsInserting(false);
+      useInsertStore.setState({ running: null });
     }
   };
 
   const cancel = async () => {
-    setIsCancelling(true);
+    updateRun({ isCancelling: true });
     try {
       // False when the script had already finished.
-      if (!(await cancelInsert())) setIsCancelling(false);
+      if (!(await cancelInsert())) updateRun({ isCancelling: false });
     } catch (error) {
       console.error("Stopping the insert failed:", error);
-      setIsCancelling(false);
+      updateRun({ isCancelling: false });
       explainFailure(error);
     }
   };
 
   /** The user has put the subtitles on the timeline, and this is where they landed. */
   const finishNative = (result: InsertReport) => {
-    setTicket(null);
-    setReport({ ...result, skipped: ticket?.skipped ?? 0 });
-    markInserted();
+    useInsertStore.setState({ ticket: null });
+    markInserted({ ...result, skipped: ticket?.skipped ?? 0 });
   };
 
   return {
     insert,
-    isInserting,
-    progress,
+    running,
     cancel,
-    isCancelling,
     inserted,
     report,
-    dismissReport: () => setReport(null),
+    dismissReport: () => markInserted(null),
     ticket,
     finishNative,
-    cancelNative: () => setTicket(null),
+    cancelNative: () => useInsertStore.setState({ ticket: null }),
     frameRate: timelineInfo.frameRate,
   };
 }

@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 /** The way through another program's menus, with the names it shows. */
 export function MenuPath({ steps, className }: { steps: string[]; className?: string }) {
   return (
-    <span className={cn("inline-flex flex-wrap items-center gap-x-1 gap-y-0.5 font-medium text-foreground", className)}>
+    <span className={cn("flex flex-wrap items-center gap-x-1 gap-y-0.5 font-medium text-foreground", className)}>
       {steps.map((step, index) => (
         <React.Fragment key={step}>
           {index > 0 && (

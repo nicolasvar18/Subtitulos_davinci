@@ -54,6 +54,7 @@ export function OutputSheet({
   const updateSetting = useSettingsStore((s) => s.updateSetting);
   const offerTrack = useSpeakerTracks();
 
+  const sheetRef = React.useRef<HTMLDivElement>(null);
   const modeRef = React.useRef<HTMLElement>(null);
   const styleRef = React.useRef<HTMLDivElement>(null);
   const speakersRef = React.useRef<HTMLElement>(null);
@@ -65,8 +66,15 @@ export function OutputSheet({
     onFocusHandled();
   }, [focusSection, onFocusHandled]);
 
+  // The row that opens this goes away with the focus on it.
+  React.useEffect(() => {
+    if (document.activeElement !== document.body) return;
+    sheetRef.current?.querySelector<HTMLElement>('button:not([tabindex="-1"])')?.focus({ preventScroll: true });
+  }, []);
+
   return (
     <div
+      ref={sheetRef}
       data-region="output-sheet"
       className={cn(
         "absolute inset-0 z-10 flex flex-col bg-background duration-200",

@@ -954,7 +954,8 @@
       "trackLeft": {
         "title": "빈 트랙이 남아 있습니다",
         "message": "앱에서 제거하지 못했습니다. Resolve에서 삭제하세요."
-      }
+      },
+      "done": "자막을 넣었습니다"
     },
     "result": {
       "placed_other": "자막 {{count}}개를 배치했습니다",

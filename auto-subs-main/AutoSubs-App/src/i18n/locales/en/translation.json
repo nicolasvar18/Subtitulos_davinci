@@ -969,7 +969,8 @@
       "trackLeft": {
         "title": "The empty track is still there",
         "message": "The app could not remove it. Delete it in Resolve."
-      }
+      },
+      "done": "Subtitles added"
     },
     "result": {
       "placed_one": "{{count}} caption is in place",

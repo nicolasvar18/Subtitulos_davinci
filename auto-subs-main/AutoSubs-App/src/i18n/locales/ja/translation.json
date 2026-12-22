@@ -954,7 +954,8 @@
       "trackLeft": {
         "title": "空のトラックが残っています",
         "message": "アプリから削除できませんでした。Resolve で削除してください。"
-      }
+      },
+      "done": "字幕を挿入しました"
     },
     "result": {
       "placed_other": "{{count}} 件の字幕を配置しました",
