@@ -23,7 +23,8 @@
     "upload:win": "powershell -ExecutionPolicy Bypass -File scripts/upload-windows-artifacts.ps1",
     "bump-version": "node scripts/bump-version.mjs",
     "test": "node --experimental-strip-types --test \"scripts/*.test.ts\"",
-    "setup-resolve": "node scripts/setup-resolve-dev.js"
+    "setup-resolve": "node scripts/setup-resolve-dev.js",
+    "timeline-probe": "node scripts/timeline-probe.js"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",
