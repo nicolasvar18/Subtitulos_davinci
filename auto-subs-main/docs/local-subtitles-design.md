@@ -36,6 +36,7 @@ Options, camelCase in the Tauri command:
 2. **Language**, from the audio, with the probabilities Whisper base gives to every language. One language takes a vote weighted by duration; several languages are decided in windows of about 10 s and smoothed with a cost for each change (Viterbi). Less than 3 s of speech never decides: it takes the language around it.
 3. **Recogniser**: Parakeet for its 25 languages, Whisper base with the language forced for the rest.
 4. **Second chance** for a phrase whose text does not fit (alphabet, language, confidence, speed, repetition, voice without text): Parakeet again with up to 8 s more on each side, then Whisper; or, in Whisper's languages, Whisper again with the phrase alone. The best one stays. Where Parakeet heard no words, Whisper needs a confidence of 0.75: it tends to fill silence with sentences such as "Thank you for watching!".
+   When a stretch was taken for another language but Parakeet's text is clearly in the one spoken before or after it, the text decides.
 5. **Times**: the start and end of each word come from the recogniser and are then moved to where the sound starts and ends.
 
 Whisper runs on four threads at most and the ONNX models on six, without spinning, so a busy computer (Resolve rendering) does not stop them. On a Mac the ONNX models always run on the processor: with CoreML, Parakeet was five times slower and took 5.5 GB instead of 1.7.
@@ -58,7 +59,7 @@ Every segment and cue may carry `asr` (absent for transcripts made by other mode
 - `engine`: `parakeet` or `whisper-base`.
 - `confidence`: mean word confidence, 0 to 1.
 - `reason`: why that engine was used. `supported` (Parakeet knows the language), `unsupported` (language outside Parakeet's list), `parakeet_failed` (its text did not pass validation, Whisper won), `parakeet_kept` (validation failed twice and Whisper was not better), `parakeet_unavailable` (could not load), `manual` (engine or language forced for a section).
-- `review`: absent or empty when nothing looks wrong. Codes: `low_confidence`, `wrong_script`, `wrong_language`, `too_fast`, `too_slow`, `repeated`, `language_uncertain`.
+- `review`: absent or empty when nothing looks wrong. Codes: `low_confidence` (mean word confidence under 0.85 for Parakeet and 0.75 for Whisper base, where one word in three starts to be wrong), `wrong_script`, `wrong_language`, `too_fast`, `too_slow`, `repeated`, `language_uncertain`.
 
 ### Other options
 

@@ -204,7 +204,8 @@ impl Router<'_> {
             if !self.sure.iter().any(|s| s.start < span.end && span.start < s.end) {
                 // Most likely an instrument or a noise.
                 let needed = if use_parakeet { PARAKEET_ALONE } else { WHISPER_ALONE };
-                if phrase.verdict.is_fine() && phrase.verdict.confidence.is_some_and(|c| c >= needed) {
+                let fits = phrase.verdict.problems.iter().all(|p| *p == Problem::LowConfidence);
+                if fits && phrase.verdict.confidence.is_some_and(|c| c >= needed) {
                     out.push(phrase);
                 }
             } else if phrase.verdict.is_fine() {
@@ -389,7 +390,7 @@ mod tests {
         assert!((w.calls[1].0 - 2.6).abs() < 1e-6, "the phrase alone: {:?}", w.calls);
         assert!(out[0].words[0].start >= 9.7);
 
-        let mut w = Fake::new("whisper-base", &[("hala kiya hiya", 0.6), ("", 0.0)]);
+        let mut w = Fake::new("whisper-base", &[("hala kiya hiya", 0.9), ("", 0.0)]);
         let out = recognise(None, &mut w, None, &TWO_SECS, "hi");
         assert_eq!(text(&out[0]), "hala kiya hiya", "nothing is worse than a doubtful text");
         assert_eq!(out[0].verdict.problems, vec![Problem::WrongScript]);
@@ -439,8 +440,8 @@ mod tests {
     #[test]
     fn a_doubtful_voice_needs_a_text_without_doubts() {
         let mut w = Fake::new("whisper-base", &[]);
-        let out = recognise_unsure(Some(&mut Fake::new("parakeet", &[("no gracias", 0.9)])), &mut w, "es");
-        assert_eq!(text(&out[0]), "no gracias");
+        let out = recognise_unsure(Some(&mut Fake::new("parakeet", &[("hola a todos", 0.66)])), &mut w, "es");
+        assert_eq!(text(&out[0]), "hola a todos");
         for guess in [("uh yeah", 0.45), ("", 0.0), ("Поуту Кава", 0.9)] {
             assert!(recognise_unsure(Some(&mut Fake::new("parakeet", &[guess])), &mut w, "es").is_empty(), "{guess:?}");
         }

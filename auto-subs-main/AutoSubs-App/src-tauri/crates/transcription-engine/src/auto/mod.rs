@@ -28,7 +28,6 @@ use router::{Audio, Phrase, Router};
 use sections::{chunks, max_chunk_secs, seam, Chunk};
 use std::path::PathBuf;
 
-pub use check::REVIEW_CONFIDENCE;
 pub use levels::level;
 pub use router::Forced;
 pub use sections::Span;
@@ -228,6 +227,8 @@ pub fn transcribe(samples: &[i16], models: &AutoModels, options: &AutoOptions, h
     if fixed.is_some() {
         // Chosen by a person, so there is nothing to be unsure about.
         phrases.iter_mut().for_each(|p| p.language_confidence = None);
+    } else {
+        follow_the_text(&mut phrases);
     }
     Ok(assemble(phrases, &speech, end, warnings, &options.turns))
 }
@@ -368,6 +369,35 @@ fn recognise(
     Ok(phrases)
 }
 
+/// Parakeet writes the language it hears, whatever it was told, so its text can
+/// correct the ear: a stretch taken for another language that reads like the
+/// one spoken before or after it is in that one.
+fn follow_the_text(phrases: &mut [Phrase]) {
+    let mut from = 0;
+    while from < phrases.len() {
+        let language = phrases[from].language.clone();
+        let to = from + phrases[from..].iter().take_while(|p| p.language == language).count();
+        let run = &phrases[from..to];
+        if run.iter().all(|p| p.engine == "parakeet") {
+            let text: String = run.iter().flat_map(|p| &p.words).map(|w| w.text.as_str()).collect();
+            let written = check::written_language(&text).filter(|w| *w != language);
+            let neighbour = [from.checked_sub(1), Some(to)]
+                .into_iter()
+                .flatten()
+                .filter_map(|i| phrases.get(i))
+                .find(|p| written == Some(p.language.as_str()))
+                .map(|p| (p.language.clone(), p.language_confidence));
+            if let Some((language, confidence)) = neighbour {
+                for phrase in &mut phrases[from..to] {
+                    phrase.language = language.clone();
+                    phrase.language_confidence = confidence;
+                }
+            }
+        }
+        from = to;
+    }
+}
+
 /// Words of one phrase as a segment. In languages with spaces every word keeps
 /// one in front, so the caption builder never joins two of them.
 fn segment(mut words: Vec<WordTimestamp>, language: &str, asr: Option<SegmentAsr>) -> Segment {
@@ -437,7 +467,7 @@ fn describe(phrase: &Phrase, confidence: Option<f32>) -> SegmentAsr {
         .filter(|p| !matches!(p, Problem::NoText | Problem::LowConfidence))
         .map(|p| p.code().to_string())
         .collect();
-    if confidence.is_some_and(|c| c < check::REVIEW_CONFIDENCE) {
+    if confidence.is_some_and(|c| c < check::review_confidence(phrase.engine)) {
         review.push(Problem::LowConfidence.code().to_string());
     }
     if phrase.language_confidence.is_some_and(|c| c < SURE_LANGUAGE) {
@@ -578,6 +608,30 @@ mod tests {
         let out = assemble(vec![one], &[Span::new(0.0, 2.5)], 3.0, vec![], &turns);
         let said: Vec<_> = out.segments.iter().map(|s| (s.speaker_id.as_deref().unwrap(), s.text.as_str())).collect();
         assert_eq!(said, [("1", "vienes mañana"), ("2", "claro que sí")]);
+    }
+
+    #[test]
+    fn the_text_corrects_the_ear_only_towards_a_neighbour() {
+        let german = "Initiierte Großbritannien eine Seeblockade gegen Deutschland.";
+        let ukrainian = "Тільки мутації в клітинах зародкової лінії передаються дітям, в той час, як мутації в інших місцях";
+        let languages = |list: &[(&str, &str)]| {
+            let mut phrases: Vec<Phrase> = list
+                .iter()
+                .enumerate()
+                .map(|(i, (text, language))| phrase(text, i as f64 * 10.0, 5.0, language, Some(0.6)))
+                .collect();
+            follow_the_text(&mut phrases);
+            phrases.iter().map(|p| p.language.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(languages(&[("Bald nach dem Ausbruch.", "de"), (german, "sl"), ("Und dann?", "de")]), ["de", "de", "de"]);
+        assert_eq!(languages(&[("Так.", "uk"), (ukrainian, "ru")]), ["uk", "uk"]);
+        // Nobody around speaks German, so the ear keeps the last word.
+        assert_eq!(languages(&[("Hola a todos.", "es"), (german, "sl")]), ["es", "sl"]);
+        // A quote stays a quote.
+        assert_eq!(
+            languages(&[("Hola a todos.", "es"), ("This is what everybody was talking about last week.", "en")]),
+            ["es", "en"]
+        );
     }
 
     #[test]
