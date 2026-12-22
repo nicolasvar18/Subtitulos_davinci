@@ -87,8 +87,6 @@
         "epoch": 0,
         "release": "1",
         "depends": [
-          "libwebkit2gtk-4.1.so.0()(64bit)",
-          "libgtk-3.so.0()(64bit)",
           "libvulkan.so.1()(64bit)"
         ],
         "files": {

@@ -1,0 +1,18 @@
+name: Feature request / Propuesta
+description: Something that AutoSubs should do. / Algo que AutoSubs debería hacer.
+title: "[Idea]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would it help you with? / ¿En qué te ayudaría?
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: How should it work? / ¿Cómo debería funcionar?
+    validations:
+      required: true

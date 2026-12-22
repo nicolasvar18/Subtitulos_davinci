@@ -1,0 +1,60 @@
+name: Bug report / Informe de error
+description: Something doesn't work as it should. / Algo no funciona como debería.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened? / ¿Qué pasó?
+      description: Include the message that AutoSubs showed. / Incluye el mensaje que mostró AutoSubs.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to repeat it / Pasos para repetirlo
+      placeholder: |
+        1. Workspace > Scripts > AutoSubs
+        2. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostic
+    attributes:
+      label: Diagnostic information / Información de diagnóstico
+      description: >-
+        The error window has a button that copies it. Read it before you send it: file
+        names appear in it. / La ventana del error tiene un botón que la copia. Léela
+        antes de enviarla: aparecen nombres de archivos.
+      render: text
+
+  - type: dropdown
+    id: system
+    attributes:
+      label: System / Sistema
+      options:
+        - Windows
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Linux (deb)
+        - Linux (rpm)
+        - Linux (AppImage)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: AutoSubs version / Versión de AutoSubs
+      placeholder: 4.0.0
+    validations:
+      required: true
+
+  - type: input
+    id: resolve
+    attributes:
+      label: DaVinci Resolve version, Free or Studio / Versión de DaVinci Resolve, Free o Studio
+      placeholder: Free 21.0.4

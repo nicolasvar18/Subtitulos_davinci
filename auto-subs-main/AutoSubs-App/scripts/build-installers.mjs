@@ -39,7 +39,14 @@ const TARGETS = {
     bundles: 'app',
     label: 'macos-intel',
     config: {
-      bundle: { macOS: { minimumSystemVersion: '13.4', frameworks: ['runtime/libonnxruntime.dylib'] } },
+      bundle: {
+        macOS: {
+          // What Microsoft built ONNX Runtime for.
+          minimumSystemVersion: '13.4',
+          frameworks: ['runtime/libonnxruntime.dylib'],
+          entitlements: 'macos/intel.entitlements',
+        },
+      },
     },
   },
   'x86_64-pc-windows-msvc': {
