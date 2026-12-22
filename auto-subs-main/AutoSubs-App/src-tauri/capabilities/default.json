@@ -8,40 +8,8 @@
   "permissions": [
     "core:default",
     "cli:default",
-    "updater:default",
     "shell:allow-open",
     "clipboard-manager:allow-write-text",
-    {
-      "identifier": "http:default",
-      "allow": [
-        {
-          "url": "https://*.tauri.app"
-        },
-        {
-          "url": "http://localhost:*"
-        },
-        {
-          "url": "http://127.0.0.1:*"
-        },
-        {
-          "url": "https://huggingface.co/*"
-        },
-        {
-          "url": "https://cdn-lfs.huggingface.co/*"
-        },
-        {
-          "url": "https://cdn-lfs-us-1.huggingface.co/*"
-        },
-        {
-          "url": "https://docs.google.com/*"
-        }
-      ],
-      "deny": [
-        {
-          "url": "https://private.tauri.app"
-        }
-      ]
-    },
     "fs:default",
     {
       "identifier": "fs:scope",
@@ -170,8 +138,12 @@
     {
       "identifier": "opener:allow-open-url",
       "allow": [
-        { "url": "https://github.com/tmoroney/auto-subs" },
-        { "url": "https://github.com/tmoroney/auto-subs/*" }
+        { "url": "https://github.com/*" },
+        { "url": "https://huggingface.co/*" },
+        { "url": "https://creativecommons.org/licenses/*" },
+        { "url": "https://www.apache.org/licenses/*" },
+        { "url": "https://openmdw.ai/license/*" },
+        { "url": "https://buymeacoffee.com/tmoroney" }
       ]
     }
   ]
