@@ -18,6 +18,10 @@ local function round(x)
     return math.floor(x + 0.5)
 end
 
+local function is_on(setting)
+    return setting == "1" or setting == 1 or setting == true
+end
+
 -- The integer frame rate Resolve counts in for a given rate setting:
 -- 29.97 -> 30, 59.94 -> 60, 23.976 -> 24, 25 -> 25, 119.88 -> 120.
 local function nominal_rate(fps)
@@ -92,9 +96,60 @@ function M.timecode_from_frame_auto(frame, fps, drop_setting)
     if drop_setting == nil then
         drop = M.is_ntsc_fractional(fps)
     else
-        drop = drop_setting == "1" or drop_setting == 1 or drop_setting == true
+        drop = is_on(drop_setting)
     end
     return M.timecode_from_frame(frame, fps, drop)
+end
+
+-- ---------------------------------------------------------------------------
+-- Rational frame rates
+--
+-- Resolve reports 24000/1001 as 23.976 and 30000/1001 as 29.97. Every seconds
+-- <-> frames conversion goes through the exact fraction, once per time, so a
+-- caption two hours into a timeline lands on the same frame as one at the start.
+-- ---------------------------------------------------------------------------
+
+-- The exact rate behind a "timelineFrameRate" value: { num, den, nominal, drop }.
+-- `drop_setting` is the timeline's "timelineDropFrameTimecode". Returns nil for
+-- a value that is not a frame rate.
+function M.rate(fps, drop_setting)
+    local value = tonumber(fps) or tonumber(tostring(fps):match("%d+%.?%d*"))
+    if not value or value <= 0 or value ~= value or value == math.huge then
+        return nil
+    end
+    local nominal = round(value)
+    local num, den = nominal, 1
+    if math.abs(value - nominal) > 0.005 or nominal == 0 then
+        if math.abs(value - nominal * 1000 / 1001) < 0.01 then
+            num, den = nominal * 1000, 1001
+        else
+            num, den = round(value * 1000), 1000
+            nominal = math.max(1, nominal)
+        end
+    end
+    -- Drop-frame timecode only exists at the 30 and 60 based NTSC rates.
+    local drop = den == 1001 and nominal % 30 == 0 and is_on(drop_setting)
+    return { num = num, den = den, nominal = nominal, drop = drop }
+end
+
+-- The rate of a timeline, read from its own settings.
+function M.rate_of(timeline)
+    return M.rate(timeline:GetSetting("timelineFrameRate"),
+        timeline:GetSetting("timelineDropFrameTimecode"))
+end
+
+-- Nearest whole frame for a time in seconds.
+function M.to_frames(seconds, rate)
+    return math.floor(seconds * rate.num / rate.den + 0.5)
+end
+
+function M.to_seconds(frames, rate)
+    return frames * rate.den / rate.num
+end
+
+-- Timecode of an absolute frame, with the timeline's own drop-frame setting.
+function M.to_timecode(frame, rate)
+    return M.timecode_from_frame(frame, rate.num / rate.den, rate.drop)
 end
 
 return M

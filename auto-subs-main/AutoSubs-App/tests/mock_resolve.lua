@@ -1,0 +1,695 @@
+-- A pretend DaVinci Resolve for the script tests. It answers the way 21.0.4.5 was
+-- measured to answer (Resolve-Integration/diagnostics), including the parts that
+-- surprise: calls that report success and do nothing, calls that open another
+-- page, clips dropped without a word, and translated names.
+--
+-- A pass here proves the script against these rules, not against Resolve.
+
+local M = {}
+
+local real = {
+    open = io.open, remove = os.remove, rename = os.rename, time = os.time, execute = os.execute,
+    tmpname = os.tmpname, loadfile = loadfile,
+}
+M.real = real
+
+local HERE = (arg and arg[0] and arg[0]:match("(.*/)")) or "./"
+M.MODULES = HERE .. "../src-tauri/resources/modules"
+M.TEMPLATE_VERSION = assert(real.loadfile(M.MODULES .. "/caption_template_version.lua"))()
+
+function M.read_file(path)
+    local file = real.open(path, "rb")
+    if not file then return nil end
+    local text = file:read("*a")
+    file:close()
+    return text
+end
+
+function M.write_file(path, text)
+    local file = assert(real.open(path, "wb"))
+    file:write(text)
+    file:close()
+end
+
+local ids = 0
+local function new_id(kind)
+    ids = ids + 1
+    return kind .. "-" .. ids
+end
+
+-- What Resolve returns for a clip it did not place: truthy, answers nil.
+local function dead_handle()
+    return setmetatable({}, { __index = function() return function() end end })
+end
+
+local RATES = { ["23.976"] = { 24000, 1001 }, ["29.97"] = { 30000, 1001 }, ["59.94"] = { 60000, 1001 } }
+local function rate_of(fps)
+    local r = RATES[tostring(fps)]
+    if r then return r[1], r[2] end
+    return tonumber(fps), 1
+end
+
+-- ---------------------------------------------------------------------------
+-- Fusion compositions
+-- ---------------------------------------------------------------------------
+
+-- The bundled macro carries its own setter as Lua source.
+local SETTER = "return function(comp, tool, settings) for k, v in pairs(settings) do tool.__inputs[k] = v end end"
+local GETTER = "return function(tool) return { Font = tool.__inputs.Font } end"
+
+local function new_tool(world, inputs, connected)
+    local tool = { __inputs = inputs or {}, __data = {}, __connected = connected or {} }
+    local methods = {}
+    function methods:SetInput(name, value) self.__inputs[name] = value end
+    function methods:GetInput(name)
+        -- Measured: reading an input another tool drives never returns.
+        if self.__connected[name] then
+            world.frozen = true
+            error("Resolve froze reading " .. name)
+        end
+        return self.__inputs[name]
+    end
+    function methods:SetData(name, value) self.__data[name] = value end
+    function methods:GetData(name) return self.__data[name] end
+    return setmetatable(tool, { __index = function(self, name)
+        if methods[name] then return methods[name] end
+        if self.__inputs[name] == nil and not self.__connected[name] then return nil end
+        return {
+            GetConnectedOutput = function() if self.__connected[name] then return {} end end,
+            GetExpression = function() end,
+        }
+    end })
+end
+
+local function new_comp(world, template)
+    local tools = {}
+    if template.animated then
+        tools.AutoSubs = new_tool(world, { Font = "Arial Rounded MT Bold", Style = "Regular" })
+        tools.AutoSubs.__data = { SetInputValues = SETTER, GetInputValues = GETTER }
+        tools.Template = new_tool(world, { Text = "" }, { StyledText = true })
+        tools.CharacterLevelStyling1 = new_tool(world, { Text = "" })
+    elseif not template.no_text_tool then
+        tools.Template = new_tool(world, {
+            StyledText = "", Font = template.font or "Arial Rounded MT Bold", Style = "Regular",
+        })
+    end
+    return {
+        tools = tools,
+        FindTool = function(_, name) return tools[name] end,
+        FindToolByID = function(_, id) return id == "TextPlus" and tools.Template or nil end,
+        GetPrefs = function(_, key) if key == "Comp.FrameFormat.Rate" then return 24 end end,
+    }
+end
+
+-- ---------------------------------------------------------------------------
+-- Timeline
+-- ---------------------------------------------------------------------------
+
+local KIND_NAMES = { video = "Video ", audio = "Audio ", subtitle = "Subtítulo " }
+
+function M.new_item(fields)
+    local item = { id = new_id("item"), markers = {} }
+    for k, v in pairs(fields) do item[k] = v end
+    function item:GetStart() if not self.deleted then return self.start end end
+    function item:GetEnd() if not self.deleted then return self.start + self.duration end end
+    function item:GetDuration() if not self.deleted then return self.duration end end
+    function item:GetUniqueId() return self.id end
+    function item:GetName() return self.name end
+    -- Titles made from a media pool template don't lead back to it.
+    function item:GetMediaPoolItem() return nil end
+    function item:GetFusionCompCount() return self.comp and 1 or 0 end
+    function item:GetFusionCompByIndex(i) return i == 1 and self.comp or nil end
+    function item:SetClipColor(color) self.color = color return true end
+    function item:AddMarker(_, _, _, _, _, data) self.markers[data] = { customData = data } return true end
+    function item:GetMarkerByCustomData(data) return self.markers[data] or {} end
+    return item
+end
+
+function M.new_timeline(world, opts)
+    opts = opts or {}
+    local tl = {
+        world = world,
+        id = new_id("timeline"),
+        name = opts.name or "Timeline 1",
+        fps = opts.fps or 24,
+        drop = opts.drop and "1" or "0",
+        start_frame = opts.start_frame or 0,
+        base_end = (opts.start_frame or 0) + (opts.length or 24 * 120),
+        tracks = { video = {}, audio = {}, subtitle = {} },
+        marks = { video = {}, audio = {} },
+        timecode = opts.timecode or "00:00:00:00",
+        locked = opts.locked,
+        lock_calls = 0,
+    }
+    local function add(kind, fields)
+        local track = { items = {}, enabled = true, name = KIND_NAMES[kind] .. (#tl.tracks[kind] + 1) }
+        for k, v in pairs(fields or {}) do track[k] = v end
+        table.insert(tl.tracks[kind], track)
+        return track
+    end
+    for _, kind in ipairs({ "video", "audio", "subtitle" }) do
+        local wanted = opts[kind]
+        if wanted == nil and kind ~= "subtitle" then wanted = { {} } end
+        for _, track in ipairs(wanted or {}) do add(kind, track) end
+    end
+
+    function tl:GetName() return self.name end
+    function tl:GetUniqueId() return self.id end
+    function tl:GetStartFrame() return self.start_frame end
+    function tl:GetEndFrame()
+        local last = self.base_end
+        for _, tracks in pairs(self.tracks) do
+            for _, track in ipairs(tracks) do
+                for _, item in ipairs(track.items) do last = math.max(last, item.start + item.duration) end
+            end
+        end
+        return last
+    end
+    function tl:GetStartTimecode() return "01:00:00:00" end
+    function tl:GetSetting(key)
+        if key == "timelineFrameRate" then return self.fps end
+        if key == "timelineDropFrameTimecode" then return self.drop end
+    end
+    function tl:GetCurrentTimecode() return self.timecode end
+    function tl:SetCurrentTimecode(tc) self.timecode = tc return true end
+
+    function tl:GetTrackCount(kind) return #self.tracks[kind] end
+    function tl:AddTrack(kind)
+        if self.locked then return false end
+        -- The second and later subtitle tracks start turned off.
+        add(kind, { enabled = kind ~= "subtitle" or #self.tracks.subtitle == 0 })
+        return true
+    end
+    function tl:DeleteTrack(kind, i)
+        if not self.tracks[kind][i] or self.locked then return false end
+        table.remove(self.tracks[kind], i)
+        return true
+    end
+    function tl:GetTrackName(kind, i) return self.tracks[kind][i] and self.tracks[kind][i].name end
+    function tl:SetTrackName(kind, i, name) self.tracks[kind][i].name = name return true end
+    function tl:GetIsTrackEnabled(kind, i) return self.tracks[kind][i] and self.tracks[kind][i].enabled end
+    function tl:SetTrackEnable(kind, i, on)
+        local track = self.tracks[kind][i]
+        if not track then return false end
+        -- Measured: on Deliver this returns true and does nothing.
+        if self.world.page ~= "deliver" and not track.stuck then track.enabled = on end
+        return true
+    end
+    function tl:GetIsTrackLocked(kind, i) return self.tracks[kind][i] and self.tracks[kind][i].lock == true end
+    function tl:SetTrackLock() self.lock_calls = self.lock_calls + 1 return true end
+    function tl:GetItemListInTrack(kind, i)
+        local list = {}
+        for n, item in ipairs(self.tracks[kind][i] and self.tracks[kind][i].items or {}) do list[n] = item end
+        return list
+    end
+    function tl:DeleteClips(items)
+        for _, gone in ipairs(items) do
+            gone.deleted = true
+            for _, tracks in pairs(self.tracks) do
+                for _, track in ipairs(tracks) do
+                    for n = #track.items, 1, -1 do
+                        if track.items[n] == gone then table.remove(track.items, n) end
+                    end
+                end
+            end
+        end
+        return true
+    end
+
+    function tl:GetMarkInOut()
+        local out = {}
+        for kind, m in pairs(self.marks) do out[kind] = { ["in"] = m["in"], out = m.out } end
+        return out
+    end
+    function tl:SetMarkInOut(first, last, kind)
+        for _, k in ipairs(kind and kind ~= "all" and { kind } or { "video", "audio" }) do
+            self.marks[k] = { ["in"] = first, out = last }
+        end
+        return true
+    end
+    function tl:ClearMarkInOut(kind)
+        for _, k in ipairs(kind and kind ~= "all" and { kind } or { "video", "audio" }) do self.marks[k] = {} end
+        return true
+    end
+    return tl
+end
+
+-- Put a clip of the user's on a track.
+function M.occupy(tl, kind, track, first, stop, name)
+    local item = M.new_item({ start = first, duration = stop - first, name = name or "footage" })
+    table.insert(tl.tracks[kind][track].items, item)
+    return item
+end
+
+-- Everything a test may compare to prove nothing of the user's changed.
+function M.snapshot(tl)
+    local out = {}
+    for _, kind in ipairs({ "video", "audio", "subtitle" }) do
+        for i, track in ipairs(tl.tracks[kind]) do
+            local parts = {}
+            for _, item in ipairs(track.items) do
+                parts[#parts + 1] = item.id .. "@" .. item.start .. "+" .. item.duration
+            end
+            table.sort(parts)
+            out[#out + 1] = kind .. i .. ":" .. track.name .. ":" .. tostring(track.enabled) .. ":"
+                .. table.concat(parts, ",")
+        end
+        local m = tl.marks[kind] or {}
+        out[#out + 1] = kind .. " marks " .. tostring(m["in"]) .. "-" .. tostring(m.out)
+    end
+    out[#out + 1] = tl.timecode
+    return table.concat(out, "\n")
+end
+
+-- ---------------------------------------------------------------------------
+-- Media pool
+-- ---------------------------------------------------------------------------
+
+local function new_clip(fields)
+    local clip = { id = new_id("clip") }
+    for k, v in pairs(fields) do clip[k] = v end
+    function clip:GetUniqueId() return self.id end
+    function clip:GetName() return self.name end
+    function clip:GetClipProperty(key)
+        local all = { ["Clip Name"] = self.name, Type = self.type, FPS = self.fps and tostring(self.fps) }
+        if key == nil then return all end
+        return all[key]
+    end
+    return clip
+end
+
+local function new_folder(name)
+    local folder = { id = new_id("bin"), name = name, folders = {}, clips = {} }
+    function folder:GetUniqueId() return self.id end
+    function folder:GetName() return self.name end
+    function folder:GetSubFolderList() return self.folders end
+    function folder:GetClipList() return self.clips end
+    return folder
+end
+
+local function template(fields)
+    fields.type = "Título – Fusion"
+    fields.is_title = true
+    return new_clip(fields)
+end
+M.template = template
+
+local function bundled_bin(world)
+    local bin = new_folder("AutoSubs")
+    table.insert(bin.clips, template({
+        name = "AutoSubs Caption " .. M.TEMPLATE_VERSION, fps = world.bundle_fps or 60, animated = true,
+    }))
+    table.insert(bin.clips, template({ name = "Basic Template", fps = world.bundle_fps or 60 }))
+    return bin
+end
+
+local function new_pool(world)
+    local pool = { root = new_folder("Master"), imports = {}, appends = 0 }
+    pool.current = pool.root
+    local function each(folder, visit)
+        for _, sub in ipairs(folder.folders) do each(sub, visit) end
+        visit(folder)
+    end
+    function pool:GetRootFolder() return self.root end
+    function pool:GetCurrentFolder() return self.current end
+    function pool:SetCurrentFolder(folder) self.current = folder return true end
+    function pool:AddSubFolder(parent, name)
+        local folder = new_folder(name)
+        table.insert(parent.folders, folder)
+        return folder
+    end
+    function pool:ImportFolderFromFile(path)
+        table.insert(self.imports, path)
+        if world.import_fails then return false end
+        table.insert(self.current.folders, bundled_bin(world))
+        return true
+    end
+    function pool:DeleteClips(clips)
+        for _, gone in ipairs(clips) do
+            each(self.root, function(folder)
+                for n = #folder.clips, 1, -1 do
+                    if folder.clips[n] == gone then table.remove(folder.clips, n) end
+                end
+            end)
+        end
+        return true
+    end
+    function pool:MoveClips(clips, target)
+        self:DeleteClips(clips)
+        for _, clip in ipairs(clips) do table.insert(target.clips, clip) end
+        return true
+    end
+    function pool:DeleteFolders(folders)
+        for _, gone in ipairs(folders) do
+            each(self.root, function(folder)
+                for n = #folder.folders, 1, -1 do
+                    if folder.folders[n] == gone then table.remove(folder.folders, n) end
+                end
+            end)
+        end
+        return true
+    end
+    function pool:ImportMedia(paths)
+        local clips = {}
+        for n, path in ipairs(paths) do
+            if not M.read_file(path) or world.import_media_fails then return {} end
+            clips[n] = new_clip({ name = path:match("([^/\\]+)%.srt$") or path, type = "Subtítulo", srt = path })
+            table.insert(self.current.clips, clips[n])
+        end
+        return clips
+    end
+    function pool:SetSelectedClip(clip) self.selected = clip return true end
+
+    function pool:AppendToTimeline(clips)
+        self.appends = self.appends + 1
+        if world.before_append then world.before_append(self.appends) end
+        local tl, results = world.timeline, {}
+        for n, info in ipairs(clips) do
+            local clip = info.mediaPoolItem or info
+            if clip.srt then
+                -- 21.1.2 closes when a subtitle clip is appended with clipInfo.
+                world.crashed = "AppendToTimeline with a subtitle clip"
+                error(world.crashed)
+            end
+            local track = tl.tracks.video[info.trackIndex]
+            local num, den = rate_of(tl.fps)
+            local tnum, tden = rate_of(clip.fps)
+            local duration = math.max(1,
+                math.floor((info.endFrame - info.startFrame) * num * tden / (den * tnum) + 1e-9))
+            local first = info.recordFrame + (world.append_shift or 0)
+            local free = track ~= nil and not track.lock
+            for _, item in ipairs(free and track.items or {}) do
+                if first < item.start + item.duration and first + duration > item.start then free = false end
+            end
+            world.placed = (world.placed or 0) + 1
+            if world.drop_append and world.drop_append(world.placed) then free = false end
+            if free then
+                local item = M.new_item({ start = first, duration = duration, name = clip.name,
+                    comp = not clip.no_comp and new_comp(world, clip) or nil })
+                table.insert(track.items, item)
+                results[n] = item
+            else
+                results[n] = dead_handle()
+            end
+        end
+        return results
+    end
+    return pool
+end
+
+-- What the user does: right click the selected clip and choose Insert Selected
+-- Subtitles to... > Timeline Using Timecode.
+function M.insert_selected_srt(world)
+    local tl, clip = world.timeline, world.pool.selected
+    local target
+    for i = #tl.tracks.subtitle, 1, -1 do
+        if tl.tracks.subtitle[i].enabled and not tl.tracks.subtitle[i].lock then target = tl.tracks.subtitle[i] break end
+    end
+    if not target or not clip then return false end
+    local num, den = rate_of(tl.fps)
+    local function frame(h, m, s, ms)
+        return math.floor((h * 3600 + m * 60 + s + ms / 1000) * num / den)
+    end
+    local text = assert(M.read_file(clip.srt)) .. "\n"
+    for h1, m1, s1, x1, h2, m2, s2, x2, body in
+        text:gmatch("(%d+):(%d+):(%d+),(%d+) %-%-> (%d+):(%d+):(%d+),(%d+)\n(.-)\n\n") do
+        local first, stop = frame(h1, m1, s1, x1), frame(h2, m2, s2, x2)
+        -- It replaces whatever the track had there.
+        for n = #target.items, 1, -1 do
+            local item = target.items[n]
+            if first < item.start + item.duration and stop > item.start then table.remove(target.items, n) end
+        end
+        table.insert(target.items, M.new_item({ start = first, duration = stop - first, name = body }))
+    end
+    return true
+end
+
+-- ---------------------------------------------------------------------------
+-- Project and render queue
+-- ---------------------------------------------------------------------------
+
+local function new_project(world)
+    local project = { id = new_id("project"), name = "Test project" }
+    local render = {
+        format = "mov", codec = "ProRes422HQ", mode = 0, settings = { TargetDir = "/Users/me/renders" },
+        presets = { "H.264 Master", "Audio Only" }, saved = {}, jobs = {}, speed = 25,
+    }
+    world.render = render
+    -- Every one of these opens the Deliver page.
+    local function on_deliver() world.page = "deliver" end
+    local function find(id)
+        for n, job in ipairs(render.jobs) do if job.JobId == id then return job, n end end
+    end
+
+    function project:GetUniqueId() return self.id end
+    function project:GetName() return self.name end
+    function project:GetMediaPool() return world.pool end
+    function project:GetCurrentTimeline() return world.timeline end
+    function project:GetTimelineCount() return #world.timelines end
+    function project:GetTimelineByIndex(i) return world.timelines[i] end
+    function project:SetCurrentTimeline(tl) world.timeline = tl return true end
+
+    function project:GetCurrentRenderFormatAndCodec()
+        on_deliver()
+        return { format = render.format, codec = render.codec }
+    end
+    function project:SetCurrentRenderFormatAndCodec(format, codec)
+        on_deliver()
+        -- WAV has no codec name the API takes.
+        if format == "wav" then return false end
+        render.format, render.codec = format, codec
+        return true
+    end
+    function project:GetCurrentRenderMode() return render.mode end
+    function project:SetCurrentRenderMode(mode) on_deliver() render.mode = mode return true end
+    function project:GetRenderPresetList()
+        on_deliver()
+        local list = {}
+        for n, name in ipairs(render.presets) do list[n] = name end
+        return list
+    end
+    function project:SaveAsNewRenderPreset(name)
+        on_deliver()
+        if world.no_backup_preset then return false end
+        local copy = {}
+        for k, v in pairs(render.settings) do copy[k] = v end
+        render.saved[name] = { format = render.format, codec = render.codec, settings = copy }
+        table.insert(render.presets, name)
+        return true
+    end
+    function project:LoadRenderPreset(name)
+        on_deliver()
+        local known = false
+        for _, preset in ipairs(render.presets) do known = known or preset == name end
+        if not known then return false end
+        local saved = render.saved[name]
+        if saved then
+            render.format, render.codec, render.settings = saved.format, saved.codec, saved.settings
+        elseif name == "Audio Only" or name == world.other_wav_preset then
+            render.format, render.codec = "wav", "lpcm"
+        else
+            render.format, render.codec = "mp4", "H264"
+        end
+        return true
+    end
+    function project:DeleteRenderPreset(name)
+        on_deliver()
+        for n = #render.presets, 1, -1 do
+            if render.presets[n] == name then table.remove(render.presets, n) end
+        end
+        render.saved[name] = nil
+        return true
+    end
+    function project:SetRenderSettings(settings)
+        on_deliver()
+        if world.settings_refused then return false end
+        for k, v in pairs(settings) do render.settings[k] = v end
+        if settings.MarkIn then
+            -- Setting a range moves the marks of the timeline.
+            local first = world.timeline.start_frame
+            world.timeline:SetMarkInOut(settings.MarkIn - first, settings.MarkOut - first)
+        end
+        return true
+    end
+    function project:AddRenderJob()
+        on_deliver()
+        if world.job_refused then return "" end
+        local s = render.settings
+        local enabled = {}
+        for i, track in ipairs(world.timeline.tracks.audio) do if track.enabled then enabled[#enabled + 1] = i end end
+        table.insert(render.jobs, {
+            JobId = new_id("job"), TargetDir = s.TargetDir, OutputFilename = s.CustomName .. ".wav",
+            MarkIn = s.MarkIn, MarkOut = math.min(s.MarkOut, world.timeline:GetEndFrame() - 1),
+            pct = 0, status = "Listo", tracks = enabled, settings = { AudioBitDepth = s.AudioBitDepth,
+                ExportVideo = s.ExportVideo, AudioSampleRate = s.AudioSampleRate },
+        })
+        return render.jobs[#render.jobs].JobId
+    end
+    function project:GetRenderJobList() return render.jobs end
+    function project:DeleteRenderJob(id)
+        local _, n = find(id)
+        if n then table.remove(render.jobs, n) end
+        if render.running == id then render.running = nil end
+        return n ~= nil
+    end
+    function project:StartRendering(id)
+        render.starts = (render.starts or 0) + 1
+        if (world.start_refusals or 0) > 0 then
+            world.start_refusals = world.start_refusals - 1
+            return false
+        end
+        -- Says yes and leaves the job waiting.
+        if (world.silent_starts or 0) > 0 then
+            world.silent_starts = world.silent_starts - 1
+            return true
+        end
+        render.running = id
+        local job = find(id)
+        job.status = "Renderizando"
+        world.exported_tracks, world.exported_video = table.concat(job.tracks, " "), job.settings.ExportVideo
+        return true
+    end
+    function project:StopRendering()
+        local job = find(render.running)
+        if job then job.status = "Cancelado" end
+        render.running = nil
+    end
+    function project:IsRenderingInProgress() return render.running ~= nil end
+    function project:GetRenderJobStatus(id)
+        local job = find(id)
+        if not job then return {} end
+        return { JobStatus = job.status, CompletionPercentage = job.pct, Error = job.err }
+    end
+    function project:ExportCurrentFrameAsStill(path)
+        world.still = { timecode = world.timeline.timecode, page = world.page, tracks = M.snapshot(world.timeline) }
+        M.write_file(path, "png")
+        return true
+    end
+
+    -- Moves the running job on; called while the script waits.
+    function render:advance()
+        local job = find(self.running)
+        if not job then return end
+        job.pct = math.min(100, job.pct + self.speed)
+        if world.render_error and job.pct >= 50 then
+            job.err, job.status, self.running = world.render_error, "Error", nil
+        elseif job.pct == 100 then
+            job.status, self.running = "Finalizado", nil
+            if not world.no_output then M.write_file(job.TargetDir .. "/" .. job.OutputFilename, "RIFF") end
+        end
+    end
+    return project
+end
+
+-- ---------------------------------------------------------------------------
+-- The whole environment
+-- ---------------------------------------------------------------------------
+
+-- Names the 21.1 and 21.1.2 sandboxes took away.
+local SANDBOXED = { "io", "require", "package", "ffi", "loadfile", "dofile" }
+
+-- Install the globals a script sees. `opts.sandbox` hides what 21.1.2 hides.
+function M.install(opts)
+    opts = opts or {}
+    local world = { page = opts.page or "edit", prefs = {}, clock = real.time(), waits = 0, dir = opts.dir }
+    for k, v in pairs(opts.world or {}) do world[k] = v end
+
+    world.project = new_project(world)
+    world.pool = new_pool(world)
+    world.timeline = M.new_timeline(world, opts.timeline)
+    world.timelines = { world.timeline }
+    if opts.no_timeline then world.timeline, world.timelines = nil, {} end
+
+    local manager = { GetCurrentProject = function() return world.project end }
+    local resolve_object = {}
+    function resolve_object:GetProjectManager() return manager end
+    function resolve_object:GetCurrentPage() return world.page end
+    function resolve_object:OpenPage(page) world.page = page return true end
+    function resolve_object:GetVersionString() return "21.0.4.5" end
+    function resolve_object:GetProductName() return opts.product or "DaVinci Resolve" end
+    function resolve_object:Fusion() return _G.fusion end
+
+    local fusion_methods = {}
+    function fusion_methods:GetPrefs(key) return world.prefs[key] end
+    function fusion_methods:SetPrefs(key, value) world.prefs[key] = value end
+    function fusion_methods:SetData() world.flushed = (world.flushed or 0) + 1 end
+    function fusion_methods:OpenFile(path, mode)
+        if mode == 1 then
+            local text = M.read_file(path)
+            if not text then return nil end
+            local at = 1
+            return {
+                -- At most 65535 bytes of a line, its ending included.
+                ReadLine = function()
+                    if at > #text then return nil end
+                    local eol = text:find("\n", at, true) or #text
+                    local piece = text:sub(at, math.min(eol, at + 65534))
+                    at = at + #piece
+                    return piece
+                end,
+                Close = function() end,
+            }
+        end
+        if world.openfile_write_fails then return nil end
+        local parts = {}
+        return {
+            -- A string is ignored here; only WriteLine takes one.
+            Write = function() end,
+            WriteLine = function(_, line) parts[#parts + 1] = line .. "\n" end,
+            Close = function() M.write_file(path, table.concat(parts)) end,
+        }
+    end
+    fusion_methods.FontManager = { GetFontList = function() return opts.fonts or {} end }
+    _G.fusion = setmetatable({}, { __index = function(_, key)
+        if key == "UIManager" then
+            world.crashed = "fu.UIManager was looked up"
+            error(world.crashed)
+        end
+        if key == "SavePrefs" and not opts.sandbox then return function() world.saved_prefs = true end end
+        return fusion_methods[key]
+    end })
+    _G.fu = _G.fusion
+    _G.resolve = resolve_object
+
+    _G.bmd = {
+        fileexists = function(path)
+            local file = real.open(path, "rb")
+            if file then file:close() end
+            return file ~= nil
+        end,
+        direxists = function() return true end,
+        wait = function(seconds)
+            world.waits = world.waits + 1
+            -- Not caught by the script's own protected calls for long: it fails on
+            -- every later wait too.
+            if world.waits > 60000 then error("the script waits forever") end
+            world.clock = world.clock + (seconds or 0)
+            world.render:advance()
+            if world.on_wait then world.on_wait(seconds or 0) end
+        end,
+    }
+
+    -- Time passes only while the script waits, so tests don't.
+    os.time = function(t) return t and real.time(t) or math.floor(world.clock) end
+    if opts.sandbox then
+        for _, name in ipairs(SANDBOXED) do _G[name] = nil end
+        os.execute, os.remove, os.rename = nil, nil, nil
+    end
+    return world
+end
+
+local saved_globals = {}
+for _, name in ipairs(SANDBOXED) do saved_globals[name] = rawget(_G, name) end
+
+-- Give the test its own Lua back.
+function M.uninstall()
+    for name, value in pairs(saved_globals) do _G[name] = value end
+    os.execute, os.remove, os.rename, os.time = real.execute, real.remove, real.rename, real.time
+    for _, name in ipairs({ "AutoSubs_loaded", "AutoSubs_bundle", "AutoSubs_require", "AutoSubs_loadfile",
+        "AutoSubs_read_text", "AutoSubs_base64", "AUTOSUBS_MAILBOX", "AUTOSUBS_LAST_REQUEST_ID",
+        "AUTOSUBS_OWNER", "AUTOSUBS_PLATFORM", "AUTOSUBS_SEP", "resolve", "fusion", "fu", "bmd" }) do
+        _G[name] = nil
+    end
+end
+
+return M

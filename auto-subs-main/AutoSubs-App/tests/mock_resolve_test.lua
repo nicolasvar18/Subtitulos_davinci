@@ -1,683 +1,888 @@
--- Mock-Resolve harness for autosubs_core.lua AddSubtitles.
+-- Tests of the Resolve script against a pretend Resolve (mock_resolve.lua).
 --
--- Run from the AutoSubs-App directory with stock Lua:
---   lua5.3 tests/mock_resolve_test.lua
+-- Run from the AutoSubs-App directory:
+--   luajit tests/mock_resolve_test.lua
 --
--- Exercises the real module (build_clip_list, dead-handle retry, per-clip
--- fallback, apply accounting) against a fake timeline/mediaPool that
--- reproduces Resolve's "dead handle" behaviour: a blocked AppendToTimeline
--- returns a truthy handle whose methods all return nil.
+-- Each scenario starts the real launcher code and server loop and talks to it
+-- through a real mailbox folder, the way the desktop app does. Everything runs
+-- twice: with the Lua libraries of Resolve 21.0 and without the ones the 21.1.2
+-- sandbox removed.
 
-local MODULES = (arg and arg[0] and arg[0]:match("(.*/)") or "./") .. "../src-tauri/resources/modules"
+local HERE = (arg and arg[0] and arg[0]:match("(.*/)")) or "./"
+local mock = assert(loadfile(HERE .. "mock_resolve.lua"))()
+local MODULES = mock.MODULES
+local json = assert(loadfile(MODULES .. "/dkjson.lua"))()
+local format, floor = string.format, math.floor
 
-loadstring = load -- Lua 5.3 compat for caption_style.write
-
--- ---------------------------------------------------------------------------
--- Fusion comp / tool mocks (enough for caption_style.apply)
--- ---------------------------------------------------------------------------
-local SETTER_SNIPPET =
-    "return function(comp, tool, settings) tool.__applied = settings; return true end"
-
-local function make_tool()
-    local tool = { _inputs = {}, _data = { SetInputValues = SETTER_SNIPPET } }
-    function tool:SetInput(k, v) self._inputs[k] = v end
-    function tool:SetData(k, v) self._data[k] = v end
-    function tool:GetData(k) return self._data[k] end
-    return tool
-end
-
-local function make_comp()
-    local comp = { tools = { AutoSubs = make_tool(), Template = make_tool() } }
-    function comp:FindTool(name) return self.tools[name] end
-    function comp:FindToolByID(id)
-        if id == "TextPlus" then return self.tools.Template end
+local say = print -- the server's own output is hidden while a scenario runs
+local PASS, FAIL = 0, 0
+local function check(cond, label, extra)
+    if cond then
+        PASS = PASS + 1
+    else
+        FAIL = FAIL + 1
+        say("  FAIL " .. label .. (extra ~= nil and (" -> " .. tostring(extra)) or ""))
     end
-    function comp:GetPrefs(k)
-        if k == "Comp.FrameFormat.Rate" then return "24" end
-    end
-    return comp
 end
+local function same(got, want, label)
+    check(got == want, label, format("got %s, want %s", tostring(got), tostring(want)))
+end
+local function section(name) print("\n" .. name) end
+
+local root = os.tmpname()
+os.remove(root)
+os.execute('mkdir -p "' .. root .. '"')
+local runs = 0
 
 -- ---------------------------------------------------------------------------
--- Timeline / media pool mocks
+-- The desktop app's side of the mailbox
 -- ---------------------------------------------------------------------------
-local function dead_handle()
-    return setmetatable({}, { __index = function() return function() return nil end end })
+
+local App = {}
+App.__index = App
+local next_id = 1766430000000000
+
+-- JSON the way the app writes it: ASCII only.
+local function ascii_json(value)
+    local text = json.encode(value)
+    return (text:gsub("[\194-\244][\128-\191]+", function(char)
+        local cp = 0
+        local first = char:byte()
+        if first < 0xE0 then cp = first - 0xC0 elseif first < 0xF0 then cp = first - 0xE0 else cp = first - 0xF0 end
+        for i = 2, #char do cp = cp * 64 + char:byte(i) - 128 end
+        if cp < 0x10000 then return format("\\u%04x", cp) end
+        cp = cp - 0x10000
+        return format("\\u%04x\\u%04x", 0xD800 + floor(cp / 1024), 0xDC00 + cp % 1024)
+    end))
 end
 
-local function make_item(s, e, comp)
-    local item = { _start = s, _end = e, _comp = comp, _color = nil }
-    function item:GetStart() return self._start end
-    function item:GetEnd() return self._end end
-    function item:GetFusionCompCount() return self._comp and 1 or 0 end
-    function item:GetFusionCompByIndex(i) return i == 1 and self._comp or nil end
-    function item:SetClipColor(c) self._color = c end
-    function item:GetUniqueId() return "item-" .. tostring(s) end
-    return item
-end
-
-local function make_timeline(opts)
+function App:post(func, data, opts)
     opts = opts or {}
-    local tl = {
-        frameRate = opts.frameRate or 24,
-        startFrame = opts.startFrame or 0,
-        endFrame = opts.endFrame or 24 * 120,
-        tracks = {},
-        addTrackWorks = opts.addTrack ~= false,
-        timecodes = {},
-    }
-    for _ = 1, (opts.trackCount or 1) do
-        tl.tracks[#tl.tracks + 1] = { locked = false, items = {} }
-    end
+    next_id = next_id + 1
+    local id = opts.id or format("%.0f", next_id)
+    local request = { func = func }
+    for k, v in pairs(data or {}) do request[k] = v end
+    local body = opts.body or ascii_json(request)
+    local lines = { json.encode({
+        protocol = opts.protocol or 2, id = id, bytes = opts.bytes or #body,
+        created = (self.world.clock + (opts.age and -opts.age or 0)) * 1000,
+        timeoutSecs = opts.timeout or 60,
+    }) }
+    -- Cut anywhere, even inside an escape.
+    local step = opts.step or 1000
+    for from = 1, #body, step do lines[#lines + 1] = body:sub(from, from + step - 1) end
+    mock.write_file(self.dir .. "/request.json", table.concat(lines, "\n") .. "\n")
+    self.last_id = id
+    return id
+end
 
-    function tl:GetStartFrame() return self.startFrame end
-    function tl:GetEndFrame() return self.endFrame end
-    function tl:GetSetting(k)
-        if k == "timelineFrameRate" then return tostring(self.frameRate) end
-        if k == "timelineDropFrameTimecode" then return "0" end
+local function read_message(path)
+    local text = mock.read_file(path)
+    if not text then return nil end
+    for line in text:gmatch("[^\n]*") do assert(#line < 65535, "a line is too long for ReadLine") end
+    assert(not text:find("[\128-\255]"), "a reply is not ASCII")
+    local first, rest = text:match("^([^\n]*)\n(.*)$")
+    return json.decode(first), (rest:gsub("\n", ""))
+end
+
+function App:response(id)
+    local header, body = read_message(self.dir .. "/response.json")
+    if not header or header.id ~= id then return nil end
+    same(header.protocol, 2, "the reply has the protocol version")
+    same(header.bytes, #body, "the reply has its length")
+    return json.decode(body), header
+end
+
+function App:wait_for(id, ticks)
+    for _ = 1, ticks or 4000 do
+        local body, header = self:response(id)
+        if header then return body, header end
+        coroutine.yield()
     end
-    function tl:GetTrackCount() return #self.tracks end
-    function tl:AddTrack()
-        if not self.addTrackWorks then return false end
-        self.tracks[#self.tracks + 1] = { locked = false, items = {} }
-        return true
+    return nil
+end
+
+function App:ask(func, data, opts)
+    return self:wait_for(self:post(func, data, opts))
+end
+
+-- Ask for an export and follow it the way the app does.
+function App:export(data)
+    local started = self:ask("ExportAudio", data)
+    if not started.started then return started, started end
+    for _ = 1, 200 do
+        local progress = self:ask("GetExportProgress")
+        if not progress.active then return progress, started end
+        for _ = 1, 5 do coroutine.yield() end
     end
-    function tl:DeleteTrack(_, idx) table.remove(self.tracks, idx) end
-    function tl:GetIsTrackLocked(_, idx)
-        return self.tracks[idx] and self.tracks[idx].locked or false
-    end
-    function tl:SetTrackLock(_, idx, locked)
-        if self.tracks[idx] then self.tracks[idx].locked = locked end
-    end
-    function tl:GetItemListInTrack(_, idx)
-        local track = self.tracks[idx]
-        if not track then return {} end
-        local list = {}
-        for _, it in ipairs(track.items) do list[#list + 1] = it.handle end
-        return list
-    end
-    function tl:GetItemsInTrack(_, idx)
-        local track = self.tracks[idx]
-        if not track then return nil end
-        if #track.items == 0 then return nil end
-        local out = {}
-        for i, it in ipairs(track.items) do out[i] = it.handle end
-        return out
-    end
-    function tl:DeleteClips(items)
-        for _, dead in ipairs(items) do
-            for _, track in ipairs(self.tracks) do
-                for i = #track.items, 1, -1 do
-                    if track.items[i].handle == dead then table.remove(track.items, i) end
-                end
-            end
+end
+
+-- Start the launcher's bootstrap with `script` playing the app. Returns the world
+-- after the server has left.
+local function with_server(opts, script)
+    runs = runs + 1
+    local dir = root .. "/run" .. runs
+    os.execute('mkdir -p "' .. dir .. '/out"')
+    local world = mock.install(opts)
+    local app = setmetatable({ world = world, dir = opts.mailbox or dir, out = dir .. "/out" }, App)
+    local routine = coroutine.create(function()
+        script(app, world, world.timeline)
+        app:post("Exit")
+    end)
+    world.on_wait = function()
+        if coroutine.status(routine) == "dead" then return end
+        local ok, err = coroutine.resume(routine)
+        if not ok then
+            check(false, "the scenario ran", debug.traceback(routine, tostring(err)))
+            app:post("Exit")
         end
-        return true
     end
-    function tl:SetCurrentTimecode(tc) self.timecodes[#self.timecodes + 1] = tc end
-    function tl:GetCurrentTimecode() return self.currentTimecode or "00:00:00:00" end
-    function tl:GetIsTrackEnabled(_, idx)
-        return self.tracks[idx] ~= nil and self.tracks[idx].enabled ~= false
+    local quiet = print
+    if not os.getenv("VERBOSE") then print = function() end end
+    local boot = assert(mock.real.loadfile(MODULES .. "/bootstrap.lua"))()
+    local ok, err = xpcall(function()
+        boot(MODULES .. "/..", "", false, {
+            mailbox_dir = app.dir, mode = "manual",
+            -- The sandbox has no loadfile; the installed launcher brings its modules.
+            modules = nil,
+        })
+    end, debug.traceback)
+    print = quiet
+    mock.uninstall()
+    check(ok, "the server ran", err)
+    same(coroutine.status(routine), "dead", "the scenario ended")
+    same(world.frozen, nil, "nothing that freezes Resolve was read")
+    same(world.crashed, nil, "nothing that closes Resolve was called")
+    for _, tl in ipairs(world.timelines) do same(tl.lock_calls, 0, "no track was locked or unlocked") end
+    return world
+end
+
+local function transcript(list, extra)
+    local segments = {}
+    for n, cue in ipairs(list) do
+        segments[n] = { start = cue[1], ["end"] = cue[2], text = cue[3] or ("caption " .. n), speaker_id = cue.speaker }
     end
-    function tl:SetTrackEnable(_, idx, en)
-        if self.tracks[idx] then self.tracks[idx].enabled = en end
-        return true
-    end
-    function tl:GetMarkInOut() return self.markInOut end
-    return tl
+    local doc = { transcriptId = "tx-1", segments = segments, language = "en" }
+    for k, v in pairs(extra or {}) do doc[k] = v end
+    return doc
 end
 
-local function make_media_pool(timeline, opts)
-    opts = opts or {}
-    local mp = { tl = timeline, templateFPS = opts.templateFPS or 24 }
-    for k, v in pairs(opts) do mp[k] = v end
-
-    -- Simple pool: root folder holds one template clip.
-    local templateClip = {
-        GetClipProperty = function(_, k)
-            if k == "Clip Name" then return opts.templateName or "AutoSubs Caption 2026-09-17" end
-            if k == "FPS" then return tostring(mp.templateFPS) end
-            if k == "Type" then return "Generator" end
-        end,
-        GetUniqueId = function() return "tpl-1" end,
-    }
-    mp.templateClip = templateClip
-    local rootFolder = {
-        GetSubFolderList = function() return {} end,
-        GetClipList = function() return { templateClip } end,
-        GetName = function() return "Master" end,
-    }
-    function mp:GetRootFolder() return rootFolder end
-    function mp:GetCurrentFolder() return rootFolder end
-    function mp:SetCurrentFolder() end
-    function mp:ImportFolderFromFile() return nil end -- mock: no auto-import needed
-
-    -- The behavioural core: a clipInfo that overlaps an occupied slot or
-    -- targets a missing/locked track returns a dead handle (truthy, all
-    -- methods return nil) exactly like real Resolve.
-    function mp:AppendToTimeline(clipInfos)
-        if self.batchThrows and #clipInfos > 1 then error("simulated batch failure") end
-        local results = {}
-        local dropped = {} -- indices this batch silently dropped (sparse table sim)
-        for i, ci in ipairs(clipInfos) do
-            local track = self.tl.tracks[ci.trackIndex]
-            local s = ci.recordFrame
-            local durTL = math.max(1, math.floor(
-                ((ci.endFrame - ci.startFrame) / self.templateFPS) * self.tl.frameRate + 0.5))
-            local e = s + durTL
-            local blocked = track == nil or track.locked
-            if not blocked then
-                for _, it in ipairs(track.items) do
-                    if s < it.handle:GetEnd() and e > it.handle:GetStart() then
-                        blocked = true
-                        break
-                    end
-                end
-            end
-            local sparseDrop = self.sparseDrops and self.sparseDrops[i]
-            if sparseDrop then
-                -- Resolve never placed this clip and returned no handle for it:
-                -- the result table has a hole at i.
-                results[i] = nil
-            elseif blocked then
-                results[i] = dead_handle()
-            else
-                local item = make_item(s, e, self.noComps and nil or make_comp())
-                item._sourceTrack = ci.trackIndex
-                table.insert(track.items, item and { handle = item } or nil)
-                results[i] = item
-            end
-        end
-        return results
-    end
-    return mp
+local function add_request(list, extra, doc)
+    local request = { templateName = "AutoSubs Caption", subtitleData = transcript(list, doc) }
+    for k, v in pairs(extra or {}) do request[k] = v end
+    return request
 end
 
--- ---------------------------------------------------------------------------
--- Global stubs the module expects from Resolve
--- ---------------------------------------------------------------------------
-local tl, mp
-local project = {}
-local projectManager = { GetCurrentProject = function() return project end }
-resolve = {
-    GetProjectManager = function() return projectManager end,
-    Fusion = function() return fusion end,
-    OpenPage = function() end,
-}
-fusion = { SetPrefs = function() end, GetPrefs = function() return nil end, SavePrefs = function() end }
-bmd = { wait = function() end, fileexists = function() return false end }
-
-AUTOSUBS_SEP = "/"
-AUTOSUBS_MAILBOX = "/tmp/luatest/mailbox"
-
-function AutoSubs_require(name)
-    local chunk = assert(loadfile(MODULES .. "/" .. name .. ".lua"))
-    return chunk()
-end
-
--- Resolve objects that survive refresh_project()
-local function wire_project(timeline, pool)
-    tl, mp = timeline, pool
-    project.GetMediaPool = function() return mp end
-    project.GetCurrentTimeline = function() return tl end
-    project.GetUniqueId = function() return "proj-1" end
-end
-
--- placeholder so module load works before wire_project is called
-wire_project(make_timeline {}, nil)
-mp = make_media_pool(tl, {})
-project.GetMediaPool = function() return mp end
-
--- ---------------------------------------------------------------------------
--- Load the real module
--- ---------------------------------------------------------------------------
-local core = assert(loadfile(MODULES .. "/autosubs_core.lua"))()
-
--- Inject lazy locals that Init() would populate: `timecode` for JumpToTime.
-local fake_timecode = {
-    timecode_from_frame_auto = function(f, _, _)
-        return string.format("00:00:%02d:%02d", math.floor(f / 24), f % 24)
-    end,
-    frame_from_timecode = function() return 0 end,
-}
-for _, fname in ipairs({ "JumpToTime", "AddSubtitles", "GetExportProgress" }) do
-    local fn = _G[fname]
-    local i = 1
-    while true do
-        local name = debug.getupvalue(fn, i)
-        if not name then break end
-        if name == "timecode" then debug.setupvalue(fn, i, fake_timecode) end
-        i = i + 1
-    end
-end
-
--- ---------------------------------------------------------------------------
--- Helpers
--- ---------------------------------------------------------------------------
-local function transcript(list)
-    local segs = {}
-    for _, p in ipairs(list) do
-        segs[#segs + 1] = { start = p[1], ["end"] = p[2], text = p[3] or ("sub-" .. #segs + 1) }
-    end
-    return { transcriptId = "tx-1", segments = segs }
-end
-
-local function req(segs, track, extra)
-    local r = {
-        func = "AddSubtitles",
-        filePath = "/tmp/luatest/tx.json",
-        trackIndex = track or "1",
-        templateName = "AutoSubs Caption 2026-09-17",
-        subtitleData = transcript(segs),
-    }
-    if extra then for k, v in pairs(extra) do r[k] = v end end
-    return r
-end
-
-local function track_items(tl_, idx)
-    local out = {}
-    for _, it in ipairs(tl_.tracks[idx] and tl_.tracks[idx].items or {}) do
-        out[#out + 1] = { it.handle:GetStart(), it.handle:GetEnd() }
-    end
-    return out
-end
-
-local function fmt_items(items)
+local function spans(track)
     local parts = {}
-    for _, p in ipairs(items) do parts[#parts + 1] = "[" .. p[1] .. "," .. p[2] .. ")" end
+    for _, item in ipairs(track and track.items or {}) do
+        parts[#parts + 1] = item.start .. "+" .. item.duration
+    end
     return table.concat(parts, " ")
 end
 
-local PASS, FAIL = 0, 0
-local function check(cond, label, extra)
-    if cond then PASS = PASS + 1; print("  PASS " .. label)
-    else FAIL = FAIL + 1; print("  FAIL " .. label .. (extra and (" -> " .. extra) or "")) end
+local FONTS = {}
+for _, name in ipairs({ "Arial Rounded MT Bold", "Arial", "Hiragino Sans", "Heiti SC", "Geeza Pro", "Comic Test" }) do
+    FONTS[name] = { Regular = "x", Bold = "x" }
 end
+FONTS["Hiragino Sans"] = { W3 = "x", W6 = "x" }
 
-local function run(name, opts)
-    tl = make_timeline(opts)
-    mp = make_media_pool(tl, opts.pool or {})
-    wire_project(tl, mp)
-    if opts.occupants then
-        for _, occ in ipairs(opts.occupants) do
-            local track = tl.tracks[occ.track]
-            local item = make_item(occ[1], occ[2], nil)
-            track.items[#track.items + 1] = { handle = item }
+-- ---------------------------------------------------------------------------
+-- Pure parts
+-- ---------------------------------------------------------------------------
+
+-- Load one module on its own.
+local function module(name)
+    mock.install({ fonts = FONTS })
+    AUTOSUBS_PLATFORM = "OSX"
+    local cache = {}
+    function AutoSubs_require(wanted)
+        if not cache[wanted] then
+            cache[wanted] = assert(mock.real.loadfile(MODULES .. "/" .. wanted .. ".lua"))()
         end
+        return cache[wanted]
     end
-    print("\n=== " .. name .. " ===")
-    local res = AddSubtitles(req(opts.subs, opts.track or "1", opts.reqExtra))
-    return res
+    return AutoSubs_require(name)
 end
 
--- ---------------------------------------------------------------------------
--- Scenarios
--- ---------------------------------------------------------------------------
-
--- S1: empty track, dense captions -> all land on V1, no warning.
+section("exact frame rates")
 do
-    local r = run("happy path", { subs = { { 0, 1 }, { 1.2, 2 }, { 2.1, 3 } } })
-    check(r and r.ok == true, "ok", tostring(r and r.error))
-    check(#tl.tracks == 1, "no extra tracks", #tl.tracks)
-    check(#track_items(tl, 1) == 3, "3 clips on V1", fmt_items(track_items(tl, 1)))
-    -- joined clips abut but never overlap
-    local items = track_items(tl, 1)
-    local clean = true
-    for i = 2, #items do if items[i - 1][2] > items[i][1] then clean = false end end
-    check(clean, "joined clips don't overlap", fmt_items(items))
-end
-
--- S2: THE BUG — V1 occupied by user footage. Old code: dead handles ->
--- "no Fusion composition" for every clip. New code: retry onto fresh V2.
-do
-    local r = run("occupied V1 -> retry on fresh track", {
-        subs = { { 0, 1 }, { 2, 3 }, { 4, 5 } },
-        occupants = { { track = 1, 0, 24 * 60 } }, -- V1 covered for 60s
-    })
-    check(r and r.ok == true, "ok despite occupied track", tostring(r and r.error))
-    check(#tl.tracks == 2, "one fresh track added", #tl.tracks)
-    check(#track_items(tl, 1) == 1, "V1 keeps only the occupant", fmt_items(track_items(tl, 1)))
-    check(#track_items(tl, 2) == 3, "all 3 captions landed on V2", fmt_items(track_items(tl, 2)))
-end
-
--- S3: partial conflict — only the middle caption is blocked.
-do
-    local r = run("partial block", {
-        subs = { { 0, 1 }, { 2, 3 }, { 4, 5 } },
-        occupants = { { track = 1, 2 * 24 - 2, 2 * 24 + 24 } }, -- covers caption 2
-    })
-    check(r and r.ok == true, "ok", tostring(r and r.error))
-    check(#track_items(tl, 1) == 3, "V1 has occupant + 2 captions", fmt_items(track_items(tl, 1)))
-    check(#tl.tracks == 2, "fresh track for the blocked clip")
-    check(#track_items(tl, 2) == 1, "1 caption recovered on V2", fmt_items(track_items(tl, 2)))
-end
-
--- S4: everything blocked and AddTrack fails -> honest error message.
-do
-    local r = run("all blocked, AddTrack fails", {
-        subs = { { 0, 1 }, { 2, 3 } },
-        occupants = { { track = 1, 0, 24 * 60 } },
-        addTrack = false,
-    })
-    check(r and r.error ~= nil, "returns error", "got ok=true")
-    check(r and r.code == "clips_blocked", "error code tells the UI this was a blocked append",
-        tostring(r and r.code))
-end
-
--- S5: subtitles beyond the timeline end are skipped and reported in the
--- structured stats the frontend localizes.
-do
-    local r = run("bounds skip", {
-        subs = { { 0, 1 }, { 2, 3 }, { 500, 501 } },
-    }) -- timeline is 120s
-    check(r and r.ok == true, "ok", tostring(r and r.error))
-    check(#track_items(tl, 1) == 2, "2 in-range captions placed")
-    check(r and r.failed == 1 and r.total == 3 and r.skipped == 1,
-        "stats report the skip",
-        tostring(r and r.failed) .. "/" .. tostring(r and r.total) ..
-            " skipped=" .. tostring(r and r.skipped))
-end
-
--- S6: whole batch call throws -> per-clip fallback still places them.
-do
-    local r = run("batch throws -> per-clip fallback", {
-        subs = { { 0, 1 }, { 2, 3 } },
-        pool = { batchThrows = true },
-    })
-    check(r and r.ok == true, "ok", tostring(r and r.error))
-    check(#track_items(tl, 1) == 2, "per-clip append placed both")
-end
-
--- S7: sparse batch return (index 2 missing from the result table) ->
--- hole detected as dead and retried on a fresh track.
-do
-    local r = run("sparse batch return", {
-        subs = { { 0, 1 }, { 2, 3 }, { 4, 5 } },
-        pool = { sparseDrops = { [2] = true } },
-    })
-    check(r and r.ok == true, "ok", tostring(r and r.error))
-    local total = #track_items(tl, 1) + (tl.tracks[2] and #track_items(tl, 2) or 0)
-    check(total == 3, "all 3 placed somewhere", fmt_items(track_items(tl, 1)))
-end
-
--- S8: explicit "Add to New Track" (trackIndex "0") -> V2 even though V1 empty.
-do
-    local r = run("trackIndex 0 = new track", { subs = { { 0, 1 } }, track = "0" })
-    check(r and r.ok == true, "ok", tostring(r and r.error))
-    check(#tl.tracks == 2, "new track added", #tl.tracks)
-    check(#track_items(tl, 2) == 1, "caption on the new track")
-end
-
--- S9: overlapping same-track captions (clip i ends inside clip i+1) must not
--- deadlock each other on the retry track.
-do
-    local r = run("overlapping subs on blocked track", {
-        subs = { { 0, 3 }, { 1, 4 } }, -- caption 1 overlaps caption 2's range
-        occupants = { { track = 1, 0, 24 * 60 } },
-    })
-    check(r and r.ok == true, "ok", tostring(r and r.error))
-    local placed = 0
-    for ti = 1, #tl.tracks do placed = placed + #track_items(tl, ti) end
-    check(placed - 1 == 2, "both captions landed (one on a spill track)",
-        "placed=" .. placed)
-end
-
--- ---------------------------------------------------------------------------
--- Export lifecycle (render job queue, snapshot/restore, start failures)
--- ---------------------------------------------------------------------------
-
--- Render-side project methods. `r` holds the fake Deliver state; each job is
--- { JobId, rendering, pct, status, err, live }. A `live` job's Completion-
--- Percentage ticks on every status read — how remove_stale_export_jobs(true)
--- tells a running render apart from a stalled one.
-local function wire_render(opts)
-    opts = opts or {}
-    local r = {
-        jobs = {},
-        presets = {},
-        rendering = false,
-        nextId = 0,
-        deletedJobs = {},
-        loadedPresets = {},
-        deletedPresets = {},
-        savedPresets = {},
-        startCalls = 0,
-        renderSettings = nil,
-        audioOnly = opts.audioOnly ~= false,
-        savePreset = opts.savePreset ~= false,
-        failStarts = opts.failStarts or 0,
-        silentStarts = opts.silentStarts or 0,
+    local timecode = module("timecode")
+    local cases = {
+        -- setting, drop, num, den, frame at 2 h
+        { 23.976, "0", 24000, 1001, 172627 }, { 24, "0", 24, 1, 172800 }, { 25, "0", 25, 1, 180000 },
+        { 29.97, "1", 30000, 1001, 215784 }, { 29.97, "0", 30000, 1001, 215784 }, { "30", "0", 30, 1, 216000 },
+        { 50, "0", 50, 1, 360000 }, { "59.94", "1", 60000, 1001, 431568 }, { 60, "1", 60, 1, 432000 },
     }
-    function r:add_job(fields)
-        self.nextId = self.nextId + 1
-        local j = { JobId = "job-" .. self.nextId, rendering = false, pct = 0 }
-        for k, v in pairs(fields or {}) do j[k] = v end
-        self.jobs[#self.jobs + 1] = j
-        return j
-    end
-    function r:find_job(id)
-        for _, j in ipairs(self.jobs) do
-            if (j.JobId or j.Id) == id then return j end
+    for _, c in ipairs(cases) do
+        local rate = timecode.rate(c[1], c[2])
+        local name = tostring(c[1]) .. (c[2] == "1" and " DF" or "")
+        same(rate.num .. "/" .. rate.den, c[3] .. "/" .. c[4], name .. " is the exact fraction")
+        same(timecode.to_frames(7200, rate), c[5], name .. " at two hours")
+        for _, frame in ipairs({ 0, 1, 1799, 1800, 17982, 86400, 107892, 215784 }) do
+            same(timecode.to_frames(timecode.to_seconds(frame, rate), rate), frame, name .. " frame round trip")
         end
     end
-    function r:finish_job(id, err)
-        local j = self:find_job(id)
-        if j then
-            j.rendering = false
-            j.pct = err and 0 or 100
-            j.status = err and "Failed" or "Complete"
-            j.err = err
+    same(timecode.rate(60, "1").drop, false, "drop frame needs an NTSC rate")
+    same(timecode.rate("0"), nil, "zero is not a rate")
+    same(timecode.to_timecode(107892, timecode.rate(29.97, "1")), "01:00:00;00", "29.97 DF hour")
+    same(timecode.to_timecode(215784, timecode.rate(59.94, "1")), "01:00:00;00", "59.94 DF hour")
+    same(timecode.to_timecode(107892, timecode.rate(29.97, "0")), "00:59:56:12", "29.97 NDF hour of time")
+    same(timecode.to_timecode(86400, timecode.rate(23.976)), "01:00:00:00", "23.976 hour of timecode")
+end
+
+section("clip lengths from templates of another frame rate")
+do
+    local timecode, plan = module("timecode"), nil
+    plan = AutoSubs_require("caption_plan")
+    for _, fps in ipairs({ 23.976, 24, 25, 29.97, 30, 50, 59.94, 60 }) do
+        local rate = timecode.rate(fps)
+        for _, template_fps in ipairs({ 60, 24, 25, 30 }) do
+            local tpl = timecode.rate(template_fps)
+            local exact, honest, longest, longer = true, true, 0, false
+            for duration = 1, 2000 do
+                local end_frame, reached = plan.source_range(duration, rate, tpl)
+                -- What Resolve makes of it.
+                local made = floor(end_frame * rate.num * tpl.den / (rate.den * tpl.num) + 1e-9)
+                if made ~= reached then honest = false end
+                if reached ~= duration then exact = false end
+                if reached > duration and duration >= plan.min_duration(rate, tpl) then longer = true end
+                longest = math.max(longest, duration - reached)
+            end
+            local name = template_fps .. " fps template at " .. fps
+            check(honest, name .. " knows the length Resolve makes")
+            check(not longer, name .. " never runs into the next caption")
+            if template_fps >= fps then check(exact, name .. " reaches every length") end
+            check(longest <= math.ceil(fps / template_fps), name .. " is short by at most a template frame", longest)
         end
-        self.rendering = false
     end
-    project.IsRenderingInProgress = function() return r.rendering end
-    project.GetRenderJobList = function() return r.jobs end
-    project.AddRenderJob = function()
-        return r:add_job({ CustomName = "autosubs-exported-audio-new.wav" }).JobId
+end
+
+section("caption plan")
+do
+    local timecode = module("timecode")
+    local plan = AutoSubs_require("caption_plan")
+    local rate = timecode.rate(24)
+    local function lanes(list, extra)
+        local opts = { rate = rate, start_frame = 1000, end_frame = 1000 + 24 * 60, min_duration = 2 }
+        for k, v in pairs(extra or {}) do opts[k] = v end
+        local segments = transcript(list).segments
+        return plan.plan(segments, opts)
     end
-    project.DeleteRenderJob = function(_, id)
-        r.deletedJobs[#r.deletedJobs + 1] = id
-        for i, j in ipairs(r.jobs) do
-            if (j.JobId or j.Id) == id then table.remove(r.jobs, i) return true end
+    local p = lanes({ { 0, 1 }, { 1, 2 }, { 1.5, 3 } })
+    same(#p.lanes, 1, "captions that touch or overlap a little share a track")
+    same(p.lanes[1].cues[2].duration, 12, "the earlier one ends where the next starts")
+    same(p.shortened, 1, "and that is counted")
+    p = lanes({ { 0, 3 }, { 0, 3 }, { 0.04, 3 } })
+    same(#p.lanes, 3, "captions at the same moment get overflow tracks")
+    p = lanes({ { 0, 1 }, { 2, 1.5 }, { 5, 6, "  " }, { 59, 90 }, { 60, 61 }, { -3, -1 }, { -1, 1.5 }, { 0 / 0, 1 } })
+    local reasons = {}
+    for _, cue in ipairs(p.skipped) do reasons[#reasons + 1] = cue.index .. cue.reason end
+    same(table.concat(reasons, " "), "3empty 5outside 6outside 8times", "captions that can't be placed are named")
+    same(p.lanes[1].cues[#p.lanes[1].cues].duration, 24, "a caption is cut at the end of the timeline")
+    for _, lane in ipairs(p.lanes) do
+        for _, cue in ipairs(lane.cues) do check(cue.start >= 1000, "nothing starts before the timeline", cue.start) end
+    end
+    local merged = plan.single_track(lanes({ { 0, 1, "a" }, { 0, 2, "b" }, { 1, 2, "c" } }))
+    same(#merged, 2, "one track keeps both texts of the same moment")
+    same(merged[1].text, "a\nb", "in one caption")
+end
+
+section("SRT for timecode import")
+do
+    local timecode = module("timecode")
+    local plan = AutoSubs_require("caption_plan")
+    for _, case in ipairs({ { 23.976, "0" }, { 24, "0" }, { 25, "0" }, { 29.97, "1" }, { 29.97, "0" }, { 30, "0" },
+        { 50, "0" }, { 59.94, "1" }, { 60, "0" } }) do
+        local rate = timecode.rate(case[1], case[2])
+        local wrong = 0
+        for frame = 0, 700000, 37 do
+            if floor(plan.srt_ms(frame, rate) / 1000 * rate.num / rate.den) ~= frame then wrong = wrong + 1 end
         end
-        return true
+        same(wrong, 0, case[1] .. " reads back every frame")
     end
-    project.StartRendering = function(_, id)
-        r.startCalls = r.startCalls + 1
-        if r.failStarts > 0 then
-            r.failStarts = r.failStarts - 1
-            return false
+    local text = plan.srt({ { start = 86400, duration = 24, text = "one --> two\r\n\r\nthree" } }, timecode.rate(23.976))
+    same(text, "1\n01:00:03,613 --> 01:00:04,614\none -> two\nthree\n", "times and text can't break the file")
+end
+
+section("fonts")
+do
+    module("timecode")
+    local fonts = AutoSubs_require("font_fallback")
+    local function plan(texts, settings, language)
+        local segments = {}
+        for n, text in ipairs(texts) do segments[n] = { text = text } end
+        return fonts.plan(segments, settings, language, true)
+    end
+    local p = plan({ "Hola, ¿qué tal? ¡Bien!", "Mañana será otro día" }, nil, "es")
+    same(p:settings_for("Hola, ¿qué tal? ¡Bien!"), nil, "Spanish keeps the default font")
+    same(p:swap(), nil, "and nothing is reported")
+    p = plan({ "Привет", "Как дела?" }, { Size = 0.1 }, "ru")
+    local settings = p:settings_for("Привет")
+    same(settings.Font .. "/" .. settings.Style, "Arial/Bold", "Cyrillic gets Arial")
+    same(settings.Size, 0.1, "the rest of the preset stays")
+    same(p:swap().to, "Arial", "the change is reported")
+    p = plan({ "Uno", "Dos", "Tres", "Cuatro", "Cinco", "Seis", "Siete", "Ocho", "Nueve", "Diez", "こんにちは" }, nil, "es")
+    same(p:settings_for("Uno"), nil, "Spanish captions stay as they are")
+    same(p:settings_for("こんにちは").Font, "Hiragino Sans", "the Japanese one changes")
+    same(p:settings_for("こんにちは").Style, "W6", "to a bold weight")
+    p = plan({ "Добрый день" }, { Font = "Comic Test" }, "ru")
+    same(p:settings_for("Добрый день").Font, "Comic Test", "a font the app knows nothing about is the user's choice")
+    p = plan({ "ᠮᠣᠩᠭᠣᠯ", "ស្តី" }, nil, "km")
+    p:settings_for("ស្តី")
+    same(p:swap().missing, true, "a script no installed font has is reported")
+    check(pcall(p.settings_for, p, nil), "a caption without text is not an error")
+end
+mock.uninstall()
+
+-- ---------------------------------------------------------------------------
+-- The server
+-- ---------------------------------------------------------------------------
+
+local function scenarios(sandbox)
+    local mode = sandbox and " (sandbox)" or ""
+    local function scene(name, opts, script)
+        section(name .. mode)
+        opts.sandbox, opts.fonts = sandbox, opts.fonts or FONTS
+        return with_server(opts, script)
+    end
+
+    scene("mailbox", { timeline = { fps = 25, start_frame = 90000 } }, function(app, world)
+        local body, header = app:ask("Ping")
+        same(body.message, "Pong", "a request is answered")
+        same(header.ok, true, "and marked as handled")
+        same(mock.read_file(app.dir .. "/request.json") ~= nil, sandbox == true, "the request file is cleaned up if possible")
+
+        local ack = json.decode((mock.read_file(app.dir .. "/ack.json")))
+        same(ack.id, app.last_id, "the ack names the request")
+
+        -- The same file again, as after a hot reload.
+        local id = app.last_id
+        mock.write_file(app.dir .. "/response.json", "gone\n")
+        app:post("Ping", nil, { id = id })
+        for _ = 1, 20 do coroutine.yield() end
+        same(mock.read_file(app.dir .. "/response.json"), "gone\n", "a request is never run twice")
+
+        id = app:post("Ping", nil, { age = 62, timeout = 60 })
+        same(app:wait_for(id, 30), nil, "a request nobody waits for any more is ignored")
+
+        body, header = app:ask("Ping", nil, { protocol = 7 })
+        same(header.ok, false, "another protocol version is refused")
+        same(body.code, "bridge_protocol", "with its code")
+        body, header = app:ask("Ping", nil, { body = 'os.exit(3) --{"func":"Ping"}' })
+        same(body.code, "bridge_protocol", "a body that isn't JSON is never run")
+        body, header = app:ask("print")
+        same(body.code, "unknown_function", "an unknown function is refused")
+        same(header.ok, false, "as a failure of the bridge")
+        body, header = app:ask("JumpToTime", { seconds = "x" })
+        same(body.code, "handler_failed", "an error in a handler is reported")
+
+        mock.write_file(app.dir .. "/request.json", "{half a mess")
+        for _ = 1, 20 do coroutine.yield() end
+        body = app:ask("Ping")
+        same(body.message, "Pong", "junk in the mailbox doesn't stop it")
+
+        id = app:post("Ping", nil, { bytes = 99999 })
+        same(app:wait_for(id, 30), nil, "a request that didn't arrive whole is not run")
+
+        world.project.name = "Canción \195\177\233"
+        body = app:ask("GetTimelineInfo")
+        same(body.projectName, "Canci\238\131\131\238\130\179n \238\131\131\238\130\177\238\131\169",
+            "bytes of any encoding come back as markers")
+    end)
+
+    scene("long texts", { timeline = { length = 24 * 4000 } }, function(app, world, tl)
+        local list = {}
+        for n = 1, 1500 do list[n] = { n * 2, n * 2 + 1.9, "línea " .. n .. " " .. string.rep("日本語 ", 12) } end
+        local reply = app:ask("AddSubtitles", add_request(list), { step = 32768, timeout = 900 })
+        same(reply.result.placed, 1500, "a transcript far beyond one ReadLine arrives whole")
+        same(#tl.tracks.video[2].items, 1500, "and lands on the timeline")
+        local last = tl.tracks.video[2].items[1500].comp.tools.Template.__inputs.Text
+        same(last, list[1500][3], "with its text intact")
+        local ack = json.decode((mock.read_file(app.dir .. "/ack.json")))
+        check(world.waits > 0 and ack.seq >= 1, "progress was reported", ack.seq)
+    end)
+
+    scene("timeline info", {
+        product = "DaVinci Resolve Studio",
+        timeline = { fps = 29.97, drop = true, start_frame = 107892, length = 3000,
+            audio = { {}, { enabled = false }, {} }, video = { {}, {} }, subtitle = { {} } },
+    }, function(app, world, tl)
+        tl:SetMarkInOut(10, 99)
+        local info = app:ask("GetTimelineInfo")
+        same(info.frameRate.num .. "/" .. info.frameRate.den, "30000/1001", "exact frame rate")
+        same(info.frameRate.dropFrame, true, "drop frame")
+        same(info.startFrame, 107892, "first frame")
+        same(info.endFrame, 110892, "end")
+        same(info.markIn .. "-" .. info.markOut, "107902-107991", "marks as absolute frames")
+        check(math.abs(info.timelineStart - 3599.9964) < 0.0001, "start in seconds", info.timelineStart)
+        same(info.inputTracks[2].enabled, false, "which audio tracks are on")
+        same(#info.inputTracks, 3, "audio tracks")
+        same(#info.outputTracks, 3, "video tracks and the new one")
+        same(info.outputTracks[1].value, "0", "new track first")
+        same(#info.subtitleTracks, 1, "subtitle tracks")
+        same(info.resolveVersion, "21.0.4.5", "version")
+        same(info.isStudio, true, "edition")
+        tl:ClearMarkInOut()
+        info = app:ask("GetTimelineInfo")
+        same(info.markIn, nil, "no In point")
+        world.timeline = nil
+        info = app:ask("GetTimelineInfo")
+        same(info.code, "no_timeline", "no timeline")
+        same(info.timelineId, "", "and no id")
+        same(app:ask("ExportAudio", { inputTracks = { "1" }, outputDir = app.out }).code, "no_timeline", "nothing to export")
+        same(app:ask("AddSubtitles", add_request({ { 0, 1 } })).result.code, "no_timeline", "nowhere to add")
+    end)
+
+    -- -----------------------------------------------------------------------
+    -- Adding captions
+    -- -----------------------------------------------------------------------
+
+    for _, case in ipairs({
+        { 23.976, false, 86400 }, { 23.976, false, 0 }, { 24, false, 86400 }, { 25, false, 0 }, { 25, false, 90000 },
+        { 29.97, true, 107892 }, { 29.97, false, 108000 }, { 30, false, 108000 }, { 50, false, 0 },
+        { 59.94, true, 215784 }, { 59.94, false, 0 }, { 60, false, 216000 },
+    }) do
+        local fps, drop, start = case[1], case[2], case[3]
+        scene(format("Text+ at %s%s from frame %d", fps, drop and " DF" or "", start), {
+            timeline = { fps = fps, drop = drop, start_frame = start, length = floor(fps * 7300) },
+        }, function(app, _, tl)
+            local before = mock.snapshot(tl)
+            local list = { { 0, 1 }, { 1, 2.5 }, { 2.52, 3.36 }, { 61.123, 65.9 }, { 7199.5, 7201.25 } }
+            for _, template in ipairs({ "AutoSubs Caption", "Basic Template" }) do
+                local reply = app:ask("AddSubtitles", add_request(list, { templateName = template })).result
+                same(reply.ok, true, "added")
+                same(reply.placed, 5, "all of them")
+                same(reply.adjusted, 0, "with their exact length")
+                local track = tl.tracks.video[reply.trackIndex]
+                for n, cue in ipairs(list) do
+                    local num, den = floor(fps + 0.5) * (fps % 1 ~= 0 and 1000 or 1), fps % 1 ~= 0 and 1001 or 1
+                    local first = start + floor(cue[1] * num / den + 0.5)
+                    local stop = start + floor(cue[2] * num / den + 0.5)
+                    same(track.items[n].start .. "+" .. track.items[n].duration, first .. "+" .. (stop - first),
+                        template .. " caption " .. n)
+                end
+                tl:DeleteTrack("video", reply.trackIndex)
+            end
+            tl.timecode = "00:00:00:00"
+            same(mock.snapshot(tl), before, "the rest of the timeline is as it was")
+        end)
+    end
+
+    scene("a track of its own", { timeline = { video = { {}, { enabled = false }, { lock = true } } } },
+        function(app, _, tl)
+            mock.occupy(tl, "video", 1, 0, 2000)
+            mock.occupy(tl, "video", 3, 0, 48)
+            local before = mock.snapshot(tl)
+            local request = add_request({ { 0, 1, "Hola" }, { 2, 3 } }, { trackIndex = "1", conflictMode = "replace" })
+            local reply = app:ask("AddSubtitles", request)
+            same(reply.message, "Job completed", "the reply keeps its old shape")
+            same(reply.result.trackIndex, 4, "captions go above everything else")
+            same(reply.result.trackName, "AutoSubs", "on a named track")
+            same(spans(tl.tracks.video[4]), "0+24 48+24", "at their frames")
+            local comp = tl.tracks.video[4].items[1].comp
+            same(comp.tools.Template.__inputs.Text, "Hola", "with their text")
+            same(comp.tools.AutoSubs.__data.AutoSubsTranscriptId, "tx-1", "and tagged for restyling")
+            reply = app:ask("AddSubtitles", request).result
+            same(reply.trackIndex, 5, "a second time adds another track")
+            same(reply.trackName, "AutoSubs 2", "with another name")
+            tl:DeleteTrack("video", 5)
+            tl:DeleteTrack("video", 4)
+            tl.timecode = "00:00:00:00"
+            same(mock.snapshot(tl), before, "the user's tracks are untouched")
+            same(app:ask("CheckTrackConflicts", request).hasConflicts, false, "there is never a conflict")
+        end)
+
+    scene("captions that overlap or fall outside", { timeline = { length = 24 * 10 } }, function(app, _, tl)
+        local reply = app:ask("AddSubtitles", add_request({
+            { 0, 1 }, { 0.5, 2 }, { 3, 6 }, { 3, 6 }, { 7, 8, "" }, { 9.5, 14 }, { 11, 12 },
+        })).result
+        same(reply.ok, true, "the others are added")
+        same(#reply.tracks, 2, "two tracks for two at once")
+        same(spans(tl.tracks.video[2]), "0+12 12+36 72+72 228+12", "no overlap, nothing past the end")
+        same(spans(tl.tracks.video[3]), "72+72", "the other one of the pair")
+        same(reply.shortened, 1, "shortened are counted")
+        same(#reply.skippedCaptions, 2, "left out are listed")
+        same(reply.failed .. "/" .. reply.total, "2/7", "for the app's warning")
+        same(tl:GetEndFrame(), 240, "the timeline is no longer than before")
+        reply = app:ask("AddSubtitles", add_request({ { 20, 21 } })).result
+        same(reply.code, "insert_failed", "nothing to add is an error")
+        same(#tl.tracks.video, 3, "without leaving a track")
+    end)
+
+    scene("speakers with their own track", { timeline = {} }, function(app, _, tl)
+        local reply = app:ask("AddSubtitles", add_request({
+            { 0, 1, speaker = "1" }, { 1, 2, speaker = "2" }, { 2, 3, speaker = "3" }, { 3, 4, speaker = "1" }, { 4, 5 },
+        }, nil, { speakers = {
+            { name = "Ana", track = "2" }, { name = "Luis", track = "0", color = "#ff0000", style = "Fill" }, { name = "Eva", track = "2" },
+        } })).result
+        same(#reply.tracks, 3, "grouped by the number chosen")
+        same(reply.tracks[1].name, "AutoSubs - Ana", "named after the speaker")
+        same(spans(tl.tracks.video[2]), "0+24 48+24 72+24", "speakers with the same number share")
+        same(spans(tl.tracks.video[3]), "24+24", "a new track of their own")
+        same(tl.tracks.video[3].items[1].comp.tools.AutoSubs.__inputs.FillColorRed, 1, "with their colour")
+        same(spans(tl.tracks.video[4]), "96+24", "no speaker, no name")
+    end)
+
+    scene("a dropped clip is tried again", { timeline = {}, world = { drop_append = function(n) return n == 2 end } },
+        function(app, _, tl)
+            local reply = app:ask("AddSubtitles", add_request({ { 0, 1 }, { 1, 2 }, { 2, 3 } })).result
+            same(reply.placed, 3, "all captions end up there")
+            same(#tl.tracks.video[2].items, 3, "once each")
+        end)
+
+    -- Every failure must leave the timeline as it was.
+    local function untouched(name, opts, prepare, code)
+        opts.timeline = opts.timeline or { video = { {}, {} } }
+        scene(name, opts, function(app, world, tl)
+            mock.occupy(tl, "video", 2, 0, 480)
+            local before = mock.snapshot(tl)
+            prepare(app, world, tl)
+            local request = add_request({ { 0, 1 }, { 1, 2 }, { 2, 3 }, { 3, 4 } }, { templateName = opts.template })
+            local id = app:post("AddSubtitles", request)
+            world.running_id = id
+            local reply = app:wait_for(id).result
+            same(reply.ok, nil, "is not reported as done")
+            same(reply.code, code, "code")
+            check(type(reply.error) == "string" and reply.error ~= "", "says what happened", reply.error)
+            same(reply.placed, 0, "nothing placed")
+            same(mock.snapshot(tl), before, "the timeline is as it was")
+            return reply
+        end)
+    end
+    untouched("clips that never appear", { world = { drop_append = function(n) return n % 4 == 3 or n > 4 end } },
+        function() end, "insert_mismatch")
+    untouched("clips on another frame", { world = { append_shift = 1 } }, function() end, "insert_mismatch")
+    untouched("a locked timeline", { timeline = { locked = true, video = { {}, {} } } }, function() end, "locked_timeline")
+    untouched("a template without text", {
+        template = "Broken",
+    }, function(_, world)
+        table.insert(world.pool.root.clips, mock.template({ name = "Broken", fps = 60, no_text_tool = true }))
+    end, "insert_failed")
+    untouched("cancelled half way", {}, function(app, world)
+        world.before_append = function()
+            mock.write_file(app.dir .. "/cancel-" .. world.running_id, "\n")
         end
-        -- Silent start: Resolve claims success but the job never leaves Ready.
-        if r.silentStarts > 0 then
-            r.silentStarts = r.silentStarts - 1
-            return true
-        end
-        local j = r:find_job(id)
-        if j then j.rendering = true end
-        r.rendering = true
-        return true
+    end, "insert_cancelled")
+    untouched("another timeline opened half way", {}, function(_, world, tl)
+        local other = mock.new_timeline(world, { name = "Other" })
+        table.insert(world.timelines, other)
+        world.before_append = function() world.timeline = other end
+        world.other = other
+        world.main = tl
+    end, "timeline_changed")
+
+    -- -----------------------------------------------------------------------
+    -- Native subtitles
+    -- -----------------------------------------------------------------------
+
+    scene("native subtitles", {
+        timeline = { fps = 29.97, drop = true, start_frame = 107892, length = 30 * 100, subtitle = { {} } },
+    }, function(app, world, tl)
+        mock.occupy(tl, "subtitle", 1, 107892, 108000, "mine")
+        local before = mock.snapshot(tl)
+        local list = { { 0, 1.5, "Uno" }, { 1.5, 3, "Dos --> tres" }, { 60.02, 63, "Fin" }, { 60.02, 62, "Y" }, { 400, 401 } }
+        local reply = app:ask("AddSubtitles", add_request(list, { mode = "native", srtDir = app.out })).result
+        same(reply.ok, true, "prepared")
+        same(reply.awaitingUser, true, "and waiting for the user")
+        same(reply.trackIndex, 2, "on a new track")
+        same(tl.tracks.subtitle[2].enabled, true, "that is on, as Resolve inserts into the highest one that is")
+        same(world.pool.selected.name, reply.clipName, "the clip is selected")
+        same(world.pool.current.name, "AutoSubs", "and its bin open")
+        same(#reply.skippedCaptions, 1, "captions past the end are listed")
+        same(world.pool.appends, 0, "nothing was appended")
+
+        local result = app:ask("CheckNativeSubtitles", { trackIndex = reply.trackIndex, cues = reply.cues })
+        same(result.code, "native_waiting", "not inserted yet")
+        check(mock.insert_selected_srt(world), "the user inserts them")
+        result = app:ask("CheckNativeSubtitles", {})
+        same(result.ok, true, "found where they belong")
+        same(result.placed .. "/" .. result.requested, "3/3", "all of them")
+        same(spans(tl.tracks.subtitle[1]), "107892+108", "the user's subtitles are still there")
+
+        table.remove(tl.tracks.subtitle[2].items, 1)
+        tl.tracks.subtitle[2].items[1].start = tl.tracks.subtitle[2].items[1].start + 2
+        result = app:ask("CheckNativeSubtitles", { trackIndex = reply.trackIndex, cues = reply.cues })
+        same(result.ok, false, "a wrong result is noticed")
+        same(result.code, "insert_mismatch", "code")
+        same(#result.mismatches, 2, "each difference listed")
+
+        same(app:ask("CancelNativeSubtitles").rolledBack, true, "undone")
+        same(mock.snapshot(tl), before, "the timeline is as it was")
+        same(#world.pool.current.clips, 0, "and the clip is gone")
+        same(app:ask("CheckNativeSubtitles", {}).code, "native_waiting", "nothing waits any more")
+    end)
+
+    scene("a native import that fails", { timeline = {}, world = { import_media_fails = true } }, function(app, _, tl)
+        local before = mock.snapshot(tl)
+        local reply = app:ask("AddSubtitles", add_request({ { 0, 1 } }, { mode = "native", srtDir = app.out })).result
+        same(reply.code, "insert_failed", "is reported")
+        same(mock.snapshot(tl), before, "and leaves nothing")
+    end)
+
+    -- -----------------------------------------------------------------------
+    -- Exporting audio
+    -- -----------------------------------------------------------------------
+
+    local function export_timeline(extra)
+        local opts = { fps = 23.976, start_frame = 86400, length = 24 * 600, timecode = "01:00:12:05",
+            audio = { {}, { enabled = false }, {} } }
+        for k, v in pairs(extra or {}) do opts[k] = v end
+        return opts
     end
-    project.StopRendering = function()
-        r.rendering = false
-        return true
+    local function fill(tl)
+        mock.occupy(tl, "audio", 1, 86400 + 48, 86400 + 480)
+        mock.occupy(tl, "audio", 2, 86400 + 240, 86400 + 960)
+        mock.occupy(tl, "audio", 3, 86400, 86400 + 2400)
+        tl:SetMarkInOut(24, 100, "video")
     end
-    project.GetRenderJobStatus = function(_, id)
-        local j = r:find_job(id)
-        if not j then return nil end
-        if j.live then j.pct = (j.pct or 0) + 1 end -- progress ticks each read
-        return {
-            JobStatus = j.rendering and "Rendering" or (j.status or "Ready"),
-            CompletionPercentage = j.pct or 0,
-            Error = j.err,
-        }
+    local function deliver_state(world)
+        local r = world.render
+        return table.concat({ r.format, r.codec, r.mode, tostring(r.settings.TargetDir), tostring(r.settings.CustomName),
+            #r.jobs, #r.presets, world.page }, " ")
     end
-    project.SaveAsNewRenderPreset = function(_, name)
-        if not r.savePreset then return false end
-        r.presets[name] = true
-        r.savedPresets[#r.savedPresets + 1] = name
-        return true
+
+    for _, page in ipairs({ "edit", "deliver", "fairlight" }) do
+        scene("export from the " .. page .. " page", { page = page, timeline = export_timeline() },
+            function(app, world, tl)
+                fill(tl)
+                local before, deliver = mock.snapshot(tl), deliver_state(world)
+                local job
+                world.render.speed = 10
+                local done, started = app:export({ inputTracks = { "1", "2" }, outputDir = app.out, exportRange = "entire" })
+                same(started.started, true, "starts")
+                same(started.pid ~= nil, true, "with its id")
+                same(done.completed, true, "ends")
+                same(done.restored, true, "and says everything is back")
+                same(mock.snapshot(tl), before, "tracks, marks and playhead are back")
+                same(deliver_state(world), deliver, "Deliver and the page are back")
+                local audio = done.audioInfo
+                same(audio.markIn .. "-" .. audio.markOut, (86400 + 48) .. "-" .. (86400 + 959), "from the first clip to the last")
+                check(math.abs(audio.offset - 48 * 1001 / 24000) < 1e-9, "exact offset", audio.offset)
+                check(math.abs(audio.duration - 912 * 1001 / 24000) < 1e-9, "exact length", audio.duration)
+                check(mock.read_file(audio.path) ~= nil, "the file is there", audio.path)
+                same(world.exported_tracks, "1 2", "only the chosen tracks were on, even one that was off")
+                same(world.exported_video, false, "audio only")
+                same(app:ask("GetExportProgress").completed, true, "asking again gives the same answer")
+            end)
     end
-    project.LoadRenderPreset = function(_, name)
-        if name == "Audio Only" then return r.audioOnly end
-        r.loadedPresets[#r.loadedPresets + 1] = name
-        return r.presets[name] == true
+
+    scene("export the In to Out range", { timeline = export_timeline() }, function(app, _, tl)
+        fill(tl)
+        tl:SetMarkInOut(100, 299)
+        local before = mock.snapshot(tl)
+        local done = app:export({ inputTracks = { "3" }, outputDir = app.out, exportRange = "inout" })
+        same(done.audioInfo.markIn .. "-" .. done.audioInfo.markOut, "86500-86699", "the Out frame is included")
+        same(done.audioInfo.wholeTimeline, false, "not the whole timeline")
+        same(mock.snapshot(tl), before, "the marks are back")
+        tl:SetMarkInOut(9000, 9100)
+        same(app:export({ inputTracks = { "1" }, outputDir = app.out, exportRange = "inout" }).code, "no_audio_track",
+            "a range without clips is refused")
+        same(app:ask("ExportAudio", { inputTracks = { "9" }, outputDir = app.out }).code, "no_audio_track",
+            "so is a track that isn't there")
+        same(app:ask("ExportAudio", { inputTracks = {}, outputDir = app.out }).code, "no_audio_track", "and no track at all")
+    end)
+
+    local function export_fails(name, world_opts, code, prepare, timeline)
+        scene(name, { page = "fusion", world = world_opts, timeline = export_timeline(timeline) },
+            function(app, world, tl)
+                fill(tl)
+                if prepare then prepare(app, world, tl) end
+                local before, deliver = mock.snapshot(tl), deliver_state(world)
+                local result = app:export({ inputTracks = { "1" }, outputDir = app.out, exportRange = "entire" })
+                same(result.error, true, "is an error")
+                same(result.code, code, "code")
+                check(result.message ~= "" and result.detail ~= "", "with an explanation", result.detail)
+                same(mock.snapshot(tl), before, "tracks, marks and playhead are back")
+                same(deliver_state(world), deliver, "Deliver and the page are back")
+            end)
     end
-    project.DeleteRenderPreset = function(_, name)
-        r.deletedPresets[#r.deletedPresets + 1] = name
-        r.presets[name] = nil
-        return true
+    export_fails("a render that fails", { render_error = "No queda espacio en el disco" }, "render_failed")
+    export_fails("a render without a file", { no_output = true }, "render_failed")
+    export_fails("a render that never starts", { silent_starts = 9 }, "render_failed")
+    export_fails("a render Resolve refuses", { start_refusals = 9 }, "render_failed")
+    export_fails("a job Resolve refuses", { job_refused = true }, "render_failed")
+    export_fails("settings Resolve refuses", { settings_refused = true }, "render_failed")
+    export_fails("no WAV preset", {}, "render_failed", function(_, world) world.render.presets = { "H.264 Master" } end)
+    export_fails("a track that won't turn off", {}, "track_toggle_failed", nil,
+        { audio = { {}, { enabled = false }, { stuck = true } } })
+    export_fails("Resolve busy with another render", {}, "render_busy", function(_, world)
+        world.render.jobs = { { JobId = "x", TargetDir = "/tmp", OutputFilename = "film.mov", pct = 1 } }
+        world.render.running, world.render.speed = "x", 0
+    end)
+
+    scene("export with a different WAV preset", { world = { other_wav_preset = "Mi WAV" }, timeline = export_timeline() },
+        function(app, world, tl)
+            fill(tl)
+            world.render.presets = { "H.264 Master", "Mi WAV" }
+            same(app:export({ inputTracks = { "1" }, outputDir = app.out }).completed, true, "works")
+        end)
+
+    scene("export without a backup preset", { world = { no_backup_preset = true }, timeline = export_timeline() },
+        function(app, world, tl)
+            fill(tl)
+            local before = mock.snapshot(tl)
+            local done = app:export({ inputTracks = { "1" }, outputDir = app.out })
+            same(done.completed, true, "works")
+            same(done.restored, false, "and says what may not be back")
+            same(world.render.format .. "/" .. world.render.codec, "mov/ProRes422HQ", "the format is")
+            same(world.render.settings.ExportVideo, true, "video is on again")
+            same(mock.snapshot(tl), before, "the timeline is too")
+        end)
+
+    scene("leftovers of an export that crashed", { timeline = export_timeline() }, function(app, world, tl)
+        fill(tl)
+        table.insert(world.render.presets, "AutoSubs-Backup-20260101-1")
+        world.render.jobs = { { JobId = "old", TargetDir = "/tmp", OutputFilename = "autosubs-exported-audio-1.wav", pct = 0 } }
+        world.render.running, world.render.speed = "old", 0
+        local started = app:ask("ExportAudio", { inputTracks = { "1" }, outputDir = app.out })
+        same(started.started, true, "don't block the next one")
+        same(#world.render.jobs, 1, "the old job is gone")
+        world.render.speed = 100
+        while app:ask("GetExportProgress").active do coroutine.yield() end
+        same(#world.render.presets, 2, "the old preset is gone")
+    end)
+
+    scene("cancel an export", { page = "color", timeline = export_timeline() }, function(app, world, tl)
+        fill(tl)
+        world.render.speed = 1
+        local before, deliver = mock.snapshot(tl), deliver_state(world)
+        app:ask("ExportAudio", { inputTracks = { "1" }, outputDir = app.out })
+        same(app:ask("ExportAudio", { inputTracks = { "1" }, outputDir = app.out }).code, "render_busy", "one at a time")
+        same(app:ask("AddSubtitles", add_request({ { 0, 1 } })).result.code, "render_busy", "and nothing else meanwhile")
+        local info = app:ask("GetTimelineInfo")
+        same(info.inputTracks[3].enabled, true, "the app still sees the user's tracks")
+        same(info.markIn, 86400 + 24, "and marks")
+        local result = app:ask("CancelExport")
+        same(result.success, true, "cancelled")
+        same(result.code, "render_cancelled", "code")
+        check(type(result.path) == "string", "with the partial file to delete", result.path)
+        same(mock.snapshot(tl), before, "tracks, marks and playhead are back")
+        same(deliver_state(world), deliver, "Deliver and the page are back")
+        same(app:ask("CancelExport").success, false, "there is nothing left to cancel")
+        same(app:ask("GetExportProgress").cancelled, true, "and it stays cancelled")
+    end)
+
+    do
+        local before
+        local world = scene("the app leaves in the middle of an export", { timeline = export_timeline() },
+            function(app, world, tl)
+                fill(tl)
+                before = mock.snapshot(tl)
+                world.render.speed = 1
+                app:ask("ExportAudio", { inputTracks = { "1" }, outputDir = app.out })
+                check(mock.snapshot(tl) ~= before, "the export changed the timeline")
+            end)
+        same(mock.snapshot(world.timeline), before, "the timeline is given back")
+        same(#world.render.jobs, 0, "and the queue is empty")
     end
-    project.SetRenderSettings = function(_, s) r.renderSettings = s; return true end
-    project.GetCurrentRenderFormatAndCodec = function()
-        return { format = "quicktime", codec = "h264" }
+
+    do
+        -- Resolve or the script died: only the state file is left.
+        local mailbox_dir, before
+        local world = scene("the script dies in the middle of an export", { timeline = export_timeline() },
+            function(app, world, tl)
+                fill(tl)
+                before = mock.snapshot(tl)
+                world.render.speed = 1
+                mailbox_dir = app.dir
+                app:ask("ExportAudio", { inputTracks = { "1" }, outputDir = app.out })
+                world.state_file = mock.read_file(app.dir .. "/export-state.json")
+                world.changed = { tl.tracks.audio[2].enabled, tl.tracks.audio[3].enabled }
+            end)
+        local tl = world.timeline
+        mock.write_file(mailbox_dir .. "/export-state.json", world.state_file)
+        tl.tracks.audio[3].enabled = false
+        tl:SetMarkInOut(48, 479)
+        scene("and starts again", { mailbox = mailbox_dir, timeline = {}, world = {} }, function(app, next_world)
+            next_world.project.id = world.project.id
+            next_world.timeline, next_world.timelines = tl, { tl }
+            tl.world = next_world
+            app:ask("GetTimelineInfo")
+            same(mock.snapshot(tl), before, "the tracks and marks come back")
+            local left = mock.read_file(app.dir .. "/export-state.json")
+            check(left == nil or left == "{}\n", "only once", left)
+        end)
     end
-    project.SetCurrentRenderFormatAndCodec = function(_, f, c)
-        r.fmt = tostring(f) .. ":" .. tostring(c)
-        return true
+
+    -- -----------------------------------------------------------------------
+    -- Templates, previews, restyling
+    -- -----------------------------------------------------------------------
+
+    scene("templates", { timeline = {} }, function(app, world)
+        local root_bin = world.pool.root
+        local own = world.pool:AddSubFolder(root_bin, "AutoSubs")
+        local old = mock.template({ name = "AutoSubs Caption 2025-01-01", fps = 24, animated = true })
+        local mine = mock.template({ name = "Basic Template", fps = 24 })
+        own.clips = { old, mine, mock.template({ name = "My title", fps = 25 }), mock.template({ name = "My title", fps = 25 }) }
+        local names = {}
+        for _, t in ipairs(app:ask("GetTemplates", { force = true })) do names[#names + 1] = t.value end
+        same(table.concat(names, ", "), "AutoSubs Caption, Basic Template, My title", "listed once each")
+        same(#root_bin.folders, 1, "the imported bin was merged")
+        local clips = {}
+        for _, clip in ipairs(own.clips) do clips[#clips + 1] = clip.name .. "@" .. clip.fps end
+        table.sort(clips)
+        same(table.concat(clips, ", "), "AutoSubs Caption " .. mock.TEMPLATE_VERSION
+            .. "@60, Basic Template@24, My title@25, My title@25", "the old version is replaced, the user's own stay")
+        same(#world.pool.imports, 1, "imported once")
+        local reply = app:ask("AddSubtitles", add_request({ { 0, 1 }, { 1, 2 } }, { templateName = "Not there" })).result
+        same(reply.templateName, "AutoSubs Caption " .. mock.TEMPLATE_VERSION, "a missing template falls back, and says so")
+    end)
+
+    scene("an old template at 60 fps", { timeline = { fps = 60 }, world = { bundle_fps = 24 } }, function(app, _, tl)
+        local reply = app:ask("AddSubtitles", add_request({ { 0, 1.0167 }, { 1.0167, 2 } })).result
+        same(reply.ok, true, "works")
+        same(reply.adjusted, 2, "and says lengths were rounded down")
+        same(spans(tl.tracks.video[2]), "0+60 61+57", "without overlaps")
+    end)
+
+    for _, page in ipairs({ "edit", "deliver" }) do
+        scene("preview from the " .. page .. " page", {
+            page = page, timeline = { video = { {}, { enabled = false } }, subtitle = { {} }, timecode = "00:00:03:00" },
+        }, function(app, world, tl)
+            mock.occupy(tl, "video", 1, 0, 480)
+            local before = mock.snapshot(tl)
+            local result = app:ask("GeneratePreview", { templateName = "Basic Template", exportDir = app.out,
+                presetSettings = {}, language = "ja" })
+            check(result.path and mock.read_file(result.path), "an image is made", result.detail)
+            check(world.still.tracks:find("video1:Video 1:false", 1, true), "without the footage")
+            check(world.still.tracks:find("subtitle1:Subtítulo 1:false", 1, true), "or other subtitles")
+            same(mock.snapshot(tl), before, "the timeline is as it was")
+            same(world.page, page, "and so is the page")
+        end)
     end
-    project.GetCurrentRenderMode = function() return 0 end
-    project.SetCurrentRenderMode = function(_, m) r.mode = m; return true end
-    return r
+
+    scene("preset editing", { timeline = { video = { {} }, timecode = "00:00:03:00" } }, function(app, _, tl)
+        local before = mock.snapshot(tl)
+        same(app:ask("OpenPresetEdit", { initialSettings = { Font = "Arial" } }).ok, true, "opens")
+        same(#tl.tracks.video, 2, "on a temporary track")
+        local saved = app:ask("SavePresetEdit", { exportDir = app.out })
+        same(saved.settings.Font, "Arial", "reads the settings back")
+        check(saved.previewPath, "with a thumbnail", saved.previewError)
+        same(mock.snapshot(tl), before, "the timeline is as it was")
+        app:ask("OpenPresetEdit", {})
+        same(app:ask("CancelPresetEdit").ok, true, "cancels")
+        same(mock.snapshot(tl), before, "also without saving")
+    end)
+
+    scene("restyle", { timeline = {} }, function(app, _, tl)
+        local doc = { language = "es" }
+        local list = {}
+        for n = 1, 12 do list[n] = { n, n + 0.9, "frase " .. n } end
+        list[13] = { 13, 14, "Привет" }
+        app:ask("AddSubtitles", add_request(list, { presetSettings = { Size = 0.05 } }, doc))
+        local items = tl.tracks.video[2].items
+        same(items[13].comp.tools.AutoSubs.__inputs.Font, "Arial", "the Russian caption got a font that has it")
+        same(items[1].comp.tools.AutoSubs.__inputs.Font, "Arial Rounded MT Bold", "the others didn't")
+        local result = app:ask("BatchApplyStyle", { subtitleData = transcript(list, doc), presetSettings = { Size = 0.09 } })
+        same(result.matched .. "/" .. result.updated, "13/13", "found by their tags")
+        same(items[1].comp.tools.AutoSubs.__inputs.Size, 0.09, "restyled")
+        same(result.fontSwap and result.fontSwap.captions, 1, "the font rule still holds")
+    end)
 end
 
-local function run_export(name, r)
-    tl = make_timeline({ trackCount = 1 })
-    -- an audio clip covering the range so get_clip_boundaries finds content
-    tl.tracks[1].items[1] = { handle = make_item(0, 24 * 60, nil) }
-    mp = make_media_pool(tl, {})
-    wire_project(tl, mp)
-    print("\n=== " .. name .. " ===")
-    return ExportAudio({
-        func = "ExportAudio",
-        outputDir = "/tmp/luatest/out",
-        inputTracks = { 1 },
-        exportRange = "entire",
-    }), r
-end
-
-local function has_value(list, v)
-    for _, x in ipairs(list) do if x == v then return true end end
-    return false
-end
-
--- E1: happy path — job starts, completes, job + backup preset are cleaned up.
-do
-    local r = wire_render()
-    local res = run_export("export completes and restores render state", r)
-    check(res and res.started == true, "export started", tostring(res and res.error))
-    local pid = res and res.pid
-    check(pid ~= nil, "job id reported", tostring(pid))
-    r:finish_job(pid)
-    local prog = GetExportProgress()
-    check(prog and prog.completed == true, "progress reports completion", tostring(prog and prog.error))
-    check(has_value(r.deletedJobs, pid), "render job deleted after completion")
-    check(#r.savedPresets == 1, "user settings backed up to a temp preset")
-    check(has_value(r.loadedPresets, r.savedPresets[1]), "backup preset restored")
-    check(has_value(r.deletedPresets, r.savedPresets[1]), "backup preset deleted")
-end
-
--- E2: idle queue — a leftover AutoSubs job is swept before the new export.
-do
-    local r = wire_render()
-    r:add_job({ JobId = "stale-1", OutputFilename = "autosubs-exported-audio-old.wav" })
-    local res = run_export("stale queue entry swept when idle", r)
-    check(res and res.started == true, "export started", tostring(res and res.error))
-    check(has_value(r.deletedJobs, "stale-1"), "stale job deleted")
-end
-
--- E3: busy queue — an AutoSubs render still making progress must survive the
--- sweep, and the new export reports busy instead of stealing the renderer.
-do
-    local r = wire_render()
-    r:add_job({ JobId = "live-1", OutputFilename = "autosubs-exported-audio-live.wav", live = true })
-    r.rendering = true -- Resolve is mid-render
-    local res = run_export("live render is not deleted; export reports busy", r)
-    check(res and res.error == true, "busy error returned", tostring(res and res.started))
-    check(not has_value(r.deletedJobs, "live-1"), "live job kept")
-    check(r:find_job("live-1") ~= nil, "live job still queued")
-end
-
--- E3b: busy queue — a stalled leftover AutoSubs job IS swept, then the export
--- can start once Resolve notices the queue is empty.
-do
-    local r = wire_render()
-    r:add_job({ JobId = "zombie-1", OutputFilename = "autosubs-exported-audio-zombie.wav" })
-    r.rendering = true -- Resolve still reports busy because of the zombie
-    -- deleting the zombie clears IsRenderingInProgress on the next check
-    local orig_delete = project.DeleteRenderJob
-    project.DeleteRenderJob = function(p, id)
-        local out = orig_delete(p, id)
-        r.rendering = false
-        return out
-    end
-    local res = run_export("stalled job swept while busy; export proceeds", r)
-    check(res and res.started == true, "export started after sweep", tostring(res and res.error))
-    check(has_value(r.deletedJobs, "zombie-1"), "stalled job deleted")
-end
-
--- E4: job stays 'Ready' after start — one restart attempt, then completes.
-do
-    local r = wire_render({ silentStarts = 1 })
-    local res = run_export("stuck Ready job gets one restart", r)
-    check(res and res.started == true, "export started", tostring(res and res.error))
-    local pid = res and res.pid
-    -- First poll: job never left Ready at 0% -> restart fires.
-    local prog = GetExportProgress()
-    check(prog and prog.active == true, "still active after restart", tostring(prog and prog.error))
-    check(r.startCalls == 2, "StartRendering retried once", "calls=" .. r.startCalls)
-    r:finish_job(pid)
-    prog = GetExportProgress()
-    check(prog and prog.completed == true, "completes after restart")
-end
-
--- E4b: a job that failed with a real error at 0% is NOT restarted.
-do
-    local r = wire_render()
-    local res = run_export("failed job is not restarted", r)
-    local pid = res and res.pid
-    r:finish_job(pid, "disk full")
-    local prog = GetExportProgress()
-    check(prog and prog.error == true, "error surfaced", tostring(prog and prog.completed))
-    check(r.startCalls == 1, "no restart for a real failure", "calls=" .. r.startCalls)
-end
-
--- E5: StartRendering refuses twice — the start-failure path must still clean
--- the job and restore the user's render settings.
-do
-    local r = wire_render({ failStarts = 2 })
-    local res = run_export("double start failure cleans up", r)
-    check(res and res.error == true, "error returned", tostring(res and res.started))
-    check(r.startCalls == 2, "StartRendering tried twice", "calls=" .. r.startCalls)
-    check(#r.deletedJobs >= 1, "abandoned job deleted")
-    check(has_value(r.loadedPresets, r.savedPresets[1] or ""), "user settings restored")
-    check(has_value(r.deletedPresets, r.savedPresets[1] or ""), "backup preset deleted")
-end
-
--- E6: cancel mid-export deletes the job and restores settings.
-do
-    local r = wire_render()
-    local res = run_export("cancel cleans up", r)
-    check(res and res.started == true, "export started", tostring(res and res.error))
-    local pid = res and res.pid
-    local cancel = CancelExport()
-    check(cancel and cancel.success == true, "cancel succeeded", tostring(cancel and cancel.message))
-    check(has_value(r.deletedJobs, pid), "job deleted on cancel")
-    check(has_value(r.deletedPresets, r.savedPresets[1] or ""), "backup preset deleted")
-end
-
--- E7: no 'Audio Only' preset and no temp-preset support — falls back to
--- format/codec restore plus a render-settings reset, still completes.
-do
-    local r = wire_render({ audioOnly = false, savePreset = false })
-    local res = run_export("fallback restore without presets", r)
-    check(res and res.started == true, "export started", tostring(res and res.error))
-    r:finish_job(res and res.pid)
-    local prog = GetExportProgress()
-    check(prog and prog.completed == true, "completes", tostring(prog and prog.error))
-    check(r.fmt == "quicktime:h264", "format/codec restored", tostring(r.fmt))
-    check(r.mode == 0, "render mode restored", tostring(r.mode))
-end
+scenarios(false)
+scenarios(true)
 
 -- W1: Moving a word marker before the preceding word's stored end survives
 -- marker application and timing normalization, with and without lead-in.
@@ -747,5 +952,6 @@ do
     check_marker_move(2, 50, 38, "marker move with lead-in")
 end
 
-print(string.format("\n%d passed, %d failed", PASS, FAIL))
+os.execute('rm -rf "' .. root .. '"')
+print(format("\n%d passed, %d failed", PASS, FAIL))
 os.exit(FAIL == 0 and 0 or 1)

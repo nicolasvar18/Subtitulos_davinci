@@ -55,6 +55,21 @@ local function utf8len(s)
     return count
 end
 
+-- loadstring is gone from newer Lua versions, load takes a string there.
+local load_text = rawget(_G, "loadstring") or load
+
+--- Read an input that holds its own value. nil when another tool or an
+--- expression drives it: GetInput on one of those can freeze Resolve for good
+--- (measured with the macro's StyledText, which follows its word animation).
+function caption_style.read_plain(tool, name)
+    local input = tool[name]
+    if not input then return nil end
+    local source, expression = input:GetConnectedOutput(), input:GetExpression()
+    if source or expression then return nil end
+    local value = tool:GetInput(name)
+    return value
+end
+
 --- Convert a hex colour to Resolve's 0-1 range. Returns nil if unparseable.
 function caption_style.hex_to_rgb(hex)
     local r, g, b = hex:match("^#?(%x%x)(%x%x)(%x%x)$")
@@ -109,7 +124,7 @@ function caption_style.read(tool)
     if not getter or getter == "" then
         error("Caption macro is missing its GetInputValues helper")
     end
-    return loadstring(getter)()(tool)
+    return load_text(getter)()(tool)
 end
 
 --- Write input values through the macro's own SetInputValues helper.
@@ -119,7 +134,7 @@ function caption_style.write(comp, tool, settings)
     if not setter or setter == "" then
         error("Caption macro is missing its SetInputValues helper")
     end
-    loadstring(setter)()(comp, tool, settings)
+    load_text(setter)()(comp, tool, settings)
 end
 
 --- Copy a preset and overlay one speaker's colour, so each caption can diverge
@@ -177,6 +192,8 @@ end
       words    - transcript words, for the per-word highlight (autosubs only)
       start    - the segment's start in seconds, which word times are relative to
       settings - macro input values (autosubs only)
+      fonts    - font_fallback plan of the transcript (optional)
+      language - the caption's own language, for that plan (optional)
       speaker  - speaker whose colour to overlay (optional)
 
     Returns the tool that carries this caption's style, which is what callers
@@ -192,6 +209,16 @@ function caption_style.apply(comp, opts)
         end
         if opts.text ~= nil then
             tool:SetInput("StyledText", opts.text)
+            local kept = caption_style.read_plain(tool, "StyledText")
+            if kept ~= nil and kept ~= opts.text then
+                error("Resolve kept a different text in the clip")
+            end
+        end
+        local font = opts.fonts and opts.fonts:pick(opts.text, caption_style.read_plain(tool, "Font"),
+            caption_style.read_plain(tool, "Style"), opts.language)
+        if font then
+            tool:SetInput("Font", font.Font)
+            if font.Style then tool:SetInput("Style", font.Style) end
         end
         caption_style.apply_speaker_to_textplus(tool, opts.speaker)
         return tool, kind
@@ -222,7 +249,7 @@ function caption_style.apply(comp, opts)
         end
     end
 
-    local settings = opts.settings
+    local settings = opts.fonts and opts.fonts:settings_for(opts.text, opts.language) or opts.settings
     if opts.speaker then
         settings = caption_style.with_speaker(settings, opts.speaker)
     end

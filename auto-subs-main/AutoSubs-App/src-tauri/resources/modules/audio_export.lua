@@ -1,0 +1,654 @@
+-- Renders the timeline's audio to a WAV file and puts everything back.
+--
+-- Rendering is the one export that respects cuts, speed changes, effects and the
+-- mix. To get only the dialogue tracks the others are turned off for a moment.
+-- What the user had is saved first, also to a file in the mailbox folder, and
+-- comes back after success, failure, cancellation or a restart of this script.
+--
+-- Measured on 21.0.4.5:
+--   * SetTrackEnable returns true but does nothing on the Deliver page, so tracks
+--     change on the Edit page and are read back.
+--   * Every render setting call opens the Deliver page, and setting a range moves
+--     the timeline's In/Out marks. That fixes the order for putting things back:
+--     render settings, marks, tracks, playhead and last the page.
+--   * WAV can only be chosen by loading a preset; GetRenderCodecs("wav") is empty.
+--   * MarkIn and MarkOut are both rendered.
+--   * JobStatus is translated, so only Error and CompletionPercentage are read.
+--
+---@diagnostic disable: undefined-global
+local env = AutoSubs_require("resolve_env")
+local files = AutoSubs_require("files")
+local timecode = AutoSubs_require("timecode")
+local call = env.call
+
+local M = {}
+
+M.FILE_PREFIX = "autosubs-exported-audio-"
+local BACKUP_PRESET_PREFIX = "AutoSubs-Backup-"
+local AUDIO_PRESET = "Audio Only"
+local STATE_FILE = "export-state.json"
+
+local SAMPLE_RATE = 48000
+-- A WAV can't be larger than 4 GB, which 24-bit stereo reaches after 4 hours.
+local MAX_24_BIT_SECONDS = 3.5 * 3600
+
+local running = nil  -- the export in progress
+local last_result = nil -- how the last one ended, for the app's next question
+
+-- Thrown inside the protected parts below and turned into the reply.
+local function fail(code, message, detail)
+    error({ code = code, message = message, detail = detail }, 0)
+end
+
+local function failure(err)
+    if type(err) ~= "table" then
+        err = { code = "render_failed", message = "Audio export failed in Resolve", detail = tostring(err) }
+    end
+    return {
+        active = false,
+        progress = 0,
+        error = true,
+        code = err.code,
+        message = err.message,
+        detail = tostring(err.detail or ""),
+    }
+end
+
+-- ---------------------------------------------------------------------------
+-- The user's state
+-- ---------------------------------------------------------------------------
+
+-- nil when this version can't tell: then tracks must not be touched either.
+local function read_tracks(timeline)
+    local tracks = {}
+    for i = 1, call(timeline, "GetTrackCount", "audio") or 0 do
+        local enabled = call(timeline, "GetIsTrackEnabled", "audio", i)
+        if type(enabled) ~= "boolean" then return nil end
+        tracks[i] = enabled
+    end
+    return tracks
+end
+
+-- Turn audio tracks on or off and check it happened. Returns the tracks that
+-- would not change.
+local function set_tracks(ctx, timeline, wanted)
+    local function wrong()
+        local list = {}
+        for i, on in ipairs(wanted) do
+            if (call(timeline, "GetIsTrackEnabled", "audio", i) == true) ~= on then
+                list[#list + 1] = i
+            end
+        end
+        return list
+    end
+    local pending = wrong()
+    for attempt = 1, 3 do
+        if #pending == 0 then return pending end
+        if attempt > 1 then bmd.wait(0.2) end
+        call(ctx.resolve, "OpenPage", "edit")
+        for _, i in ipairs(pending) do
+            call(timeline, "SetTrackEnable", "audio", i, wanted[i])
+        end
+        pending = wrong()
+    end
+    return pending
+end
+
+local function read_marks(timeline)
+    local marks = call(timeline, "GetMarkInOut")
+    if type(marks) ~= "table" then return nil end
+    local copy = {}
+    for _, kind in ipairs({ "video", "audio" }) do
+        local m = type(marks[kind]) == "table" and marks[kind] or {}
+        copy[kind] = { ["in"] = m["in"], out = m["out"] }
+    end
+    return copy
+end
+
+local function same_marks(a, b)
+    for _, kind in ipairs({ "video", "audio" }) do
+        if a[kind]["in"] ~= b[kind]["in"] or a[kind].out ~= b[kind].out then return false end
+    end
+    return true
+end
+
+local function restore_marks(timeline, marks)
+    if not marks then return true end
+    for _, kind in ipairs({ "video", "audio" }) do
+        local m = marks[kind]
+        if m["in"] ~= nil and m.out ~= nil then
+            call(timeline, "SetMarkInOut", m["in"], m.out, kind)
+        else
+            call(timeline, "ClearMarkInOut", kind)
+        end
+    end
+    local now = read_marks(timeline)
+    return now ~= nil and same_marks(now, marks)
+end
+
+local function return_to_page(ctx, page)
+    if page and call(ctx.resolve, "GetCurrentPage") ~= page then
+        call(ctx.resolve, "OpenPage", page)
+    end
+end
+
+-- Read before anything about rendering, since even asking for the list of presets
+-- opens Deliver.
+local function save_state(ctx, project, timeline)
+    return {
+        projectId = call(project, "GetUniqueId"),
+        timelineId = call(timeline, "GetUniqueId"),
+        page = call(ctx.resolve, "GetCurrentPage"),
+        timecode = call(timeline, "GetCurrentTimecode"),
+        marks = read_marks(timeline),
+        tracks = read_tracks(timeline),
+    }
+end
+
+local function save_render_settings(project, state)
+    local format = call(project, "GetCurrentRenderFormatAndCodec")
+    if type(format) == "table" and format.format and format.codec then
+        state.format, state.codec = format.format, format.codec
+    end
+    state.renderMode = call(project, "GetCurrentRenderMode")
+    -- A preset holds what the API can't read back: folder, name, codec options.
+    local name = BACKUP_PRESET_PREFIX .. os.date("!%Y%m%d-%H%M%S") .. "-" .. math.random(1000, 9999)
+    if call(project, "SaveAsNewRenderPreset", name) then
+        state.preset = name
+    end
+end
+
+local function restore_render_settings(project, state)
+    if state.preset then
+        call(project, "LoadRenderPreset", state.preset)
+        call(project, "DeleteRenderPreset", state.preset)
+    end
+    local now = call(project, "GetCurrentRenderFormatAndCodec")
+    if state.format and type(now) == "table" and (now.format ~= state.format or now.codec ~= state.codec) then
+        call(project, "SetCurrentRenderFormatAndCodec", state.format, state.codec)
+        now = call(project, "GetCurrentRenderFormatAndCodec")
+    end
+    if state.renderMode ~= nil and call(project, "GetCurrentRenderMode") ~= state.renderMode then
+        call(project, "SetCurrentRenderMode", state.renderMode)
+    end
+    if not state.preset then
+        -- Without the backup the export flags would stay on audio only.
+        call(project, "SetRenderSettings", { SelectAllFrames = true, ExportVideo = true, ExportAudio = true })
+    end
+    return state.preset ~= nil and (not state.format
+        or (type(now) == "table" and now.format == state.format and now.codec == state.codec))
+end
+
+-- Put back what save_state read, in the only order that works. Returns what
+-- could not be restored, as a list for the user.
+local function restore_state(ctx, project, timeline, state)
+    local problems = {}
+    -- Marks and tracks only change on the timeline that is open.
+    local open_timeline = call(project, "GetCurrentTimeline")
+    local elsewhere = timeline and call(open_timeline, "GetUniqueId") ~= call(timeline, "GetUniqueId")
+    if elsewhere then call(project, "SetCurrentTimeline", timeline) end
+    if state.format or state.preset then
+        if not restore_render_settings(project, state) then
+            problems[#problems + 1] = "the render settings on the Deliver page"
+        end
+    end
+    if timeline then
+        if not restore_marks(timeline, state.marks) then
+            problems[#problems + 1] = "the In and Out points"
+        end
+        local stuck = set_tracks(ctx, timeline, state.tracks)
+        if #stuck > 0 then
+            problems[#problems + 1] = "audio track " .. table.concat(stuck, ", ")
+        end
+        if state.timecode and call(timeline, "GetCurrentTimecode") ~= state.timecode then
+            call(timeline, "SetCurrentTimecode", state.timecode)
+        end
+    end
+    if elsewhere and open_timeline then call(project, "SetCurrentTimeline", open_timeline) end
+    return_to_page(ctx, state.page)
+    return problems
+end
+
+-- ---------------------------------------------------------------------------
+-- State file, for a script or Resolve that stops half way
+-- ---------------------------------------------------------------------------
+
+local function state_path(ctx)
+    return ctx.mailbox .. (AUTOSUBS_SEP or "/") .. STATE_FILE
+end
+
+local function write_state_file(ctx, state)
+    local ok, err = files.write(state_path(ctx), ctx.json.encode(state) .. "\n")
+    if not ok then
+        print("[AutoSubs] Could not save the export state: " .. tostring(err))
+    end
+end
+
+-- An empty object means nothing is pending. The sandbox may not let us delete.
+local function clear_state_file(ctx)
+    local path = state_path(ctx)
+    if files.exists(path) and not files.remove(path) then
+        files.write(path, "{}\n")
+    end
+end
+
+local function timeline_by_id(project, id)
+    for i = 1, call(project, "GetTimelineCount") or 0 do
+        local timeline = call(project, "GetTimelineByIndex", i)
+        if call(timeline, "GetUniqueId") == id then return timeline end
+    end
+    return nil
+end
+
+-- Finish the restore an earlier run of this script could not do. Only for the
+-- project that is open, and only when the audio tracks are still the same ones.
+function M.recover(ctx)
+    if running or not files.exists(state_path(ctx)) then return end
+    local state = ctx.json.decode(files.read(state_path(ctx)) or "", 1, nil)
+    if type(state) ~= "table" or type(state.tracks) ~= "table" then return end
+    local project = ctx.project()
+    if call(project, "GetUniqueId") ~= state.projectId then return end
+    if call(project, "IsRenderingInProgress") then return end
+    local timeline = timeline_by_id(project, state.timelineId)
+    if timeline and (call(timeline, "GetTrackCount", "audio") or 0) ~= #state.tracks then
+        timeline = nil
+    end
+    if type(state.marks) ~= "table" or not state.marks.video or not state.marks.audio then
+        state.marks = nil
+    end
+    -- The user has moved on since, so only what the export changed comes back.
+    state.page, state.timecode = call(ctx.resolve, "GetCurrentPage"), nil
+    print("[AutoSubs] Restoring the tracks and render settings of an interrupted export")
+    for _, problem in ipairs(restore_state(ctx, project, timeline, state)) do
+        print("[AutoSubs] Could not restore " .. problem)
+    end
+    clear_state_file(ctx)
+end
+
+-- ---------------------------------------------------------------------------
+-- What to render
+-- ---------------------------------------------------------------------------
+
+-- First frame and the frame after the last one, absolute, plus whether the
+-- requested In/Out range existed.
+local function requested_range(timeline, which)
+    local first, stop = timeline:GetStartFrame(), timeline:GetEndFrame()
+    if which ~= "inout" then return first, stop, true end
+    local marks = read_marks(timeline)
+    -- Marks count from the start of the timeline, clips and renders don't. The
+    -- Out frame belongs to the range.
+    local mark_in = marks and (marks.audio["in"] or marks.video["in"])
+    local mark_out = marks and (marks.audio.out or marks.video.out)
+    return mark_in and first + mark_in or first,
+        mark_out and first + mark_out + 1 or stop,
+        mark_in ~= nil or mark_out ~= nil
+end
+
+-- Leave out the silence before the first and after the last clip of the chosen
+-- tracks. nil when they have no clips in the range.
+local function trim_to_clips(timeline, selected, first, stop)
+    local from, to
+    for i in pairs(selected) do
+        for _, clip in ipairs(call(timeline, "GetItemListInTrack", "audio", i) or {}) do
+            local clip_start, clip_end = clip:GetStart(), clip:GetEnd()
+            if clip_start and clip_end and clip_end > first and clip_start < stop then
+                from = math.min(from or math.huge, math.max(clip_start, first))
+                to = math.max(to or 0, math.min(clip_end, stop))
+            end
+        end
+    end
+    if not from or to <= from then return nil end
+    return math.floor(from), math.ceil(to)
+end
+
+-- ---------------------------------------------------------------------------
+-- Render queue
+-- ---------------------------------------------------------------------------
+
+local function job_percentage(project, id)
+    local status = call(project, "GetRenderJobStatus", id)
+    return type(status) == "table" and tonumber(status.CompletionPercentage) or nil
+end
+
+-- A job of ours that was queued but never ran keeps IsRenderingInProgress() true
+-- and blocks every later export. While something renders, only a job whose
+-- percentage stands still goes: another export may really be running.
+local function remove_stale_jobs(project, rendering)
+    for _, entry in ipairs(call(project, "GetRenderJobList") or {}) do
+        local name = tostring(entry.OutputFilename or entry.CustomName or "")
+        local id = entry.JobId or entry.Id
+        if id and name:sub(1, #M.FILE_PREFIX) == M.FILE_PREFIX then
+            local stale = true
+            if rendering then
+                local before = job_percentage(project, id)
+                bmd.wait(0.3)
+                stale = before ~= nil and before == job_percentage(project, id)
+            end
+            if stale then
+                print("[AutoSubs] Removing stale render job " .. name)
+                call(project, "DeleteRenderJob", id)
+            end
+        end
+    end
+end
+
+-- Presets a crashed export left behind.
+local function remove_stale_presets(project)
+    for _, name in pairs(call(project, "GetRenderPresetList") or {}) do
+        if type(name) == "string" and name:sub(1, #BACKUP_PRESET_PREFIX) == BACKUP_PRESET_PREFIX then
+            call(project, "DeleteRenderPreset", name)
+        end
+    end
+end
+
+local function is_wav(project)
+    local format = call(project, "GetCurrentRenderFormatAndCodec")
+    return type(format) == "table" and format.format == "wav"
+end
+
+-- "Audio Only" ships with Resolve, and its English name also works in other
+-- languages. If it was removed or renamed, any preset that writes WAV will do.
+local function choose_wav(project)
+    if call(project, "LoadRenderPreset", AUDIO_PRESET) and is_wav(project) then return true end
+    for _, name in pairs(call(project, "GetRenderPresetList") or {}) do
+        if type(name) == "string" and name:sub(1, #BACKUP_PRESET_PREFIX) ~= BACKUP_PRESET_PREFIX
+            and call(project, "LoadRenderPreset", name) and is_wav(project) then
+            return true
+        end
+    end
+    return false
+end
+
+local function find_job(project, id)
+    for _, entry in ipairs(call(project, "GetRenderJobList") or {}) do
+        if entry.JobId == id or entry.Id == id then return entry end
+    end
+    return {}
+end
+
+local function join(dir, name)
+    local sep = AUTOSUBS_SEP or "/"
+    return dir:sub(-1) == sep and dir .. name or dir .. sep .. name
+end
+
+local function start_render(job, request, name)
+    local project, timeline, rate = job.project, job.timeline, job.rate
+    if not choose_wav(project) then
+        fail("render_failed", "Resolve has no render preset for WAV audio",
+            "The '" .. AUDIO_PRESET .. "' preset is missing. On the Deliver page choose any WAV "
+            .. "preset, or save one that exports Wave audio without video, and try again.")
+    end
+    -- 1 is "Single clip"; "Individual clips" would write one file per clip.
+    call(project, "SetCurrentRenderMode", 1)
+    local settings = {
+        TargetDir = request.outputDir,
+        CustomName = name,
+        ExportVideo = false,
+        ExportAudio = true,
+        MarkIn = job.first,
+        MarkOut = job.stop - 1,
+    }
+    if not project:SetRenderSettings(settings) then
+        fail("render_failed", "Resolve did not accept the audio export settings",
+            "SetRenderSettings returned false for the folder " .. tostring(request.outputDir))
+    end
+    -- Not every version knows these two; the engine reads any sample rate.
+    call(project, "SetRenderSettings", { AudioSampleRate = SAMPLE_RATE })
+    local seconds = timecode.to_seconds(job.stop - job.first, rate)
+    call(project, "SetRenderSettings", { AudioBitDepth = seconds > MAX_24_BIT_SECONDS and 16 or 24 })
+
+    local id = project:AddRenderJob()
+    if type(id) ~= "string" or id == "" then
+        fail("render_failed", "Resolve did not add the audio export to its render queue",
+            "AddRenderJob returned " .. tostring(id))
+    end
+    job.id, job.started = id, os.time()
+
+    -- What Resolve will really render decides the offset, not what was asked.
+    local entry = find_job(project, id)
+    local first = tonumber(entry.MarkIn) or job.first
+    local last = tonumber(entry.MarkOut) or (job.stop - 1)
+    job.audio = {
+        path = join(entry.TargetDir or request.outputDir, entry.OutputFilename or (name .. ".wav")),
+        markIn = first,
+        markOut = last,
+        offset = timecode.to_seconds(first - timeline:GetStartFrame(), rate),
+        duration = timecode.to_seconds(last + 1 - first, rate),
+        frameRate = { num = rate.num, den = rate.den, dropFrame = rate.drop },
+        tracks = job.selected,
+        wholeTimeline = job.whole,
+    }
+
+    -- Resolve can refuse while the Deliver page is still settling.
+    for attempt = 1, 3 do
+        if project:StartRendering(id) then return end
+        if attempt < 3 then bmd.wait(0.5) end
+    end
+    fail("render_failed", "Resolve did not start the audio export", "StartRendering returned false")
+end
+
+-- ---------------------------------------------------------------------------
+-- Life of an export
+-- ---------------------------------------------------------------------------
+
+-- Take the job off the queue and give the user their timeline back.
+local function close(ctx, job)
+    if job.id then call(job.project, "DeleteRenderJob", job.id) end
+    local problems = restore_state(ctx, job.project, job.timeline, job.state)
+    for _, problem in ipairs(problems) do
+        print("[AutoSubs] Could not restore " .. problem)
+    end
+    clear_state_file(ctx)
+    running = nil
+    return problems
+end
+
+local function with_restore(result, problems)
+    result.restored = #problems == 0
+    if #problems > 0 then result.notRestored = problems end
+    return result
+end
+
+--[[
+    Start an export. Returns at once; ask with M.progress.
+
+    request: { outputDir, inputTracks = { "1", ... }, exportRange = "entire" | "inout" }
+]]
+function M.start(ctx, request)
+    if running then
+        return failure({ code = "render_busy", message = "Another export is already in progress" })
+    end
+    M.recover(ctx)
+    last_result = nil
+
+    local project = ctx.project()
+    local timeline = call(project, "GetCurrentTimeline")
+    if not timeline then
+        return failure({ code = "no_timeline", message = "No timeline is open in Resolve" })
+    end
+
+    local job = { project = project, timeline = timeline, state = save_state(ctx, project, timeline) }
+    local prepared, err = pcall(function()
+        if not job.state.tracks then
+            fail("track_toggle_failed", "This version of Resolve doesn't report which audio tracks are on",
+                "GetIsTrackEnabled is not available")
+        end
+        if type(request.outputDir) ~= "string" or request.outputDir == "" then
+            fail("render_failed", "The app did not say where to save the audio")
+        end
+        job.rate = timecode.rate_of(timeline)
+            or fail("render_failed", "Could not read the timeline's frame rate")
+
+        local count = timeline:GetTrackCount("audio") or 0
+        local selected = {}
+        for _, value in ipairs(type(request.inputTracks) == "table" and request.inputTracks or {}) do
+            local n = tonumber(value)
+            if n and n == math.floor(n) and n >= 1 and n <= count then selected[n] = true end
+        end
+        if next(selected) == nil then
+            fail("no_audio_track", "None of the selected audio tracks is on this timeline")
+        end
+        job.selected = {}
+        for n in pairs(selected) do table.insert(job.selected, n) end
+        table.sort(job.selected)
+
+        local first, stop, marked = requested_range(timeline, request.exportRange)
+        job.whole = request.exportRange ~= "inout" or not marked
+        job.first, job.stop = trim_to_clips(timeline, selected, first, stop)
+        if not job.first then
+            fail("no_audio_track", "The selected audio tracks have no clips in this range",
+                "tracks " .. table.concat(job.selected, ", "))
+        end
+
+        if project:IsRenderingInProgress() then
+            remove_stale_jobs(project, true)
+            bmd.wait(0.2)
+            if project:IsRenderingInProgress() then
+                fail("render_busy", "Resolve is already rendering",
+                    "Wait for it to finish or stop it on the Deliver page, then try again.")
+            end
+        end
+        remove_stale_jobs(project, false)
+        remove_stale_presets(project)
+    end)
+    if not prepared then
+        return_to_page(ctx, job.state.page)
+        return failure(err)
+    end
+
+    -- From here on things change, so every way out goes through close().
+    running = job
+    write_state_file(ctx, job.state)
+    local ok, start_err = pcall(function()
+        local wanted = {}
+        for i = 1, #job.state.tracks do wanted[i] = false end
+        for _, n in ipairs(job.selected) do wanted[n] = true end
+        local stuck = set_tracks(ctx, timeline, wanted)
+        if #stuck > 0 then
+            fail("track_toggle_failed", "Resolve did not turn the audio tracks on or off",
+                "audio track " .. table.concat(stuck, ", ") .. " did not change")
+        end
+        call(ctx.resolve, "OpenPage", "deliver")
+        save_render_settings(project, job.state)
+        write_state_file(ctx, job.state)
+        local name = M.FILE_PREFIX .. os.date("!%Y%m%d-%H%M%S") .. "-" .. tostring(ctx.request_id or math.random(100000, 999999))
+        start_render(job, request, name)
+    end)
+    if not ok then
+        local problems = close(ctx, job)
+        local result = with_restore(failure(start_err), problems)
+        print("[AutoSubs] Audio export did not start: " .. result.message .. " " .. result.detail)
+        return result
+    end
+
+    print("[AutoSubs] Exporting audio to " .. job.audio.path)
+    return {
+        started = true,
+        message = "Export started",
+        pid = job.id,
+        audioInfo = job.audio,
+    }
+end
+
+-- Look at the render once. nil while it runs, else how it ended.
+local function outcome(job)
+    if job.project:IsRenderingInProgress() then
+        job.progress = math.max(job.progress or 0, job_percentage(job.project, job.id) or 0)
+        return nil
+    end
+    -- No longer rendering doesn't mean it worked: a full disk or a refused folder
+    -- ends the job too.
+    local status = call(job.project, "GetRenderJobStatus", job.id)
+    status = type(status) == "table" and status or {}
+    local percentage = tonumber(status.CompletionPercentage)
+    local detail = tostring(status.Error or "")
+
+    if detail == "" and (percentage or 0) == 0 then
+        -- It may not have begun yet. Queued but never picked up gets one more try
+        -- before calling it a failure.
+        if os.time() - job.started < 3 then return nil end
+        if not job.restarted then
+            job.restarted, job.started = true, os.time()
+            if call(job.project, "StartRendering", job.id) then return nil end
+        end
+    end
+    if detail == "" and percentage and percentage < 100 then
+        detail = string.format("the render stopped at %d%% (%s)", percentage, tostring(status.JobStatus))
+    elseif detail == "" and not files.exists(job.audio.path) then
+        detail = "Resolve reported no error, but there is no file at " .. job.audio.path
+    end
+    if detail ~= "" then
+        return failure({ code = "render_failed", message = "Audio export failed in Resolve", detail = detail })
+    end
+    return {
+        active = false,
+        progress = 100,
+        completed = true,
+        message = "Export completed",
+        audioInfo = job.audio,
+    }
+end
+
+-- Called often by the server loop, so the timeline is given back as soon as the
+-- render ends, even if the app went away meanwhile.
+function M.tick(ctx)
+    local job = running
+    if not job then return end
+    local ok, result = pcall(outcome, job)
+    if not ok then
+        -- One failed look isn't the end of a render; ten in a row are.
+        job.errors = (job.errors or 0) + 1
+        if job.errors < 10 then return end
+        result = failure(result)
+    end
+    if ok then job.errors = 0 end
+    if result then
+        if result.error then result.progress = job.progress or 0 end
+        last_result = with_restore(result, close(ctx, job))
+        last_result.path = job.audio.path
+    end
+end
+
+function M.progress(ctx)
+    M.tick(ctx)
+    if running then
+        return {
+            active = true,
+            progress = math.floor(running.progress or 0),
+            message = "Export in progress...",
+            pid = running.id,
+        }
+    end
+    return last_result or { active = false, progress = 0, message = "No export in progress" }
+end
+
+-- Stop the render and restore. `path` is the partial file, for the app to
+-- delete.
+function M.cancel(ctx)
+    local job = running
+    if not job then
+        return { success = false, message = "No export in progress to cancel" }
+    end
+    call(job.project, "StopRendering")
+    for _ = 1, 50 do
+        if not call(job.project, "IsRenderingInProgress") then break end
+        bmd.wait(0.1)
+    end
+    local result = with_restore({
+        success = true,
+        active = false,
+        cancelled = true,
+        code = "render_cancelled",
+        progress = job.progress or 0,
+        message = "Export cancelled",
+        path = job.audio.path,
+    }, close(ctx, job))
+    last_result = result
+    return result
+end
+
+function M.is_running()
+    return running ~= nil
+end
+
+return M

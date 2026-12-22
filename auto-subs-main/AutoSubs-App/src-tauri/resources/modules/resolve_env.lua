@@ -58,4 +58,28 @@ function M.get_fusion()
     return fu
 end
 
+-- Resolve hands out folders, clips and timelines as tables or userdata depending
+-- on the host version, so never test for "table" alone.
+function M.is_object(obj)
+    local t = type(obj)
+    return t == "table" or t == "userdata"
+end
+
+-- Call a Resolve method that this version may not have, or that may throw while
+-- a project is loading. nil in every such case.
+function M.call(obj, method, ...)
+    if not M.is_object(obj) then
+        return nil
+    end
+    local found, fn = pcall(function() return obj[method] end)
+    if not found or type(fn) ~= "function" then
+        return nil
+    end
+    local ok, result = pcall(fn, obj, ...)
+    if not ok then
+        return nil
+    end
+    return result
+end
+
 return M
