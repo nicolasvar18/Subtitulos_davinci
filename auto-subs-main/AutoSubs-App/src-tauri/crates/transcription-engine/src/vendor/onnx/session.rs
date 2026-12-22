@@ -19,6 +19,7 @@ use ort::session::Session;
 use std::path::Path;
 
 use crate::vendor::accel::{get_ort_accelerator, OrtAccelerator};
+use crate::vendor::TranscribeError;
 
 /// Build the execution provider list based on the global accelerator preference.
 fn execution_providers() -> Vec<ort::ep::ExecutionProviderDispatch> {
@@ -192,14 +193,17 @@ fn build_session(path: &Path, intra_threads: usize) -> Result<Session, ort::Erro
 ///
 /// Three quarters of the cores and no more than six: past that these models get
 /// no faster, and Resolve is usually working at the same time.
-pub fn create_session(path: &Path) -> Result<Session, ort::Error> {
+pub fn create_session(path: &Path) -> Result<Session, TranscribeError> {
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-    build_session(path, (cores * 3 / 4).clamp(1, 6))
+    create_session_with_threads(path, (cores * 3 / 4).clamp(1, 6))
 }
 
 /// Create an ONNX session with configurable thread count.
-pub fn create_session_with_threads(path: &Path, num_threads: usize) -> Result<Session, ort::Error> {
-    build_session(path, num_threads)
+pub fn create_session_with_threads(path: &Path, num_threads: usize) -> Result<Session, TranscribeError> {
+    // Without this, `ort` would end the program when ONNX Runtime is a separate
+    // file and something is wrong with it.
+    diarize::runtime::prepare().map_err(|e| TranscribeError::Other(e.into()))?;
+    Ok(build_session(path, num_threads)?)
 }
 
 /// Resolve a model file path for the requested quantization level.

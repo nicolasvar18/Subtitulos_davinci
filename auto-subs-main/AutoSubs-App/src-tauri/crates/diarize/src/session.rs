@@ -9,6 +9,7 @@ pub fn create_session<P: AsRef<Path>>(path: P) -> Result<Session> {
 }
 
 pub fn create_session_with_threads<P: AsRef<Path>>(path: P, intra_threads: usize) -> Result<Session> {
+    crate::runtime::prepare()?;
     let session = Session::builder()
         .map_err(|e| eyre!("{e}"))?
         .with_optimization_level(GraphOptimizationLevel::Level3)

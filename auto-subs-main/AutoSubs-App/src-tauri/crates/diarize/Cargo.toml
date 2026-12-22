@@ -11,7 +11,8 @@ publish = false
 eyre = "0.6.12"
 hound = "3.5.1"
 ndarray = "0.16"
-ort = { version = "2.0.0-rc.12", features = ["ndarray"] }
+# `api-23`: Microsoft made no ONNX Runtime after 1.23 for Macs with an Intel processor.
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "ndarray", "tracing", "api-23"] }
 knf-rs = { path = "crates/knf-rs", version = "0.3.2", features = [] }
 sysinfo = "0.37.2"
 ndarray-npy = { version = "0.9.1", default-features = false, features = ["npz"] }
@@ -19,12 +20,17 @@ tracing = "0.1"
 realfft = "3"
 # The ndarray version `ort` is built against; only used to hand it zero-copy input views.
 ort-ndarray = { package = "ndarray", version = "0.17" }
+# Tries out ONNX Runtime where it is a separate file; `ort` uses the same version.
+libloading = { version = "0.9", optional = true }
 
 [features]
-default = []
+default = ["built-in"]
+# ONNX Runtime comes from one of these two: it is part of the program (the build downloads
+# it), or it is a separate file that `runtime` looks for.
+built-in = ["ort/download-binaries", "ort/tls-native", "ort/copy-dylibs"]
+load-dynamic = ["ort/load-dynamic", "dep:libloading"]
 coreml = ["ort/coreml"]
 directml = ["ort/directml"]
-load-dynamic = ["ort/load-dynamic"]
 
 [[example]]
 name = "max_speakers"

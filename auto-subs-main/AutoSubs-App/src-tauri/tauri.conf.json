@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2.0.0",
   "productName": "AutoSubs",
-  "version": "3.11.0",
+  "version": "4.0.0",
   "identifier": "com.autosubs",
   "build": {
     "beforeDevCommand": "npm run dev:frontend",
@@ -12,11 +12,30 @@
   "app": {
     "windows": [],
     "security": {
-      "csp": null,
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' asset: http://asset.localhost data:",
+        "media-src": "'self' asset: http://asset.localhost",
+        "font-src": "'self' data:",
+        "connect-src": "'self' ipc: http://ipc.localhost",
+        "worker-src": "'none'",
+        "frame-src": "'none'",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "form-action": "'none'",
+        "frame-ancestors": "'none'"
+      },
+      "dangerousDisableAssetCspModification": [
+        "style-src"
+      ],
       "assetProtocol": {
         "enable": true,
         "scope": [
           "$APPLOCALDATA/caption-previews/**",
+          "$APPLOCALDATA/Audio/**",
+          "$VIDEO/AutoSubs/**",
           "$DESKTOP/**",
           "$DOCUMENT/**",
           "$DOWNLOAD/**",
@@ -44,18 +63,20 @@
       "resources/"
     ],
     "macOS": {
-      "minimumSystemVersion": "13.3"
+      "minimumSystemVersion": "13.3",
+      "signingIdentity": "-"
     },
     "linux": {
       "deb": {
         "desktopTemplate": "./linux/autosubs.desktop",
         "postInstallScript": "./linux/postinst.sh",
         "depends": [
-          "ffmpeg"
+          "libvulkan1"
         ],
         "files": {
           "/opt/resolve/Fusion/Scripts/Utility/AutoSubs.lua": "gen-resolve-linux/AutoSubs.lua",
           "/etc/xdg/autostart/com.autosubs.resolve-launcher.desktop": "gen-resolve-linux/com.autosubs.resolve-launcher.desktop",
+          "/usr/lib/autosubs/libonnxruntime.so": "runtime/libonnxruntime.so",
           "/usr/lib/autosubs/resources/AutoSubs.lua": "resources/AutoSubs.lua",
           "/usr/lib/autosubs/resources/modules": "resources/modules/"
         }
@@ -66,15 +87,14 @@
         "epoch": 0,
         "release": "1",
         "depends": [
-          "webkit2gtk4.1",
-          "openssl",
-          "libappindicator-gtk3",
-          "librsvg2",
-          "ffmpeg"
+          "libwebkit2gtk-4.1.so.0()(64bit)",
+          "libgtk-3.so.0()(64bit)",
+          "libvulkan.so.1()(64bit)"
         ],
         "files": {
           "/opt/resolve/Fusion/Scripts/Utility/AutoSubs.lua": "gen-resolve-linux/AutoSubs.lua",
           "/etc/xdg/autostart/com.autosubs.resolve-launcher.desktop": "gen-resolve-linux/com.autosubs.resolve-launcher.desktop",
+          "/usr/lib/autosubs/libonnxruntime.so": "runtime/libonnxruntime.so",
           "/usr/lib/autosubs/resources/AutoSubs.lua": "resources/AutoSubs.lua",
           "/usr/lib/autosubs/resources/modules": "resources/modules/"
         }
@@ -85,23 +105,8 @@
         "template": "./windows/custom_installer.nsi",
         "installerHooks": "./windows/hooks.nsi",
         "installerIcon": "icons/icon.ico"
-      },
-      "certificateThumbprint": "4913cafc886d055b1634b0e191ede45034563b4a",
-      "timestampUrl": "http://time.certum.pl",
-      "digestAlgorithm": "sha256",
-      "signCommand": {
-        "cmd": "powershell.exe",
-        "args": [
-          "-NoProfile",
-          "-ExecutionPolicy",
-          "Bypass",
-          "-File",
-          "./windows/sign.ps1",
-          "%1"
-        ]
       }
-    },
-    "createUpdaterArtifacts": true
+    }
   },
   "plugins": {
     "cli": {
@@ -241,12 +246,6 @@
           "description": "Custom prompt to guide transcription.",
           "takesValue": true
         }
-      ]
-    },
-    "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFENjNBQjZFRkVCQTQxQTkKUldTcFFiciticXRqcmZtTlRWRzdnSHhBMFVNZkxvOGFRZThXdXFNQjFzakxqNDF0bUFyWkhwckUK",
-      "endpoints": [
-        "https://github.com/tmoroney/auto-subs/releases/latest/download/latest.json"
       ]
     }
   }

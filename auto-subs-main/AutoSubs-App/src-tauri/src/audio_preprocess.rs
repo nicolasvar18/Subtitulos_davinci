@@ -1,117 +1,223 @@
-use eyre::{bail, Result};
-use std::fs;
-use std::path::PathBuf;
+//! Prepares the sound of a file for the speech models, which take 16 kHz mono.
+//!
+//! The `audio-input` crate reads the usual formats. FFmpeg isn't part of the app; it is
+//! only asked for the rest (Dolby, AVI, MXF and others) when the user has it.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use audio_input::AudioError;
 use tauri::{AppHandle, Runtime};
-use tauri_plugin_shell::ShellExt;
-use tokio::process::Command as TokioCommand;
+use tokio::process::Command;
 
-/// Extract audio peaks efficiently using ffmpeg without full decoding.
-/// Uses ffmpeg to decode audio at a very low sample rate and streams raw PCM to stdout,
-/// then computes peak values for waveform visualization. No temporary files needed.
-/// Returns normalized peaks (0.0-1.0) for the requested number of bars.
+use crate::transcription_api::SHOULD_CANCEL;
+
+/// Returns how loud each of `count` equal parts of a file is, from 0 to 1, to draw its
+/// waveform.
 #[tauri::command]
-pub async fn extract_audio_peaks(
-    app: AppHandle,
-    input: String,
-    count: usize,
-) -> Result<Vec<f32>, String> {
+pub async fn extract_audio_peaks(input: String, count: usize) -> Result<Vec<f32>, String> {
     let count = count.clamp(10, 2000);
-    let input_path = expand_tilde(&input);
-    
-    let args = build_ffmpeg_args(&input_path);
-    let (success, _code, stdout, stderr) = run_ffmpeg(&app, &args).await
-        .map_err(|e| format!("ffmpeg execution failed: {}", e))?;
-    
-    if !success {
-        let stderr_str = String::from_utf8_lossy(&stderr);
-        return Err(format!("ffmpeg failed: {}", stderr_str));
+    let input = expand_tilde(PathBuf::from(input));
+    let path = input.clone();
+    let error = match in_background(move || audio_input::loudness(&path, count)).await {
+        Ok(parts) => return Ok(parts),
+        Err(error) => error,
+    };
+    if !error.is_worth_another_reader() {
+        return Err(message(&error));
     }
-    
-    let samples = convert_pcm_to_f32(&stdout);
-    if samples.is_empty() {
-        return Ok(vec![0.0; count]);
-    }
-    
-    let peaks = compute_peaks(&samples, count);
-    Ok(normalize_peaks(peaks))
+    let copy = tempfile::Builder::new().suffix(".wav").tempfile().map_err(|e| e.to_string())?.into_temp_path();
+    convert_with_ffmpeg(find_ffmpeg(), &input, &copy, &error, || false).await?;
+    let path = copy.to_path_buf();
+    in_background(move || audio_input::loudness(&path, count)).await.map_err(|error| message(&error))
 }
 
-fn build_ffmpeg_args(input_path: &str) -> Vec<String> {
-    vec![
-        "-nostdin".to_string(),
-        "-hide_banner".to_string(),
-        "-loglevel".to_string(),
-        "error".to_string(),
-        "-i".to_string(),
-        input_path.to_string(),
-        "-vn".to_string(),
-        "-sn".to_string(),
-        "-dn".to_string(),
-        "-ar".to_string(),
-        "4000".to_string(),
-        "-ac".to_string(),
-        "1".to_string(),
-        "-c:a".to_string(),
-        "pcm_s16le".to_string(),
-        "-f".to_string(),
-        "s16le".to_string(),
-        "-".to_string(),
-    ]
+/// Same as [`prepare`], without progress.
+pub async fn normalize<R: Runtime>(
+    _app: AppHandle<R>,
+    input: PathBuf,
+    output: PathBuf,
+    _additional_ffmpeg_args: Option<Vec<String>>,
+) -> Result<(), String> {
+    prepare(input, output, |_| {}).await
 }
 
-fn convert_pcm_to_f32(pcm_data: &[u8]) -> Vec<f32> {
-    pcm_data
-        .chunks_exact(2)
-        .map(|chunk| {
-            let sample = i16::from_le_bytes([chunk[0], chunk[1]]);
-            sample as f32 / i16::MAX as f32
+/// Saves the sound of an audio or video file as a 16 kHz mono WAV file.
+///
+/// `progress` gets whole percentages. Cancelling the running job stops it. Errors read
+/// `code: sentence`, like those of the model downloads.
+pub async fn prepare(
+    input: PathBuf,
+    output: PathBuf,
+    mut progress: impl FnMut(i32) + Send + 'static,
+) -> Result<(), String> {
+    let input = expand_tilde(input);
+    if let Some(folder) = output.parent() {
+        std::fs::create_dir_all(folder).map_err(|e| format!("audio_not_saved: {} can't be created: {e}", folder.display()))?;
+    }
+    let start = Instant::now();
+    let (source, target) = (input.clone(), output.clone());
+    let result = in_background(move || {
+        let mut last = -1;
+        audio_input::convert_to_wav(&source, &target, &mut |done| {
+            let percent = (done * 100.0) as i32;
+            if percent > last {
+                last = percent;
+                progress(percent);
+            }
+            !is_cancelled()
         })
-        .collect()
+    });
+    match result.await {
+        Ok(summary) => {
+            tracing::info!(
+                "prepared {:.1} s of sound in {:.1} s from {}, {} at {} Hz with {} channels; peak {:.1} dB",
+                summary.seconds,
+                start.elapsed().as_secs_f64(),
+                summary.source.container,
+                summary.source.codec,
+                summary.source.rate,
+                summary.source.channels,
+                20.0 * summary.peak.log10(),
+            );
+            Ok(())
+        }
+        Err(error) if error.is_worth_another_reader() => {
+            tracing::warn!("{} can't be read without FFmpeg: {error}", input.display());
+            convert_with_ffmpeg(find_ffmpeg(), &input, &output, &error, is_cancelled).await
+        }
+        Err(error) => Err(message(&error)),
+    }
 }
 
-fn compute_peaks(samples: &[f32], count: usize) -> Vec<f32> {
-    let bin_size = (samples.len() / count).max(1);
-    let mut peaks = Vec::with_capacity(count);
-
-    for i in 0..count {
-        let start = i * bin_size;
-        if start >= samples.len() {
-            peaks.push(0.0);
-            continue;
-        }
-        let end = ((i + 1) * bin_size).min(samples.len());
-        let bin = &samples[start..end];
-        if bin.is_empty() {
-            peaks.push(0.0);
-        } else {
-            let rms = (bin.iter().map(|&v| v * v).sum::<f32>() / bin.len() as f32).sqrt();
-            peaks.push(rms);
-        }
-    }
-
-    peaks
+/// Runs a reader outside the async threads. A crash in it, which only a damaged file
+/// could cause, is an error like others.
+async fn in_background<T: Send + 'static>(
+    read: impl FnOnce() -> Result<T, AudioError> + Send + 'static,
+) -> Result<T, AudioError> {
+    tokio::task::spawn_blocking(read)
+        .await
+        .unwrap_or_else(|error| Err(AudioError::Damaged { detail: format!("its decoder crashed: {error}") }))
 }
 
-fn normalize_peaks(mut peaks: Vec<f32>) -> Vec<f32> {
-    let global_max = peaks.iter().cloned().fold(0.0_f32, f32::max);
-    if global_max > 0.0 {
-        for peak in peaks.iter_mut() {
-            *peak /= global_max;
-        }
-    }
-    peaks
+fn is_cancelled() -> bool {
+    SHOULD_CANCEL.lock().is_ok_and(|cancelled| *cancelled)
 }
 
-/// Expand a leading `~` in a file path to the user's home directory.
-/// Windows does not expand `~` natively; Rust's PathBuf does not either.
-fn expand_tilde(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix('~') {
-        if let Some(home) = dirs::home_dir() {
-            let rest = rest.trim_start_matches('/').trim_start_matches('\\');
-            return home.join(rest).to_string_lossy().into_owned();
-        }
+fn message(error: &AudioError) -> String {
+    format!("{}: {error}", error.code())
+}
+
+/// Expands a leading `~`, which neither Rust nor Windows does.
+fn expand_tilde(path: PathBuf) -> PathBuf {
+    match (path.strip_prefix("~"), dirs::home_dir()) {
+        (Ok(rest), Some(home)) => home.join(rest),
+        _ => path,
     }
-    path.to_string()
+}
+
+// ---- FFmpeg ----
+
+/// Keeps Windows from opening a console for it.
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// The FFmpeg that the user installed, if any.
+fn find_ffmpeg() -> Option<PathBuf> {
+    which::which("ffmpeg").ok().or_else(|| {
+        // Apps opened from the Finder don't get the PATH of the terminal.
+        let folders = ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"];
+        let mut paths = folders.iter().map(|folder| Path::new(folder).join("ffmpeg"));
+        if cfg!(target_os = "macos") { paths.find(|path| path.is_file()) } else { None }
+    })
+}
+
+/// Converts a file with FFmpeg. `problem` is why it couldn't be read without.
+async fn convert_with_ffmpeg(
+    ffmpeg: Option<PathBuf>,
+    input: &Path,
+    output: &Path,
+    problem: &AudioError,
+    is_cancelled: impl Fn() -> bool,
+) -> Result<(), String> {
+    let Some(ffmpeg) = ffmpeg else {
+        return Err(format!(
+            "{}. Install FFmpeg, or convert the file to WAV, MP3, M4A or FLAC",
+            message(problem)
+        ));
+    };
+    tracing::info!("converting {} with {}", input.display(), ffmpeg.display());
+    let mut result = run_ffmpeg(&ffmpeg, input, output, None, &is_cancelled).await?;
+    // FFmpeg doesn't know how to mix many channels without a layout (a timeline of 60
+    // tracks exported as one file, for example), but it says how many there are.
+    if let Err(errors) = &result
+        && let Some(channels) = parse_rematrix_channel_count(errors)
+    {
+        tracing::warn!("mixing {channels} channels of an unknown layout equally");
+        let mix = build_equal_mix_pan_filter(channels);
+        result = run_ffmpeg(&ffmpeg, input, output, Some(&mix), &is_cancelled).await?;
+    }
+    if let Err(errors) = result {
+        let reason = errors.lines().last().unwrap_or("no reason given");
+        tracing::error!("FFmpeg failed: {errors}");
+        return Err(format!("{}. FFmpeg can't read it either: {reason}", message(problem)));
+    }
+    // A WAV header without sound.
+    if std::fs::metadata(output).map_or(0, |file| file.len()) <= 44 {
+        return Err(message(&AudioError::NoSound));
+    }
+    Ok(())
+}
+
+/// Runs FFmpeg once. The inner error is what it printed.
+async fn run_ffmpeg(
+    ffmpeg: &Path,
+    input: &Path,
+    output: &Path,
+    mix: Option<&str>,
+    is_cancelled: &impl Fn() -> bool,
+) -> Result<Result<(), String>, String> {
+    let mut command = Command::new(ffmpeg);
+    command.args(ffmpeg_args(input, output, mix));
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
+    #[cfg(target_os = "windows")]
+    command.creation_flags(CREATE_NO_WINDOW);
+    let child = command.spawn().map_err(|error| format!("ffmpeg_failed: FFmpeg can't be started: {error}"))?;
+    let cancelled = async {
+        while !is_cancelled() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::select! {
+        result = child.wait_with_output() => {
+            let result = result.map_err(|error| format!("ffmpeg_failed: FFmpeg stopped: {error}"))?;
+            let errors = String::from_utf8_lossy(&result.stderr).trim().to_string();
+            Ok(if result.status.success() { Ok(()) } else { Err(errors) })
+        }
+        () = cancelled => Err(message(&AudioError::Cancelled)),
+    }
+}
+
+fn ffmpeg_args(input: &Path, output: &Path, mix: Option<&str>) -> Vec<OsString> {
+    let file = |path: &Path| {
+        let mut name = OsString::from("file:");
+        name.push(path);
+        name
+    };
+    // Sound that starts after the picture stays there, and gaps stay gaps.
+    let timing = "aresample=16000:async=1:first_pts=0";
+    let filters = mix.map_or(timing.to_string(), |mix| format!("{mix},{timing}"));
+    let mut args: Vec<OsString> = Vec::new();
+    // Only local files: a playlist could name addresses on the internet.
+    args.extend(["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file", "-i"].map(Into::into));
+    args.push(file(input));
+    args.extend(["-vn", "-sn", "-dn", "-af"].map(Into::into));
+    args.push(filters.into());
+    args.extend(["-ac", "1", "-c:a", "pcm_s16le", "-map_metadata", "-1", "-f", "wav", "-y"].map(Into::into));
+    args.push(file(output));
+    args
 }
 
 /// Parse the source channel count out of FFmpeg's
@@ -155,198 +261,90 @@ fn build_equal_mix_pan_filter(channels: u32) -> String {
     expr
 }
 
-pub fn build_args(
-    input_lossy: &str,
-    output_lossy: &str,
-    downmix_filter: Option<&str>,
-    additional_ffmpeg_args: Option<&Vec<String>>,
-) -> Vec<String> {
-    let mut args: Vec<String> = vec![
-        "-nostdin".into(),
-        "-hide_banner".into(),
-        "-loglevel".into(),
-        "error".into(),
-        "-vn".into(),
-        "-sn".into(),
-        "-dn".into(),
-        "-i".into(),
-        input_lossy.into(),
-        "-ar".into(),
-        "16000".into(),
-        "-ac".into(),
-        "1".into(),
-        "-c:a".into(),
-        "pcm_s16le".into(),
-        "-map_metadata".into(),
-        "-1".into(),
-        "-f".into(),
-        "wav".into(),
-        "-nostats".into(),
-    ];
-    if let Some(filter) = downmix_filter {
-        args.push("-af".into());
-        args.push(filter.into());
-    }
-    if let Some(extra) = additional_ffmpeg_args {
-        args.extend(extra.clone());
-    }
-    args.push("-y".into());
-    args.push(output_lossy.into());
-    args
-}
-
-pub async fn run_ffmpeg<R: Runtime>(
-    app: &AppHandle<R>,
-    args: &[String],
-) -> Result<(bool, Option<i32>, Vec<u8>, Vec<u8>)> {
-    let sidecar_command = app.shell().sidecar("ffmpeg");
-    let result = match sidecar_command {
-        Ok(cmd) => match cmd.args(args.to_vec()).output().await {
-            Ok(o) => {
-                let stderr_str = String::from_utf8_lossy(&o.stderr);
-                if !o.status.success() && stderr_str.contains("shim file") {
-                    tracing::warn!("ffmpeg sidecar shim error, falling back to system ffmpeg");
-                    let sys = TokioCommand::new("ffmpeg").args(args).output().await?;
-                    (sys.status.success(), sys.status.code(), sys.stdout, sys.stderr)
-                } else {
-                    (o.status.success(), o.status.code(), o.stdout, o.stderr)
-                }
-            }
-            Err(_) => {
-                tracing::warn!("ffmpeg sidecar unavailable, falling back to system ffmpeg");
-                let sys = TokioCommand::new("ffmpeg").args(args).output().await?;
-                (sys.status.success(), sys.status.code(), sys.stdout, sys.stderr)
-            }
-        },
-        Err(e) => {
-            tracing::warn!("ffmpeg sidecar init error: {}. Falling back to system ffmpeg", e);
-            let sys = TokioCommand::new("ffmpeg").args(args).output().await?;
-            (sys.status.success(), sys.status.code(), sys.stdout, sys.stderr)
-        }
-    };
-    Ok(result)
-}
-
-/// Converts audio/video files to mono 16kHz 16-bit PCM WAV using FFmpeg.
-/// This is the only preprocessing step needed before passing audio to whisper-diarize-rs.
-/// Handles both audio files and video files (extracts audio stream only).
-///
-/// If the first invocation fails with `Rematrix is needed between N channels
-/// and mono` — which happens when the input has >2 channels and an unknown
-/// channel layout — we retry once with an explicit `pan` filter that mixes
-/// all source channels equally into mono (issue #500).
-pub async fn normalize<R: Runtime>(
-    app: AppHandle<R>,
-    input: PathBuf,
-    output: PathBuf,
-    additional_ffmpeg_args: Option<Vec<String>>,
-) -> std::result::Result<(), String> {
-    async fn normalize_inner<R: Runtime>(
-        app: &AppHandle<R>,
-        input: PathBuf,
-        output: PathBuf,
-        additional_ffmpeg_args: Option<Vec<String>>,
-    ) -> Result<()> {
-        if let Some(parent) = output.parent() {
-            fs::create_dir_all(parent)?;
-        }
-
-        tracing::info!(
-            "audio normalization: converting to mono 16kHz PCM16 WAV ({} -> {})",
-            input.display(),
-            output.display()
-        );
-
-        let input_lossy = input.to_string_lossy().into_owned();
-        let output_lossy = output.to_string_lossy().into_owned();
-
-        // Expand ~ to home directory (Windows doesn't expand tilde natively)
-        let input_lossy = expand_tilde(&input_lossy);
-        let output_lossy = expand_tilde(&output_lossy);
-
-        // First attempt: let FFmpeg auto-downmix. This handles mono, stereo,
-        // 5.1, 7.1, and any other input whose channel_layout is known.
-        let args = build_args(
-            &input_lossy,
-            &output_lossy,
-            None,
-            additional_ffmpeg_args.as_ref(),
-        );
-        tracing::debug!("Running ffmpeg with args: {:?}", args);
-        let (success, code, stdout, stderr) = run_ffmpeg(app, &args).await?;
-
-        if !stdout.is_empty() {
-            tracing::debug!("ffmpeg stdout: {}", String::from_utf8_lossy(&stdout));
-        }
-        if !stderr.is_empty() {
-            tracing::debug!("ffmpeg stderr: {}", String::from_utf8_lossy(&stderr));
-        }
-
-        if !success {
-            let stderr_str = String::from_utf8_lossy(&stderr);
-            // The auto-aresample path fails on multi-channel inputs with
-            // unknown layout. Recover the channel count from the error
-            // and retry with an explicit equal-mix pan filter.
-            if let Some(channels) = parse_rematrix_channel_count(&stderr_str) {
-                tracing::warn!(
-                    "audio normalization: ffmpeg could not auto-downmix \
-                     {} channels with unknown layout; retrying with \
-                     explicit pan filter (#500)",
-                    channels
-                );
-                let filter = build_equal_mix_pan_filter(channels);
-                let retry_args = build_args(
-                    &input_lossy,
-                    &output_lossy,
-                    Some(&filter),
-                    additional_ffmpeg_args.as_ref(),
-                );
-                tracing::debug!("Running ffmpeg (retry) with args: {:?}", retry_args);
-                let (retry_success, retry_code, _retry_stdout, retry_stderr) =
-                    run_ffmpeg(app, &retry_args).await?;
-                if !retry_success {
-                    bail!(
-                        "ffmpeg failed (after pan-filter retry for {} channels) \
-                         with exit code: {:?}\nStderr: {}",
-                        channels,
-                        retry_code,
-                        String::from_utf8_lossy(&retry_stderr)
-                    );
-                }
-            } else {
-                bail!(
-                    "ffmpeg failed with exit code: {:?}\nStderr: {}",
-                    code,
-                    stderr_str
-                );
-            }
-        }
-
-        if !output.exists() {
-            bail!("ffmpeg succeeded but output file was not created");
-        }
-
-        let out_meta = fs::metadata(&output)?;
-        if out_meta.len() <= 44 {
-            bail!(
-                "ffmpeg produced an empty WAV file ({} bytes): {}",
-                out_meta.len(),
-                output.display()
-            );
-        }
-
-        tracing::info!("audio normalization: success -> {}", output.display());
-        Ok(())
-    }
-
-    normalize_inner(&app, input, output, additional_ffmpeg_args)
-        .await
-        .map_err(|e| e.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Mutex};
+
+    fn sample(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/audio-input/tests/data").join(name)
+    }
+
+    #[tokio::test]
+    async fn prepares_a_file_and_reports_progress() {
+        let folder = tempfile::tempdir().unwrap();
+        let output = folder.path().join("new folder/prepared.wav");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let steps = seen.clone();
+        prepare(sample("late-aac.mp4"), output.clone(), move |percent| steps.lock().unwrap().push(percent)).await.unwrap();
+        // A second and a half, and what fills up the last packet.
+        let samples = (std::fs::metadata(&output).unwrap().len() - 44) / 2;
+        assert!((24_000..24_400).contains(&samples), "{samples}");
+        let steps = seen.lock().unwrap();
+        assert!(steps.len() > 1 && steps.is_sorted() && steps.iter().all(|percent| (0..=100).contains(percent)));
+    }
+
+    #[tokio::test]
+    async fn says_what_to_do_without_ffmpeg() {
+        let folder = tempfile::tempdir().unwrap();
+        let output = folder.path().join("prepared.wav");
+        let problem = audio_input::Reader::open(&sample("dolby.mkv")).err().unwrap();
+        let error = convert_with_ffmpeg(None, &sample("dolby.mkv"), &output, &problem, || false).await.unwrap_err();
+        assert_eq!(
+            error,
+            "audio_not_supported: this kind of sound isn't supported (Dolby Digital). \
+             Install FFmpeg, or convert the file to WAV, MP3, M4A or FLAC"
+        );
+        // Problems that FFmpeg can't solve don't send anybody to install it.
+        let missing = prepare(folder.path().join("missing.mp3"), output, |_| {}).await.unwrap_err();
+        assert!(missing.starts_with("audio_not_found: ") && !missing.contains("FFmpeg"), "{missing}");
+    }
+
+    #[tokio::test]
+    async fn draws_a_waveform() {
+        let parts = extract_audio_peaks(sample("flac.flac").to_string_lossy().into(), 20).await.unwrap();
+        assert_eq!(parts.len(), 20);
+        assert!(parts[2] > 0.2 && parts[8] < 0.01);
+    }
+
+    // cargo test ffmpeg_ -- --ignored
+    #[tokio::test]
+    #[ignore = "needs FFmpeg"]
+    async fn ffmpeg_reads_the_rest() {
+        let folder = tempfile::tempdir().unwrap();
+        let output = folder.path().join("prepared.wav");
+        prepare(sample("dolby.mkv"), output.clone(), |_| {}).await.unwrap();
+        let mut reader = audio_input::Reader::open(&output).unwrap();
+        assert_eq!((reader.info().rate, reader.info().channels), (16_000, 1));
+        assert!((reader.info().seconds.unwrap() - 1.0).abs() < 0.05);
+        assert!(reader.read(&mut Vec::new()).unwrap());
+
+        // Late sound stays late, as without FFmpeg.
+        let problem = AudioError::NoSound;
+        let ffmpeg = find_ffmpeg();
+        convert_with_ffmpeg(ffmpeg.clone(), &sample("late-aac.mp4"), &output, &problem, || false).await.unwrap();
+        let (mut reader, mut samples) = (audio_input::Reader::open(&output).unwrap(), Vec::new());
+        while reader.read(&mut samples).unwrap() {}
+        let first = samples.iter().position(|sample| sample.abs() > 0.05).unwrap() as f64 / 16_000.0;
+        assert!((0.6..0.62).contains(&first), "{first}");
+
+        let cancelled = convert_with_ffmpeg(ffmpeg.clone(), &sample("dolby.mkv"), &output, &problem, || true).await;
+        assert_eq!(cancelled.unwrap_err(), "cancelled: cancelled");
+        let notes = folder.path().join("notes.txt");
+        std::fs::write(&notes, "Not a recording at all.").unwrap();
+        let error = prepare(notes, output, |_| {}).await.unwrap_err();
+        assert!(error.starts_with("audio_not_supported: ") && error.contains("FFmpeg can't read it either: "), "{error}");
+    }
+
+    #[test]
+    fn mixes_before_it_resamples() {
+        let args = ffmpeg_args(Path::new("/in put.mxf"), Path::new("/out.wav"), Some("pan=mono|c0=c0"));
+        let after = |name: &str| args[args.iter().position(|arg| arg == name).unwrap() + 1].to_str().unwrap();
+        assert_eq!(after("-i"), "file:/in put.mxf");
+        assert_eq!(after("-af"), "pan=mono|c0=c0,aresample=16000:async=1:first_pts=0");
+        assert_eq!(after("-protocol_whitelist"), "file");
+        assert_eq!(args.last().unwrap(), "file:/out.wav");
+    }
 
     #[test]
     fn parse_rematrix_60_channels_from_real_log() {
@@ -392,32 +390,5 @@ mod tests {
         assert!(f.ends_with("+0.016667*c59"));
         assert_eq!(f.matches('+').count(), 59);
         assert_eq!(f.matches('*').count(), 60);
-    }
-
-    #[test]
-    fn build_args_without_filter_has_no_af() {
-        let args = build_args("/in.wav", "/out.wav", None, None);
-        assert!(args.iter().any(|s| s == "-i"));
-        assert!(args.iter().any(|s| s == "/in.wav"));
-        assert!(args.iter().any(|s| s == "/out.wav"));
-        assert!(!args.iter().any(|s| s == "-af"));
-        assert!(args.iter().any(|s| s == "-y"));
-    }
-
-    #[test]
-    fn build_args_with_filter_inserts_af_before_extras() {
-        let extras = vec!["-threads".to_string(), "2".to_string()];
-        let args = build_args(
-            "/in.wav",
-            "/out.wav",
-            Some("pan=mono|c0=c0"),
-            Some(&extras),
-        );
-        let af_idx = args.iter().position(|s| s == "-af").expect("-af present");
-        assert_eq!(args[af_idx + 1], "pan=mono|c0=c0");
-        let threads_idx = args.iter().position(|s| s == "-threads").unwrap();
-        let y_idx = args.iter().position(|s| s == "-y").unwrap();
-        assert!(af_idx < threads_idx, "-af must come before user extras");
-        assert!(threads_idx < y_idx, "extras must come before -y");
     }
 }
