@@ -4,6 +4,7 @@ pub mod auto;
 pub mod engine;
 pub mod keyword_boost;
 pub mod engines;
+pub mod export;
 pub mod vendor;
 pub mod manifest;
 pub mod model_manager;
@@ -15,6 +16,7 @@ pub mod utils;
 pub mod formatting;
 pub mod ggml_header;
 pub mod post_process;
+pub mod timebase;
 
 // Re-exports (crate users only need these)
 pub use engine::{Engine, EngineConfig, ContentFormatting, TranscribeOutput};
@@ -23,6 +25,7 @@ pub use types::{Callbacks, DiarizeBackend, LabeledProgressFn, NewSegmentFn, Segm
 pub use model_manager::ModelManager;
 pub use utils::{get_translate_languages, get_whisper_languages};
 pub use formatting::{CensorStyle, CueTiming, FormatStyle, PostProcessConfig, StyleScript, StyleValues, style_script, style_values, process_segments, TextCase, TextDensity};
+pub use timebase::FrameRate;
 
 /// Install whisper.cpp logging hooks so output is routed through Rust's tracing system
 /// instead of raw stderr, allowing filters to suppress chatty internal logs.

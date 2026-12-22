@@ -15,7 +15,13 @@ import type { FormatStyleId, Settings } from "@/types";
  */
 export type CaptionStyleId = FormatStyleId;
 
-export const CAPTION_STYLE_IDS: readonly CaptionStyleId[] = ["youtube", "social", "broadcast", "film"];
+/**
+ * Every style the formatter has (`FormatStyle::ALL` in Rust), in the order
+ * they are offered. `standard` suits any kind of video, and `social` is the
+ * one for vertical video. An id is stored with settings and transcripts, so
+ * it can't be renamed or removed.
+ */
+export const CAPTION_STYLE_IDS = ["standard", "youtube", "social", "broadcast", "film"] as readonly CaptionStyleId[];
 
 // Whose guideline each style follows, shown as "<name>-style". Proper names, so not translated.
 export const CAPTION_STYLE_REFERENCES: Partial<Record<CaptionStyleId, string>> = {
