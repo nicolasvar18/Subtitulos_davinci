@@ -634,7 +634,7 @@ local function scenarios(sandbox)
         mock.occupy(tl, "audio", 1, 86400 + 48, 86400 + 480)
         mock.occupy(tl, "audio", 2, 86400 + 240, 86400 + 960)
         mock.occupy(tl, "audio", 3, 86400, 86400 + 2400)
-        tl:SetMarkInOut(24, 100, "video")
+        tl.marks.video, tl.marks.audio = { ["in"] = 24, out = 100 }, { ["in"] = 24 }
     end
     local function deliver_state(world)
         local r = world.render
@@ -710,6 +710,19 @@ local function scenarios(sandbox)
         world.render.jobs = { { JobId = "x", TargetDir = "/tmp", OutputFilename = "film.mov", pct = 1 } }
         world.render.running, world.render.speed = "x", 0
     end)
+
+    for _, readable in ipairs({ true, false }) do
+        scene("export when Deliver has no folder" .. (readable and "" or " to read"), {
+            world = { export_preset_fails = not readable }, timeline = export_timeline(),
+        }, function(app, world, tl)
+            fill(tl)
+            world.render.settings.TargetDir = readable and "" or "/Users/me/renders"
+            local done = app:export({ inputTracks = { "1" }, outputDir = app.out, defaultRenderDir = "/Users/me/Movies" })
+            same(done.completed, true, "works")
+            same(world.render.settings.TargetDir, "/Users/me/Movies", "the user's next render won't go to the app's folder")
+            same(done.restored, readable, "a folder that couldn't be read is reported")
+        end)
+    end
 
     scene("export with a different WAV preset", { world = { other_wav_preset = "Mi WAV" }, timeline = export_timeline() },
         function(app, world, tl)

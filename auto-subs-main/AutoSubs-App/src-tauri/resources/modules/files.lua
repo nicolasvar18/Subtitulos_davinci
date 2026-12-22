@@ -2,7 +2,9 @@
 --
 -- Up to 21.0 the script state has `io`. The 21.1 sandbox removed it, and there
 -- fu:OpenFile is the one way left: ReadLine returns at most 65535 bytes of a
--- line, WriteLine takes any string, and Write silently ignores strings.
+-- line, WriteLine takes any string, and Write silently ignores strings. It is
+-- also tried when `io` can't open a file, since on Windows `io` only takes paths
+-- in the system code page.
 --
 ---@diagnostic disable: undefined-global
 local M = {}
@@ -29,39 +31,41 @@ end
 -- The whole file as a string, or nil plus the reason.
 function M.read(path)
     local lib = native_io()
-    if lib then
-        local file, err = lib.open(path, "rb")
-        if not file then return nil, err end
-        local text = file:read("*a")
-        file:close()
-        return text
-    end
-    return AutoSubs_read_text(path)
+    local file = lib and lib.open(path, "rb")
+    if not file then return AutoSubs_read_text(path) end
+    local text = file:read("*a")
+    file:close()
+    return text
 end
 
--- Replace a file's content. `text` must end in a line break and hold no line
--- longer than ReadLine can return. With `io` the file appears complete or not at
--- all; with fu:OpenFile a reader can catch it half-written, so whoever reads it
--- checks its length.
+-- Write next to the target and rename, so the file appears complete or not at
+-- all. nil when `io` can't open the path.
+local function write_with_io(lib, path, text)
+    local rename, remove = native_os("rename"), native_os("remove")
+    local target = rename and (path .. ".tmp") or path
+    local file = lib.open(target, "wb")
+    if not file then return nil end
+    local wrote, err = file:write(text)
+    file:close()
+    if not wrote or target == path then return wrote and true or false, err end
+    local ok
+    ok, err = rename(target, path)
+    if not ok and remove then
+        -- Windows refuses to rename over an existing file.
+        remove(path)
+        ok, err = rename(target, path)
+    end
+    return ok and true or false, err
+end
+
+-- Replace a file's content; true, or nil/false plus the reason. `text` must end in
+-- a line break and hold no line longer than ReadLine can return. Without `io` a
+-- reader can catch the file half-written, so whoever reads it checks its length.
 function M.write(path, text)
     local lib = native_io()
     if lib then
-        local rename, remove = native_os("rename"), native_os("remove")
-        local target = rename and (path .. ".tmp") or path
-        local file, err = lib.open(target, "wb")
-        if not file then return nil, err end
-        local wrote, write_err = file:write(text)
-        file:close()
-        if not wrote then return nil, write_err end
-        if target == path then return true end
-        local ok, rename_err = rename(target, path)
-        if not ok and remove then
-            -- Windows refuses to rename over an existing file.
-            remove(path)
-            ok, rename_err = rename(target, path)
-        end
-        if not ok then return nil, rename_err end
-        return true
+        local ok, err = write_with_io(lib, path, text)
+        if ok ~= nil then return ok, err end
     end
 
     local fu = fusion_object()

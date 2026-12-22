@@ -170,8 +170,16 @@ function M.new_timeline(world, opts)
         if key == "timelineFrameRate" then return self.fps end
         if key == "timelineDropFrameTimecode" then return self.drop end
     end
-    function tl:GetCurrentTimecode() return self.timecode end
-    function tl:SetCurrentTimecode(tc) self.timecode = tc return true end
+    -- Fusion and Media have no timecode to read.
+    function tl:GetCurrentTimecode()
+        local page = self.world.page
+        if page ~= "fusion" and page ~= "media" then return self.timecode end
+    end
+    function tl:SetCurrentTimecode(tc)
+        self.timecode = tc
+        if self.world.page == "deliver" then self.world.deliver_playhead = tc end
+        return true
+    end
 
     function tl:GetTrackCount(kind) return #self.tracks[kind] end
     function tl:AddTrack(kind)
@@ -222,10 +230,12 @@ function M.new_timeline(world, opts)
         return out
     end
     function tl:SetMarkInOut(first, last, kind)
+        -- Measured: on Deliver it returns false and loses the Out point.
+        local whole = self.world.page ~= "deliver"
         for _, k in ipairs(kind and kind ~= "all" and { kind } or { "video", "audio" }) do
-            self.marks[k] = { ["in"] = first, out = last }
+            self.marks[k] = { ["in"] = first, out = whole and last or nil }
         end
-        return true
+        return whole
     end
     function tl:ClearMarkInOut(kind)
         for _, k in ipairs(kind and kind ~= "all" and { kind } or { "video", "audio" }) do self.marks[k] = {} end
@@ -431,7 +441,8 @@ end
 local function new_project(world)
     local project = { id = new_id("project"), name = "Test project" }
     local render = {
-        format = "mov", codec = "ProRes422HQ", mode = 0, settings = { TargetDir = "/Users/me/renders" },
+        format = "mov", codec = "ProRes422HQ", mode = 0,
+        settings = { TargetDir = "/Users/me/películas & <más>" },
         presets = { "H.264 Master", "Audio Only" }, saved = {}, jobs = {}, speed = 25,
     }
     world.render = render
@@ -472,7 +483,8 @@ local function new_project(world)
         on_deliver()
         if world.no_backup_preset then return false end
         local copy = {}
-        for k, v in pairs(render.settings) do copy[k] = v end
+        -- Presets don't keep the folder.
+        for k, v in pairs(render.settings) do if k ~= "TargetDir" then copy[k] = v end end
         render.saved[name] = { format = render.format, codec = render.codec, settings = copy }
         table.insert(render.presets, name)
         return true
@@ -484,9 +496,11 @@ local function new_project(world)
         if not known then return false end
         local saved = render.saved[name]
         if saved then
+            saved.settings.TargetDir = render.settings.TargetDir
             render.format, render.codec, render.settings = saved.format, saved.codec, saved.settings
         elseif name == "Audio Only" or name == world.other_wav_preset then
-            render.format, render.codec = "wav", "lpcm"
+            -- The API has no name for WAV.
+            render.format, render.codec = "unknown", ""
         else
             render.format, render.codec = "mp4", "H264"
         end
@@ -506,8 +520,11 @@ local function new_project(world)
         for k, v in pairs(settings) do render.settings[k] = v end
         if settings.MarkIn then
             -- Setting a range moves the marks of the timeline.
-            local first = world.timeline.start_frame
-            world.timeline:SetMarkInOut(settings.MarkIn - first, settings.MarkOut - first)
+            local tl = world.timeline
+            for _, kind in ipairs({ "video", "audio" }) do
+                tl.marks[kind] = { ["in"] = settings.MarkIn - tl.start_frame,
+                    out = settings.MarkOut < tl:GetEndFrame() - 1 and settings.MarkOut - tl.start_frame or nil }
+            end
         end
         return true
     end
@@ -515,10 +532,15 @@ local function new_project(world)
         on_deliver()
         if world.job_refused then return "" end
         local s = render.settings
+        if (s.TargetDir or "") == "" then
+            world.crashed = "a job without a folder opens a dialog"
+            error(world.crashed)
+        end
         local enabled = {}
         for i, track in ipairs(world.timeline.tracks.audio) do if track.enabled then enabled[#enabled + 1] = i end end
         table.insert(render.jobs, {
-            JobId = new_id("job"), TargetDir = s.TargetDir, OutputFilename = s.CustomName .. ".wav",
+            JobId = new_id("job"), TargetDir = s.TargetDir,
+            OutputFilename = s.CustomName .. (render.format == "unknown" and ".wav" or "." .. render.format),
             MarkIn = s.MarkIn, MarkOut = math.min(s.MarkOut, world.timeline:GetEndFrame() - 1),
             pct = 0, status = "Listo", tracks = enabled, settings = { AudioBitDepth = s.AudioBitDepth,
                 ExportVideo = s.ExportVideo, AudioSampleRate = s.AudioSampleRate },
@@ -553,6 +575,7 @@ local function new_project(world)
         local job = find(render.running)
         if job then job.status = "Cancelado" end
         render.running = nil
+        world.deliver_playhead = "rendered"
     end
     function project:IsRenderingInProgress() return render.running ~= nil end
     function project:GetRenderJobStatus(id)
@@ -575,6 +598,7 @@ local function new_project(world)
             job.err, job.status, self.running = world.render_error, "Error", nil
         elseif job.pct == 100 then
             job.status, self.running = "Finalizado", nil
+            world.deliver_playhead = "rendered"
             if not world.no_output then M.write_file(job.TargetDir .. "/" .. job.OutputFilename, "RIFF") end
         end
     end
@@ -603,8 +627,23 @@ function M.install(opts)
     local manager = { GetCurrentProject = function() return world.project end }
     local resolve_object = {}
     function resolve_object:GetProjectManager() return manager end
-    function resolve_object:GetCurrentPage() return world.page end
-    function resolve_object:OpenPage(page) world.page = page return true end
+    -- No answer while something renders.
+    function resolve_object:GetCurrentPage() if not world.render.running then return world.page end end
+    function resolve_object:OpenPage(page)
+        world.page = page
+        -- Deliver has a playhead of its own.
+        if page == "deliver" and world.deliver_playhead then world.timeline.timecode = world.deliver_playhead end
+        return true
+    end
+    function resolve_object:ExportRenderPreset(name, dir)
+        if world.export_preset_fails or not world.render.saved[name] then return false end
+        local folder = world.render.settings.TargetDir or ""
+        folder = folder:gsub("&", "&amp;"):gsub("<", "&lt;")
+        M.write_file(dir .. "/" .. name .. ".xml", "<?xml version=\"1.0\"?>\n<SyRecordInfo>\n "
+            .. (folder == "" and "<RecordTargetDir/>" or "<RecordTargetDir>" .. folder .. "</RecordTargetDir>")
+            .. "\n</SyRecordInfo>\n")
+        return true
+    end
     function resolve_object:GetVersionString() return "21.0.4.5" end
     function resolve_object:GetProductName() return opts.product or "DaVinci Resolve" end
     function resolve_object:Fusion() return _G.fusion end

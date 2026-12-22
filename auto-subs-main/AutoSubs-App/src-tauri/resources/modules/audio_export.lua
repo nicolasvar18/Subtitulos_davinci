@@ -6,13 +6,19 @@
 -- comes back after success, failure, cancellation or a restart of this script.
 --
 -- Measured on 21.0.4.5:
---   * SetTrackEnable returns true but does nothing on the Deliver page, so tracks
---     change on the Edit page and are read back.
+--   * On the Deliver page SetTrackEnable returns true and does nothing, and
+--     SetMarkInOut loses the Out point. Both are used on Edit and read back.
 --   * Every render setting call opens the Deliver page, and setting a range moves
 --     the timeline's In/Out marks. That fixes the order for putting things back:
---     render settings, marks, tracks, playhead and last the page.
---   * WAV can only be chosen by loading a preset; GetRenderCodecs("wav") is empty.
+--     render settings, then on Edit the marks, tracks and playhead, then the page.
+--   * Deliver keeps a playhead of its own, left at the last frame rendered.
+--   * Fusion and Media have no timecode to read.
+--   * WAV can only be chosen by loading a preset, and afterwards Resolve calls the
+--     format "unknown". The name of the queued file is what tells.
 --   * MarkIn and MarkOut are both rendered.
+--   * Render presets leave out the target folder. It can be read from the file of
+--     an exported preset, but not be emptied again. Never add a job to find it out:
+--     without a folder Resolve opens a dialog and the script waits for the user.
 --   * JobStatus is translated, so only Error and CompletionPercentage are read.
 --
 ---@diagnostic disable: undefined-global
@@ -116,10 +122,10 @@ local function restore_marks(timeline, marks)
     if not marks then return true end
     for _, kind in ipairs({ "video", "audio" }) do
         local m = marks[kind]
-        if m["in"] ~= nil and m.out ~= nil then
+        call(timeline, "ClearMarkInOut", kind)
+        -- The user may have set only one of the two; nil leaves the other out.
+        if m["in"] ~= nil or m.out ~= nil then
             call(timeline, "SetMarkInOut", m["in"], m.out, kind)
-        else
-            call(timeline, "ClearMarkInOut", kind)
         end
     end
     local now = read_marks(timeline)
@@ -132,20 +138,48 @@ local function return_to_page(ctx, page)
     end
 end
 
--- Read before anything about rendering, since even asking for the list of presets
--- opens Deliver.
+-- Read before anything about presets, since even asking for their list opens
+-- Deliver, and not while something renders, when Resolve doesn't tell the page.
 local function save_state(ctx, project, timeline)
+    local page = call(ctx.resolve, "GetCurrentPage")
+    local position = call(timeline, "GetCurrentTimecode")
+    if not position then
+        call(ctx.resolve, "OpenPage", "edit")
+        position = call(timeline, "GetCurrentTimecode")
+    end
     return {
         projectId = call(project, "GetUniqueId"),
         timelineId = call(timeline, "GetUniqueId"),
-        page = call(ctx.resolve, "GetCurrentPage"),
-        timecode = call(timeline, "GetCurrentTimecode"),
+        page = page,
+        timecode = position,
         marks = read_marks(timeline),
         tracks = read_tracks(timeline),
     }
 end
 
-local function save_render_settings(project, state)
+local function restore_playhead(timeline, position)
+    local now = call(timeline, "GetCurrentTimecode")
+    if position and now and now ~= position then
+        call(timeline, "SetCurrentTimecode", position)
+    end
+end
+
+local XML_ENTITIES = { lt = "<", gt = ">", quot = '"', apos = "'", amp = "&" }
+
+-- The folder chosen on the Deliver page: "" when there is none, nil when it can't
+-- be read.
+local function read_target_dir(ctx, preset)
+    if not call(ctx.resolve, "ExportRenderPreset", preset, ctx.mailbox) then return nil end
+    local path = ctx.join(ctx.mailbox, preset .. ".xml")
+    local text = files.read(path)
+    files.remove(path)
+    if not text then return nil end
+    if text:find("<RecordTargetDir/>", 1, true) then return "" end
+    local dir = text:match("<RecordTargetDir>(.-)</RecordTargetDir>")
+    return dir and (dir:gsub("&(%a+);", XML_ENTITIES))
+end
+
+local function save_render_settings(ctx, project, state)
     local format = call(project, "GetCurrentRenderFormatAndCodec")
     if type(format) == "table" and format.format and format.codec then
         state.format, state.codec = format.format, format.codec
@@ -155,6 +189,7 @@ local function save_render_settings(project, state)
     local name = BACKUP_PRESET_PREFIX .. os.date("!%Y%m%d-%H%M%S") .. "-" .. math.random(1000, 9999)
     if call(project, "SaveAsNewRenderPreset", name) then
         state.preset = name
+        state.targetDir = read_target_dir(ctx, name)
     end
 end
 
@@ -175,7 +210,11 @@ local function restore_render_settings(project, state)
         -- Without the backup the export flags would stay on audio only.
         call(project, "SetRenderSettings", { SelectAllFrames = true, ExportVideo = true, ExportAudio = true })
     end
-    return state.preset ~= nil and (not state.format
+    -- A folder that was empty gets the user's own video folder, so that their next
+    -- render doesn't end up among the app's files.
+    local dir = state.targetDir ~= "" and state.targetDir or state.defaultDir
+    if dir then call(project, "SetRenderSettings", { TargetDir = dir }) end
+    return state.preset ~= nil and state.targetDir ~= nil and (not state.format
         or (type(now) == "table" and now.format == state.format and now.codec == state.codec))
 end
 
@@ -193,6 +232,7 @@ local function restore_state(ctx, project, timeline, state)
         end
     end
     if timeline then
+        call(ctx.resolve, "OpenPage", "edit")
         if not restore_marks(timeline, state.marks) then
             problems[#problems + 1] = "the In and Out points"
         end
@@ -200,12 +240,11 @@ local function restore_state(ctx, project, timeline, state)
         if #stuck > 0 then
             problems[#problems + 1] = "audio track " .. table.concat(stuck, ", ")
         end
-        if state.timecode and call(timeline, "GetCurrentTimecode") ~= state.timecode then
-            call(timeline, "SetCurrentTimecode", state.timecode)
-        end
+        restore_playhead(timeline, state.timecode)
     end
     if elsewhere and open_timeline then call(project, "SetCurrentTimeline", open_timeline) end
     return_to_page(ctx, state.page)
+    if timeline and not elsewhere then restore_playhead(timeline, state.timecode) end
     return problems
 end
 
@@ -214,7 +253,7 @@ end
 -- ---------------------------------------------------------------------------
 
 local function state_path(ctx)
-    return ctx.mailbox .. (AUTOSUBS_SEP or "/") .. STATE_FILE
+    return ctx.join(ctx.mailbox, STATE_FILE)
 end
 
 local function write_state_file(ctx, state)
@@ -341,24 +380,6 @@ local function remove_stale_presets(project)
     end
 end
 
-local function is_wav(project)
-    local format = call(project, "GetCurrentRenderFormatAndCodec")
-    return type(format) == "table" and format.format == "wav"
-end
-
--- "Audio Only" ships with Resolve, and its English name also works in other
--- languages. If it was removed or renamed, any preset that writes WAV will do.
-local function choose_wav(project)
-    if call(project, "LoadRenderPreset", AUDIO_PRESET) and is_wav(project) then return true end
-    for _, name in pairs(call(project, "GetRenderPresetList") or {}) do
-        if type(name) == "string" and name:sub(1, #BACKUP_PRESET_PREFIX) ~= BACKUP_PRESET_PREFIX
-            and call(project, "LoadRenderPreset", name) and is_wav(project) then
-            return true
-        end
-    end
-    return false
-end
-
 local function find_job(project, id)
     for _, entry in ipairs(call(project, "GetRenderJobList") or {}) do
         if entry.JobId == id or entry.Id == id then return entry end
@@ -366,50 +387,71 @@ local function find_job(project, id)
     return {}
 end
 
-local function join(dir, name)
-    local sep = AUTOSUBS_SEP or "/"
-    return dir:sub(-1) == sep and dir .. name or dir .. sep .. name
-end
-
-local function start_render(job, request, name)
-    local project, timeline, rate = job.project, job.timeline, job.rate
-    if not choose_wav(project) then
-        fail("render_failed", "Resolve has no render preset for WAV audio",
-            "The '" .. AUDIO_PRESET .. "' preset is missing. On the Deliver page choose any WAV "
-            .. "preset, or save one that exports Wave audio without video, and try again.")
-    end
+-- Queue the export with the preset that is loaded. Returns the job's id and its
+-- entry in the queue; or nil, the reason, and whether another preset could help.
+local function queue_wav(job, settings)
+    local project = job.project
     -- 1 is "Single clip"; "Individual clips" would write one file per clip.
     call(project, "SetCurrentRenderMode", 1)
-    local settings = {
+    if not call(project, "SetRenderSettings", settings) then
+        return nil, "SetRenderSettings returned false for the folder " .. settings.TargetDir, false
+    end
+    -- Not every version knows these two; the engine reads any sample rate.
+    call(project, "SetRenderSettings", { AudioSampleRate = SAMPLE_RATE })
+    local seconds = timecode.to_seconds(job.stop - job.first, job.rate)
+    call(project, "SetRenderSettings", { AudioBitDepth = seconds > MAX_24_BIT_SECONDS and 16 or 24 })
+
+    local id = call(project, "AddRenderJob")
+    if type(id) ~= "string" or id == "" then
+        return nil, "AddRenderJob gave no job. Resolve may not be able to write to " .. settings.TargetDir, false
+    end
+    local entry = find_job(project, id)
+    if tostring(entry.OutputFilename):lower():match("%.wav$") then return id, entry end
+    call(project, "DeleteRenderJob", id)
+    return nil, "it would write " .. tostring(entry.OutputFilename) .. " instead of a WAV file", true
+end
+
+-- "Audio Only" ships with Resolve, and its English name also works in other
+-- languages. If it was removed or changed, any preset that writes WAV will do.
+local function queue_audio(job, settings)
+    local presets = { AUDIO_PRESET }
+    for _, name in pairs(call(job.project, "GetRenderPresetList") or {}) do
+        if type(name) == "string" and name ~= AUDIO_PRESET
+            and name:sub(1, #BACKUP_PRESET_PREFIX) ~= BACKUP_PRESET_PREFIX then
+            presets[#presets + 1] = name
+        end
+    end
+    for _, name in ipairs(presets) do
+        if call(job.project, "LoadRenderPreset", name) then
+            local id, found, other_preset = queue_wav(job, settings)
+            if id then return id, found end
+            if name == AUDIO_PRESET and not other_preset then
+                fail("render_failed", "Resolve did not accept the audio export", found)
+            end
+        end
+    end
+    fail("render_failed", "Resolve has no render preset for WAV audio",
+        "The '" .. AUDIO_PRESET .. "' preset is missing. On the Deliver page save a preset that exports "
+        .. "Wave audio without video, and try again.")
+end
+
+local function start_render(ctx, job, request, name)
+    local project, timeline, rate = job.project, job.timeline, job.rate
+    local id, entry = queue_audio(job, {
         TargetDir = request.outputDir,
         CustomName = name,
         ExportVideo = false,
         ExportAudio = true,
         MarkIn = job.first,
         MarkOut = job.stop - 1,
-    }
-    if not project:SetRenderSettings(settings) then
-        fail("render_failed", "Resolve did not accept the audio export settings",
-            "SetRenderSettings returned false for the folder " .. tostring(request.outputDir))
-    end
-    -- Not every version knows these two; the engine reads any sample rate.
-    call(project, "SetRenderSettings", { AudioSampleRate = SAMPLE_RATE })
-    local seconds = timecode.to_seconds(job.stop - job.first, rate)
-    call(project, "SetRenderSettings", { AudioBitDepth = seconds > MAX_24_BIT_SECONDS and 16 or 24 })
-
-    local id = project:AddRenderJob()
-    if type(id) ~= "string" or id == "" then
-        fail("render_failed", "Resolve did not add the audio export to its render queue",
-            "AddRenderJob returned " .. tostring(id))
-    end
+    })
     job.id, job.started = id, os.time()
 
     -- What Resolve will really render decides the offset, not what was asked.
-    local entry = find_job(project, id)
     local first = tonumber(entry.MarkIn) or job.first
     local last = tonumber(entry.MarkOut) or (job.stop - 1)
     job.audio = {
-        path = join(entry.TargetDir or request.outputDir, entry.OutputFilename or (name .. ".wav")),
+        path = ctx.join(entry.TargetDir or request.outputDir, entry.OutputFilename or (name .. ".wav")),
         markIn = first,
         markOut = last,
         offset = timecode.to_seconds(first - timeline:GetStartFrame(), rate),
@@ -452,7 +494,8 @@ end
 --[[
     Start an export. Returns at once; ask with M.progress.
 
-    request: { outputDir, inputTracks = { "1", ... }, exportRange = "entire" | "inout" }
+    request: { outputDir, inputTracks = { "1", ... }, exportRange = "entire" | "inout",
+               defaultRenderDir = where the user keeps videos }
 ]]
 function M.start(ctx, request)
     if running then
@@ -467,12 +510,8 @@ function M.start(ctx, request)
         return failure({ code = "no_timeline", message = "No timeline is open in Resolve" })
     end
 
-    local job = { project = project, timeline = timeline, state = save_state(ctx, project, timeline) }
+    local job = { project = project, timeline = timeline }
     local prepared, err = pcall(function()
-        if not job.state.tracks then
-            fail("track_toggle_failed", "This version of Resolve doesn't report which audio tracks are on",
-                "GetIsTrackEnabled is not available")
-        end
         if type(request.outputDir) ~= "string" or request.outputDir == "" then
             fail("render_failed", "The app did not say where to save the audio")
         end
@@ -508,11 +547,16 @@ function M.start(ctx, request)
                     "Wait for it to finish or stop it on the Deliver page, then try again.")
             end
         end
+        job.state = save_state(ctx, project, timeline)
+        if not job.state.tracks then
+            fail("track_toggle_failed", "This version of Resolve doesn't report which audio tracks are on",
+                "GetIsTrackEnabled is not available")
+        end
         remove_stale_jobs(project, false)
         remove_stale_presets(project)
     end)
     if not prepared then
-        return_to_page(ctx, job.state.page)
+        if job.state then return_to_page(ctx, job.state.page) end
         return failure(err)
     end
 
@@ -529,10 +573,12 @@ function M.start(ctx, request)
                 "audio track " .. table.concat(stuck, ", ") .. " did not change")
         end
         call(ctx.resolve, "OpenPage", "deliver")
-        save_render_settings(project, job.state)
+        job.state.defaultDir = type(request.defaultRenderDir) == "string" and request.defaultRenderDir ~= ""
+            and request.defaultRenderDir or nil
+        save_render_settings(ctx, project, job.state)
         write_state_file(ctx, job.state)
         local name = M.FILE_PREFIX .. os.date("!%Y%m%d-%H%M%S") .. "-" .. tostring(ctx.request_id or math.random(100000, 999999))
-        start_render(job, request, name)
+        start_render(ctx, job, request, name)
     end)
     if not ok then
         local problems = close(ctx, job)
