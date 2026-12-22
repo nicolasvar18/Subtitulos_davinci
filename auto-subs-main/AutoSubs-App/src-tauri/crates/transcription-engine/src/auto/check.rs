@@ -7,10 +7,20 @@
 
 use crate::types::WordTimestamp;
 
-/// Mean word confidence under which a section is worth a second opinion.
-pub const RETRY_CONFIDENCE: f32 = 0.55;
-/// Mean word confidence under which a person should look at the text.
-pub const REVIEW_CONFIDENCE: f32 = 0.65;
+/// Mean word confidence under which a section is worth a second opinion. Clean
+/// speech never gets there; with loud music behind it, asking again fixes some.
+pub const RETRY_CONFIDENCE: f32 = 0.8;
+/// Mean word confidence under which a person should look at the text. Measured
+/// on speech the engine had never seen: nearly every clip of Parakeet is over
+/// 0.95, and those under 0.85 had one word in three wrong. Whisper base gets
+/// there at 0.75.
+pub fn review_confidence(engine: &str) -> f32 {
+    if engine == "parakeet" {
+        0.85
+    } else {
+        0.75
+    }
+}
 /// Speech without any text shorter than this is not reported: a breath, a
 /// cough or a click can pass for speech that long.
 const MIN_EMPTY_SECS: f64 = 0.8;
@@ -171,6 +181,12 @@ fn scripts(language: &str) -> Option<&'static [Script]> {
     })
 }
 
+/// Languages whose alphabet Whisper spells almost byte by byte. It writes at
+/// most 220 pieces in one go: some 15 s of Hindi, over half a minute of Arabic.
+pub fn is_spelled_out(language: &str) -> bool {
+    matches!(scripts(language), Some([Script::Devanagari | Script::Thai | Script::Other]))
+}
+
 /// Names and brands keep their own alphabet, so part of the text may differ:
 /// up to half in Latin letters inside another alphabet, one letter in eight the
 /// other way round.
@@ -211,6 +227,11 @@ fn language_fits(text: &str, language: &str) -> bool {
     !found.is_reliable()
         || code == language
         || CLOSE.iter().any(|group| group.contains(&code) && group.contains(&language))
+}
+
+/// The language a text is written in, when there is no doubt about it.
+pub fn written_language(text: &str) -> Option<&'static str> {
+    whatlang::detect(text).filter(|found| found.is_reliable()).and_then(|found| whisper_code(found.lang()))
 }
 
 fn whisper_code(lang: whatlang::Lang) -> Option<&'static str> {
@@ -295,6 +316,12 @@ mod tests {
     }
     fn problems(text: &str, secs: f64, language: &str) -> Vec<Problem> {
         judge(&words(text, 0.9), secs, language).problems
+    }
+
+    #[test]
+    fn some_alphabets_take_whisper_more_room() {
+        assert!(["hi", "th", "ta", "ka"].iter().all(|l| is_spelled_out(l)));
+        assert!(["es", "ar", "ja", "zh", "ko", "he", "tr"].iter().all(|l| !is_spelled_out(l)));
     }
 
     #[test]

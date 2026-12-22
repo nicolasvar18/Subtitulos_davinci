@@ -33,6 +33,16 @@ impl Span {
 
 /// Longest audio handed to a recogniser at once. Whisper reads 30 s at most.
 pub const MAX_CHUNK_SECS: f64 = 28.0;
+/// The same for the languages whose text takes Whisper the most room.
+const MAX_SPELLED_OUT_SECS: f64 = 10.0;
+
+pub fn max_chunk_secs(language: &str) -> f64 {
+    if super::check::is_spelled_out(language) {
+        MAX_SPELLED_OUT_SECS
+    } else {
+        MAX_CHUNK_SECS
+    }
+}
 /// A silence longer than this always separates two chunks.
 const MAX_GAP_SECS: f64 = 2.0;
 /// How far back from the length limit a cut may move to find a quiet spot.

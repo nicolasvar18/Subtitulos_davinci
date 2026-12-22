@@ -19,16 +19,15 @@ mod sections;
 mod speakers;
 
 use crate::types::{Segment, SegmentAsr, WordTimestamp};
-use crate::vad::VadSettings;
+use crate::vad::{VadSettings, Voice};
 use asr::{languages, AsrEngine, Cancelled, LanguageListener, ParakeetAsr, WhisperAsr, PARAKEET_LANGUAGES};
 use check::Problem;
 use eyre::{bail, eyre, Result};
 use language::{Decision, Evidence, Window};
 use router::{Audio, Phrase, Router};
-use sections::{chunks, seam, Chunk, MAX_CHUNK_SECS};
+use sections::{chunks, max_chunk_secs, seam, Chunk};
 use std::path::PathBuf;
 
-pub use check::REVIEW_CONFIDENCE;
 pub use levels::level;
 pub use router::Forced;
 pub use sections::Span;
@@ -149,18 +148,21 @@ pub fn transcribe(samples: &[i16], models: &AutoModels, options: &AutoOptions, h
 
     hooks.progress(Stage::Speech, 0.0);
     let audio = level(samples);
-    let speech: Vec<Span> =
-        crate::vad::detect_speech(&models.vad.to_string_lossy(), &audio, &options.vad)?
-            .into_iter()
-            .map(|(start, end)| Span::new(start, end))
-            .collect();
+    let mut voices = crate::vad::detect_speech(&models.vad.to_string_lossy(), &audio, &options.vad)?;
+    if options.range.is_some() {
+        // Whoever asks about a section has heard somebody in it.
+        voices.iter_mut().for_each(|v| v.sure = true);
+    }
+    voices.retain(Voice::may_be_a_person);
     hooks.progress(Stage::Speech, 1.0);
     hooks.check()?;
-    if speech.is_empty() {
+    if voices.is_empty() {
         tracing::info!("nobody speaks in {:.1} s of audio", samples.len() as f64 / SAMPLE_RATE as f64);
         return Ok(AutoOutput::default());
     }
+    let speech: Vec<Span> = voices.iter().map(|v| Span::new(v.start, v.end)).collect();
     let all = boundaries::sharpen(&speech, &boundaries::Envelope::new(&audio));
+    let sure: Vec<Span> = all.iter().zip(&voices).filter(|(_, v)| v.sure).map(|(s, _)| *s).collect();
     let end = audio.len() as f64 / SAMPLE_RATE as f64;
     let range = options.range.unwrap_or(Span::new(0.0, end));
     let speech: Vec<Span> = all
@@ -219,11 +221,14 @@ pub fn transcribe(samples: &[i16], models: &AutoModels, options: &AutoOptions, h
         whisper: &mut whisper,
         languages: &known,
         forced: options.forced,
+        sure: &sure,
     };
     let mut phrases = recognise(&mut router, &audio, &speech, &spoken, &known, range, options, hooks)?;
     if fixed.is_some() {
         // Chosen by a person, so there is nothing to be unsure about.
         phrases.iter_mut().for_each(|p| p.language_confidence = None);
+    } else {
+        follow_the_text(&mut phrases);
     }
     Ok(assemble(phrases, &speech, end, warnings, &options.turns))
 }
@@ -308,7 +313,10 @@ fn recognise(
     let end = audio.len() as f64 / SAMPLE_RATE as f64;
     let work: Vec<(Chunk, Decision)> = spoken
         .iter()
-        .flat_map(|(spans, decision)| chunks(audio, spans, MAX_CHUNK_SECS).into_iter().map(|c| (c, *decision)))
+        .flat_map(|(spans, decision)| {
+            let longest = max_chunk_secs(known[decision.language]);
+            chunks(audio, spans, longest).into_iter().map(|c| (c, *decision))
+        })
         .collect();
     let total: f64 = work.iter().map(|(c, _)| c.speech_secs()).sum();
     let source = Audio {
@@ -359,6 +367,35 @@ fn recognise(
         hooks.progress(Stage::Text, done / total.max(1e-9));
     }
     Ok(phrases)
+}
+
+/// Parakeet writes the language it hears, whatever it was told, so its text can
+/// correct the ear: a stretch taken for another language that reads like the
+/// one spoken before or after it is in that one.
+fn follow_the_text(phrases: &mut [Phrase]) {
+    let mut from = 0;
+    while from < phrases.len() {
+        let language = phrases[from].language.clone();
+        let to = from + phrases[from..].iter().take_while(|p| p.language == language).count();
+        let run = &phrases[from..to];
+        if run.iter().all(|p| p.engine == "parakeet") {
+            let text: String = run.iter().flat_map(|p| &p.words).map(|w| w.text.as_str()).collect();
+            let written = check::written_language(&text).filter(|w| *w != language);
+            let neighbour = [from.checked_sub(1), Some(to)]
+                .into_iter()
+                .flatten()
+                .filter_map(|i| phrases.get(i))
+                .find(|p| written == Some(p.language.as_str()))
+                .map(|p| (p.language.clone(), p.language_confidence));
+            if let Some((language, confidence)) = neighbour {
+                for phrase in &mut phrases[from..to] {
+                    phrase.language = language.clone();
+                    phrase.language_confidence = confidence;
+                }
+            }
+        }
+        from = to;
+    }
 }
 
 /// Words of one phrase as a segment. In languages with spaces every word keeps
@@ -430,7 +467,7 @@ fn describe(phrase: &Phrase, confidence: Option<f32>) -> SegmentAsr {
         .filter(|p| !matches!(p, Problem::NoText | Problem::LowConfidence))
         .map(|p| p.code().to_string())
         .collect();
-    if confidence.is_some_and(|c| c < check::REVIEW_CONFIDENCE) {
+    if confidence.is_some_and(|c| c < check::review_confidence(phrase.engine)) {
         review.push(Problem::LowConfidence.code().to_string());
     }
     if phrase.language_confidence.is_some_and(|c| c < SURE_LANGUAGE) {
@@ -571,6 +608,30 @@ mod tests {
         let out = assemble(vec![one], &[Span::new(0.0, 2.5)], 3.0, vec![], &turns);
         let said: Vec<_> = out.segments.iter().map(|s| (s.speaker_id.as_deref().unwrap(), s.text.as_str())).collect();
         assert_eq!(said, [("1", "vienes mañana"), ("2", "claro que sí")]);
+    }
+
+    #[test]
+    fn the_text_corrects_the_ear_only_towards_a_neighbour() {
+        let german = "Initiierte Großbritannien eine Seeblockade gegen Deutschland.";
+        let ukrainian = "Тільки мутації в клітинах зародкової лінії передаються дітям, в той час, як мутації в інших місцях";
+        let languages = |list: &[(&str, &str)]| {
+            let mut phrases: Vec<Phrase> = list
+                .iter()
+                .enumerate()
+                .map(|(i, (text, language))| phrase(text, i as f64 * 10.0, 5.0, language, Some(0.6)))
+                .collect();
+            follow_the_text(&mut phrases);
+            phrases.iter().map(|p| p.language.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(languages(&[("Bald nach dem Ausbruch.", "de"), (german, "sl"), ("Und dann?", "de")]), ["de", "de", "de"]);
+        assert_eq!(languages(&[("Так.", "uk"), (ukrainian, "ru")]), ["uk", "uk"]);
+        // Nobody around speaks German, so the ear keeps the last word.
+        assert_eq!(languages(&[("Hola a todos.", "es"), (german, "sl")]), ["es", "sl"]);
+        // A quote stays a quote.
+        assert_eq!(
+            languages(&[("Hola a todos.", "es"), ("This is what everybody was talking about last week.", "en")]),
+            ["es", "en"]
+        );
     }
 
     #[test]

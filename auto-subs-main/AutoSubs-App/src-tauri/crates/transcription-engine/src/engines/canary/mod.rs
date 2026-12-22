@@ -105,7 +105,7 @@ pub async fn transcribe_canary(
         .as_ref()
         .and_then(|a| a.keywords.clone())
         .unwrap_or_default();
-    let mut engine = crate::engines::onnx::load_with_directml_fallback(use_gpu, || {
+    let mut engine = crate::engines::onnx::load_on_device(use_gpu, || {
         CanaryEngine::load_with_keywords(model_path, &keywords)
     })?;
     if let Some(cb) = progress_callback {

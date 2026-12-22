@@ -1,5 +1,6 @@
 //! Chooses the recogniser for each phrase and gives doubtful ones a second
-//! chance: once more with the audio around it, then with Whisper.
+//! chance: Parakeet once more with the audio around it and then Whisper, or
+//! Whisper once more with the phrase alone.
 
 use super::asr::{AsrEngine, LanguageListener, PARAKEET_LANGUAGES};
 use super::check::{judge, Problem, Verdict};
@@ -20,6 +21,11 @@ const STRAY_SECS: f64 = 0.5;
 /// Speech needed to ask the listener about one phrase, and how sure it has to be.
 const LISTEN_SECS: f64 = super::language::MIN_DECIDE_SECS;
 const LISTEN_CONFIDENCE: f32 = 0.6;
+/// Confidence a text needs when nothing else says that somebody spoke: the
+/// voice is not certain, or Parakeet heard no words in it. Whisper writes
+/// "Thank you for watching!" over music with 0.5, and up to 0.7.
+const PARAKEET_ALONE: f32 = 0.6;
+const WHISPER_ALONE: f32 = 0.75;
 
 /// Whisper does both jobs, so it is one object.
 pub trait Whisperer: AsrEngine + LanguageListener {}
@@ -77,6 +83,8 @@ pub struct Router<'a> {
     /// Codes in the order the listener reports them.
     pub languages: &'a [&'static str],
     pub forced: Option<Forced>,
+    /// Speech that is a voice beyond doubt.
+    pub sure: &'a [Span],
 }
 
 /// Audio with the padding a recogniser likes around the speech.
@@ -101,11 +109,23 @@ impl Audio<'_> {
 
 fn run(engine: &mut dyn AsrEngine, samples: &[f32], span: Span, language: &str) -> Result<Vec<WordTimestamp>> {
     let mut words = engine.transcribe(span.of(samples), language)?;
-    for word in &mut words {
-        word.start += span.start;
-        word.end += span.start;
-    }
+    shift(&mut words, span.start);
     Ok(words)
+}
+
+fn shift(words: &mut [WordTimestamp], secs: f64) {
+    for word in words {
+        word.start += secs;
+        word.end += secs;
+    }
+}
+
+/// A phrase with a little of the silence around it, for Whisper to hear alone.
+fn alone(audio: Audio<'_>, phrase: Span, own: Span) -> Span {
+    Span::new(
+        (phrase.start - WHISPER_PAD_SECS).max(own.start).max(0.0),
+        (phrase.end + WHISPER_PAD_SECS).min(own.end).min(audio.secs()),
+    )
 }
 
 /// The words spoken inside `span`, by their middle.
@@ -168,27 +188,50 @@ impl Router<'_> {
         let name = engine.name();
         let words = run(engine, audio.samples, span, language)?;
 
-        phrases(chunk, Span::new(f64::NEG_INFINITY, f64::INFINITY))
-            .into_iter()
-            .map(|(span, own, secs)| {
-                let words = inside(&words, own);
-                let verdict = judge(&words, secs, language);
-                let phrase = Phrase {
-                    span,
-                    words,
-                    engine: name,
-                    language: language.to_string(),
-                    language_confidence: None,
-                    reason,
-                    verdict,
-                };
-                if use_parakeet && self.forced.is_none() && !phrase.verdict.is_fine() {
-                    self.second_opinion(audio, phrase, own, secs)
-                } else {
-                    Ok(phrase)
+        let mut out = Vec::new();
+        for (span, own, secs) in phrases(chunk, Span::new(f64::NEG_INFINITY, f64::INFINITY)) {
+            let words = inside(&words, own);
+            let verdict = judge(&words, secs, language);
+            let phrase = Phrase {
+                span,
+                words,
+                engine: name,
+                language: language.to_string(),
+                language_confidence: None,
+                reason,
+                verdict,
+            };
+            if !self.sure.iter().any(|s| s.start < span.end && span.start < s.end) {
+                // Most likely an instrument or a noise.
+                let needed = if use_parakeet { PARAKEET_ALONE } else { WHISPER_ALONE };
+                let fits = phrase.verdict.problems.iter().all(|p| *p == Problem::LowConfidence);
+                if fits && phrase.verdict.confidence.is_some_and(|c| c >= needed) {
+                    out.push(phrase);
                 }
-            })
-            .collect()
+            } else if phrase.verdict.is_fine() {
+                out.push(phrase);
+            } else if !use_parakeet {
+                out.push(self.second_reading(audio, phrase, own, secs)?);
+            } else if self.forced.is_none() {
+                out.push(self.second_opinion(audio, phrase, own, secs)?);
+            } else {
+                out.push(phrase);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Whisper again, with nothing but the phrase it wrote badly. Speech that is
+    /// only unclear would not get any clearer.
+    fn second_reading(&mut self, audio: Audio<'_>, first: Phrase, own: Span, secs: f64) -> Result<Phrase> {
+        if first.verdict.problems == [Problem::LowConfidence] {
+            return Ok(first);
+        }
+        let span = alone(audio, first.span, own);
+        let mut words = self.whisper.transcribe_again(span.of(audio.samples), &first.language)?;
+        shift(&mut words, span.start);
+        let verdict = judge(&words, secs, &first.language);
+        Ok(if verdict.score() > first.verdict.score() { Phrase { words, verdict, ..first } } else { first })
     }
 
     fn second_opinion(&mut self, audio: Audio<'_>, first: Phrase, own: Span, secs: f64) -> Result<Phrase> {
@@ -233,11 +276,10 @@ impl Router<'_> {
             }
         }
 
-        let pad = Span::new(best.span.start - WHISPER_PAD_SECS, best.span.end + WHISPER_PAD_SECS);
-        let span = Span::new(pad.start.max(own.start).max(0.0), pad.end.min(own.end).min(audio.secs()));
-        let words = run(&mut *self.whisper, audio.samples, span, &language)?;
+        let words = run(&mut *self.whisper, audio.samples, alone(audio, best.span, own), &language)?;
         let verdict = judge(&words, secs, &language);
-        Ok(if verdict.score() > best.verdict.score() {
+        let invented = best.words.is_empty() && verdict.confidence.is_none_or(|c| c < WHISPER_ALONE);
+        Ok(if verdict.score() > best.verdict.score() && !invented {
             Phrase { words, verdict, engine: self.whisper.name(), reason: Reason::ParakeetFailed, ..best }
         } else {
             Phrase { reason: Reason::ParakeetKept, ..best }
@@ -300,7 +342,22 @@ mod tests {
             speech: speech.to_vec(),
             overlaps_previous: false,
         };
-        let mut router = Router { parakeet: parakeet.map(|p| p as &mut dyn AsrEngine), whisper, languages: &LANGUAGES, forced };
+        let mut router =
+            Router { parakeet: parakeet.map(|p| p as &mut dyn AsrEngine), whisper, languages: &LANGUAGES, forced, sure: speech };
+        router.recognise(audio, &chunk, Span::new(0.0, 40.0), language).unwrap()
+    }
+    /// The same for speech that may be an instrument.
+    fn recognise_unsure(parakeet: Option<&mut Fake>, whisper: &mut Fake, language: &str) -> Vec<Phrase> {
+        let samples = vec![0.0; SAMPLE_RATE * 40];
+        let audio = Audio { samples: &samples, start_pad: 0.2, end_pad: 0.2 };
+        let chunk = Chunk { span: TWO_SECS[0], speech: TWO_SECS.to_vec(), overlaps_previous: false };
+        let mut router = Router {
+            parakeet: parakeet.map(|p| p as &mut dyn AsrEngine),
+            whisper,
+            languages: &LANGUAGES,
+            forced: None,
+            sure: &[Span { start: 20.0, end: 22.0 }],
+        };
         router.recognise(audio, &chunk, Span::new(0.0, 40.0), language).unwrap()
     }
     fn text(phrase: &Phrase) -> String {
@@ -323,6 +380,28 @@ mod tests {
         let out = recognise(Some(&mut p), &mut w, None, &TWO_SECS, "ja");
         assert_eq!((out[0].engine, out[0].reason), ("whisper-base", Reason::Unsupported));
         assert_eq!(w.calls[0].1, "ja");
+    }
+
+    #[test]
+    fn whisper_reads_a_bad_phrase_again_and_the_better_text_stays() {
+        let mut w = Fake::new("whisper-base", &[("ありがとう ありがとう ありがとう ありがとう ありがとう ありがとう", 0.9), ("今日は天気がいい", 0.8)]);
+        let out = recognise(None, &mut w, None, &TWO_SECS, "ja");
+        assert_eq!((text(&out[0]).as_str(), out[0].reason), ("今日は天気がいい", Reason::Unsupported));
+        assert!((w.calls[1].0 - 2.6).abs() < 1e-6, "the phrase alone: {:?}", w.calls);
+        assert!(out[0].words[0].start >= 9.7);
+
+        let mut w = Fake::new("whisper-base", &[("hala kiya hiya", 0.9), ("", 0.0)]);
+        let out = recognise(None, &mut w, None, &TWO_SECS, "hi");
+        assert_eq!(text(&out[0]), "hala kiya hiya", "nothing is worse than a doubtful text");
+        assert_eq!(out[0].verdict.problems, vec![Problem::WrongScript]);
+    }
+
+    #[test]
+    fn unclear_speech_is_not_read_twice() {
+        let mut w = Fake::new("whisper-base", &[("今日は天気がいい", 0.4)]);
+        let out = recognise(None, &mut w, None, &TWO_SECS, "ja");
+        assert_eq!(out[0].verdict.problems, vec![Problem::LowConfidence]);
+        assert_eq!(w.calls.len(), 1);
     }
 
     #[test]
@@ -356,6 +435,34 @@ mod tests {
         let out = recognise(Some(&mut p), &mut w, None, &TWO_SECS, "es");
         assert_eq!((out[0].engine, out[0].reason), ("parakeet", Reason::ParakeetKept));
         assert_eq!(out[0].verdict.problems, vec![Problem::LowConfidence]);
+    }
+
+    #[test]
+    fn a_doubtful_voice_needs_a_text_without_doubts() {
+        let mut w = Fake::new("whisper-base", &[]);
+        let out = recognise_unsure(Some(&mut Fake::new("parakeet", &[("hola a todos", 0.66)])), &mut w, "es");
+        assert_eq!(text(&out[0]), "hola a todos");
+        for guess in [("uh yeah", 0.45), ("", 0.0), ("Поуту Кава", 0.9)] {
+            assert!(recognise_unsure(Some(&mut Fake::new("parakeet", &[guess])), &mut w, "es").is_empty(), "{guess:?}");
+        }
+        assert!(w.calls.is_empty(), "nobody is asked again");
+
+        let mut w = Fake::new("whisper-base", &[("ご視聴ありがとうございました", 0.7)]);
+        assert!(recognise_unsure(None, &mut w, "ja").is_empty());
+    }
+
+    #[test]
+    fn whisper_does_not_fill_in_what_parakeet_did_not_hear() {
+        let mut p = Fake::new("parakeet", &[("", 0.0), ("", 0.0)]);
+        let mut w = Fake::new("whisper-base", &[("Gracias por ver el video", 0.6)]);
+        let out = recognise(Some(&mut p), &mut w, None, &TWO_SECS, "es");
+        assert!(out[0].words.is_empty());
+        assert_eq!((out[0].reason, out[0].verdict.problems.clone()), (Reason::ParakeetKept, vec![Problem::NoText]));
+
+        let mut p = Fake::new("parakeet", &[("", 0.0), ("", 0.0)]);
+        let mut w = Fake::new("whisper-base", &[("ya voy para allá", 0.9)]);
+        let out = recognise(Some(&mut p), &mut w, None, &TWO_SECS, "es");
+        assert_eq!((text(&out[0]).as_str(), out[0].reason), ("ya voy para allá", Reason::ParakeetFailed));
     }
 
     #[test]
