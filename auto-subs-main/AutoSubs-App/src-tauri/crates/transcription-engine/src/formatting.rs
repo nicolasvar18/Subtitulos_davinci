@@ -1,15 +1,29 @@
 // Subtitle post-processing for timestamped transcription output.
 //
 // Pipeline: normalize engine tokens, establish speaker/pause/sentence boundaries,
-// apply content transforms, wrap at punctuation or balanced legal boundaries,
-// then schedule minimum display duration without overlapping the next cue.
+// grade every place a line or a subtitle could end by how well it reads there,
+// choose where they do end, apply content transforms, then schedule minimum
+// display duration without overlapping the next cue.
 //
 // Input words are assumed to be chronological. Punctuation may be attached or
 // emitted as standalone tokens; both forms are normalized here.
 
+mod languages;
+#[cfg(test)]
+mod layout_tests;
+mod lines;
+mod phrases;
+mod sense_units;
+mod unspaced;
+
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashSet;
-use crate::types::{WordTimestamp, Segment};
+use std::ops::Range;
+use crate::timebase::FrameRate;
+use crate::types::{Segment, SegmentAsr, WordTimestamp};
+use languages::Language;
+use lines::{Layout, Measure};
 use unicode_segmentation::UnicodeSegmentation;
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -19,10 +33,10 @@ use regex::Regex;
 /// an optional punctuation-removal pass. This is a superset of the old JS regex
 /// `[^\p{L}\p{N}\s']+`, which accidentally stripped censor asterisks.
 static PUNCT_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"[^\p{L}\p{N}\s'*]+").expect("valid punctuation regex"));
+    Lazy::new(|| Regex::new(r"[^\p{L}\p{M}\p{N}\s'*]+").expect("valid punctuation regex"));
 
 /// Internal working token type used during processing.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct Tok {
     pub word: String,
     pub punc: String,
@@ -30,20 +44,60 @@ struct Tok {
     pub end: f64,
     pub prob: Option<f32>,
     pub speaker: Option<String>,
-    pub leading_space: bool, // whether original token text began with a space/newline
-    /// True if this token is the first word of a new whisper segment that was
-    /// preceded by a meaningful pause. Used to force line + cue breaks so the
-    /// formatter respects whisper's natural utterance boundaries instead of
-    /// re-merging short utterances across silence gaps.
+    /// Whether a space shows before it, when it isn't the first of its line.
+    pub leading_space: bool,
+    /// Whether the engine wrote a space before it. Chinese and Japanese don't
+    /// show it, but it still marks where a phrase ends.
+    pub space_in_source: bool,
+    /// True if this token is the first word of a new engine segment that was
+    /// preceded by a meaningful pause: it is never a piece of the word before
+    /// it. Where subtitles end depends on the pause alone, so that finished
+    /// cues, which are segments too, can be formatted again.
     pub segment_break: bool,
+    /// True if it is the first word in another language than the one before.
+    pub language_break: bool,
     /// False for the second and later characters of a word that was split
     /// into characters (no-space scripts); splitting a subtitle there cuts a word.
     pub word_start: bool,
+    /// Index of the segment it came from.
+    pub source: usize,
+    /// Whose function words apply to it.
+    pub language: Option<&'static Language>,
+
+    // Set once all tokens are known, by `sense_units::grade` or `unspaced::grade`.
+    /// What it costs to end a line or a subtitle right before it.
+    pub break_before: f64,
+    /// Held so tightly to the word before it that a short pause between them
+    /// is a hesitation.
+    pub tied: bool,
+    /// False when it continues the word (or, without spaces, the phrase) before it.
+    pub starts_unit: bool,
+    pub ends_sentence: bool,
 }
 
-/// Minimum inter-segment silence (seconds) for a whisper segment boundary to
-/// be promoted to a forced cue break. Below this we assume whisper sub-split
-/// the same phrase rather than detecting a real pause.
+impl Tok {
+    /// Whether it can never share a cue with the word before it. A cue holds
+    /// one language, so that it can be checked and transcribed again as one.
+    fn is_apart_from(&self, previous: &Tok) -> bool {
+        self.speaker != previous.speaker || self.language_break
+    }
+
+    /// Add the next piece of the same word.
+    fn absorb(&mut self, piece: Tok) {
+        let (own, added) = (self.word.chars().count() as f32, piece.word.chars().count() as f32);
+        self.prob = match (self.prob, piece.prob) {
+            (Some(a), Some(b)) => Some((a * own + b * added) / (own + added).max(1.0)),
+            (a, b) => a.or(b),
+        };
+        self.word.push_str(&piece.word);
+        self.punc = piece.punc;
+        self.end = self.end.max(piece.end);
+    }
+}
+
+/// Minimum inter-segment silence (seconds) for an engine's segment boundary to
+/// separate words. Below this we assume it sub-split the same phrase, or even
+/// the same word, rather than detecting a real pause.
 const SEGMENT_BREAK_GAP_SEC: f64 = 0.3;
 
 /// Maximum gap between two tokens for the right token to be treated as a BPE
@@ -51,6 +105,14 @@ const SEGMENT_BREAK_GAP_SEC: f64 = 0.3;
 /// words, which prevents a token that merely has no leading space from being
 /// treated as a continuation and suppressing sentence-end line breaks.
 const SUBWORD_GAP_SEC: f64 = 0.03;
+
+/// Mean word confidence, from 0 to 1, below which a cue is marked for review.
+pub const LOW_CONFIDENCE: f32 = 0.65;
+
+/// How many times over the reading speed limit a cue has to be, with all the
+/// time it could be given, to be marked for review. A little over is normal in
+/// quick speech and reads fine.
+pub const TOO_FAST_FACTOR: f64 = 1.35;
 
 #[inline]
 fn round3(x: f64) -> f64 { (x * 1000.0).round() / 1000.0 }
@@ -105,7 +167,8 @@ pub struct PostProcessConfig {
     pub min_sub_dur: f64,          // e.g., 1.0
     /// Maximum duration per subtitle cue
     pub max_sub_dur: f64,          // e.g., 6.0
-    pub insert_interword_space: bool,   // false for CJK
+    /// False for scripts that don't put spaces between words (Chinese, Japanese, Thai…)
+    pub insert_interword_space: bool,
     pub enforce_kinsoku: bool,          // true for JA
     /// When true, emit one word per subtitle cue (set by TextDensity::Single)
     pub single_word: bool,
@@ -131,6 +194,24 @@ pub struct PostProcessConfig {
     /// viewer sees the change. 0 lets cues touch.
     #[serde(default)]
     pub min_gap_sec: f64,
+    /// The same gap in frames of `frame_rate`. It replaces `min_gap_sec` when
+    /// the frame rate is known.
+    #[serde(default)]
+    pub min_gap_frames: Option<u32>,
+    /// Frame rate of the timeline the cues are for, when there is one.
+    #[serde(default)]
+    pub frame_rate: Option<FrameRate>,
+    /// Language of the text, for the words that shouldn't end a line. When
+    /// empty, the text tells. A segment's own language comes first.
+    #[serde(default)]
+    pub language: String,
+    /// Writing system the limits above are for.
+    #[serde(default)]
+    pub script: StyleScript,
+    /// Caption style the limits came from, to find its limits for a segment
+    /// in another script.
+    #[serde(default)]
+    pub style: Option<FormatStyle>,
 }
 
 /// Timing limits requested by the caller. Each `None` keeps the profile default.
@@ -164,6 +245,11 @@ impl Default for PostProcessConfig {
             max_words_per_line: None,
             max_chars_per_sec: None,
             min_gap_sec: 0.0,
+            min_gap_frames: None,
+            frame_rate: None,
+            language: String::new(),
+            script: StyleScript::Latin,
+            style: None,
         }
     }
 }
@@ -173,12 +259,24 @@ impl PostProcessConfig {
     pub fn with_profile(p: ScriptProfile) -> Self {
         let mut cfg = Self::default();
         apply_profile(&mut cfg, p);
+        cfg.script = match p {
+            ScriptProfile::Latin => StyleScript::Latin,
+            ScriptProfile::CJK => StyleScript::Chinese,
+            ScriptProfile::Korean => StyleScript::Korean,
+            ScriptProfile::SEAsianNoSpace => StyleScript::Thai,
+            ScriptProfile::RTL => StyleScript::Arabic,
+            ScriptProfile::Indic => StyleScript::Indic,
+        };
         cfg
     }
 
     /// Build a config from a language code by inferring the appropriate ScriptProfile.
     pub fn for_language(lang: &str) -> Self {
-        Self::with_profile(profile_for_lang(lang))
+        Self {
+            language: lang.to_string(),
+            script: style_script(lang, ""),
+            ..Self::with_profile(profile_for_lang(lang))
+        }
     }
 
     /// Build a config by scanning the transcribed text for the dominant script.
@@ -186,7 +284,7 @@ impl PostProcessConfig {
     /// with SenseVoice/Canary/Cohere/Parakeet), so CJK/Korean/RTL/Indic/SE-Asian
     /// output is not formatted with Latin spacing/wrapping rules.
     pub fn for_text(text: &str) -> Self {
-        Self::with_profile(profile_for_text(text))
+        Self { script: style_script("auto", text), ..Self::with_profile(profile_for_text(text)) }
     }
 
     /// Scale `max_chars_per_line` by density factor (~0.7 / 1.0 / 1.3).
@@ -256,6 +354,12 @@ impl PostProcessConfig {
         self.min_sub_dur = min_duration;
         self.max_sub_dur = max_duration;
         if let Some(gap) = timing.min_gap {
+            // A gap given in seconds replaces the style's in frames, unless it
+            // is the style's own, sent along with another limit that changed.
+            let own = self.style.is_some_and(|style| style_values(style, self.script).timing.min_gap == Some(gap));
+            if !own {
+                self.min_gap_frames = None;
+            }
             self.min_gap_sec = gap;
         }
         Ok(())
@@ -269,7 +373,87 @@ impl PostProcessConfig {
         self.max_lines = values.lines;
         self.max_words_per_line = None;
         self.apply_custom_limit(values.max_chars_per_line, values.max_words_per_line);
-        self.apply_timing(&values.timing)
+        self.apply_timing(&values.timing)?;
+        self.min_gap_frames = values.min_gap_frames;
+        self.style = Some(style);
+        self.script = script;
+        Ok(())
+    }
+
+    /// The minimum gap in seconds.
+    fn gap_sec(&self) -> f64 {
+        match (self.frame_rate, self.min_gap_frames) {
+            (Some(rate), Some(frames)) => rate.seconds_at(i64::from(frames)),
+            _ => self.min_gap_sec.max(0.0),
+        }
+    }
+
+    /// When a cue has to be off the screen for the next one to start at
+    /// `next_start`. In frames it lands on a frame, so the gap has the same
+    /// number of them everywhere on the timeline.
+    fn last_moment_before(&self, next_start: f64) -> f64 {
+        match (self.frame_rate, self.min_gap_frames) {
+            (Some(rate), Some(frames)) => rate.seconds_at(rate.frame_at(next_start) - i64::from(frames)),
+            _ => next_start - self.min_gap_sec.max(0.0),
+        }
+    }
+
+    /// These settings for a stretch of text in another writing system. The
+    /// rules for spaces and line breaks follow the script. When the engine
+    /// says what language was spoken there (`labelled`), the limits follow too,
+    /// since they were chosen for the main language: 42 letters are half a line
+    /// of 42 kanji. Without a label they stay as given.
+    fn for_script(&self, script: StyleScript, labelled: bool) -> Self {
+        let mut cfg = self.clone();
+        let profile = profile_for_script(script);
+        if profile != profile_for_script(self.script) {
+            let rules = Self::with_profile(profile);
+            cfg.insert_interword_space = rules.insert_interword_space;
+            cfg.enforce_kinsoku = rules.enforce_kinsoku;
+        }
+        if labelled && script != self.script {
+            self.scale_limits(&mut cfg, script);
+        }
+        cfg.script = script;
+        cfg
+    }
+
+    /// Give `cfg` the limits these settings mean in another script: the
+    /// style's own where they are still the style's, and in proportion to Film's
+    /// where the user changed them.
+    fn scale_limits(&self, cfg: &mut Self, script: StyleScript) {
+        let film = |script| {
+            let values = style_values(FormatStyle::Film, script);
+            (values.max_chars_per_line.unwrap_or(1) as f64, values.timing.max_chars_per_sec.unwrap_or(1.0))
+        };
+        let ((chars, speed), (other_chars, other_speed)) = (film(self.script), film(script));
+        let style = self.style.map(|style| (style_values(style, self.script), style_values(style, script)));
+
+        let unchanged = |values: &StyleValues| {
+            values.max_words_per_line == self.max_words_per_line
+                && values.max_chars_per_line.unwrap_or(usize::MAX) == self.max_chars_per_line
+        };
+        if let Some((_, other)) = style.as_ref().filter(|(own, _)| unchanged(own)) {
+            cfg.max_words_per_line = other.max_words_per_line;
+            cfg.max_chars_per_line = other.max_chars_per_line.unwrap_or(usize::MAX);
+        } else if let Some(words) = self.max_words_per_line {
+            if !cfg.insert_interword_space {
+                // As many characters as Shorts & Reels gives for its three words.
+                let short = style_values(FormatStyle::Social, script).max_chars_per_line.unwrap_or(8);
+                cfg.max_words_per_line = None;
+                cfg.max_chars_per_line = (words * short).div_ceil(3).max(1);
+            }
+        } else if self.max_chars_per_line != usize::MAX {
+            cfg.max_chars_per_line = ((self.max_chars_per_line as f64 * other_chars / chars).round() as usize).max(1);
+        }
+
+        if let Some(limit) = self.max_chars_per_sec {
+            let own = style.as_ref().filter(|(own, _)| own.timing.max_chars_per_sec == Some(limit));
+            cfg.max_chars_per_sec = match own {
+                Some((_, other)) => other.timing.max_chars_per_sec,
+                None => Some(limit * other_speed / speed),
+            };
+        }
     }
 
     /// Convenience constructors for common profiles
@@ -286,10 +470,13 @@ impl PostProcessConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FormatStyle {
+    /// Two full lines at an unhurried reading speed, for any kind of video.
+    Standard,
     /// One line a subtitle for long-form online video: Film's line length
     /// and timing on a single line.
     Youtube,
-    /// Short single lines for short-form video (Shorts, Reels, TikTok).
+    /// Short single lines for vertical video (Shorts, Reels, TikTok).
+    #[serde(alias = "vertical")]
     Social,
     /// Broadcast television, after the BBC's guidelines.
     Broadcast,
@@ -298,15 +485,26 @@ pub enum FormatStyle {
 }
 
 impl FormatStyle {
-    pub const ALL: [FormatStyle; 4] =
-        [FormatStyle::Youtube, FormatStyle::Social, FormatStyle::Broadcast, FormatStyle::Film];
+    pub const ALL: [FormatStyle; 5] = [
+        FormatStyle::Standard, FormatStyle::Youtube, FormatStyle::Social, FormatStyle::Broadcast, FormatStyle::Film,
+    ];
 }
 
 /// Writing systems whose subtitle guidelines differ. Finer than
 /// [`ScriptProfile`]: Japanese and Chinese wrap alike but read at very
 /// different speeds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StyleScript { Latin, Japanese, Chinese, Korean, Thai, Arabic, Indic }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StyleScript {
+    #[default]
+    Latin,
+    Japanese,
+    Chinese,
+    Korean,
+    Thai,
+    Arabic,
+    Indic,
+}
 
 /// The script to take style values for: from the language code, or for
 /// `auto` (and unknown codes the engine reports as such) from the text.
@@ -316,7 +514,7 @@ pub fn style_script(lang: &str, text: &str) -> StyleScript {
         "ja" => StyleScript::Japanese,
         "zh" | "yue" => StyleScript::Chinese,
         "auto" | "" | "none" => match profile_for_text(text) {
-            ScriptProfile::CJK if has_kana(text) => StyleScript::Japanese,
+            ScriptProfile::CJK if Letters::of(text).kana > 0 => StyleScript::Japanese,
             ScriptProfile::CJK => StyleScript::Chinese,
             ScriptProfile::Korean => StyleScript::Korean,
             ScriptProfile::SEAsianNoSpace => StyleScript::Thai,
@@ -335,10 +533,6 @@ pub fn style_script(lang: &str, text: &str) -> StyleScript {
     }
 }
 
-fn has_kana(text: &str) -> bool {
-    text.chars().any(|c| matches!(c as u32, 0x3040..=0x30FF))
-}
-
 /// What a style resolves to for one script.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StyleValues {
@@ -347,6 +541,9 @@ pub struct StyleValues {
     pub max_chars_per_line: Option<usize>,
     pub max_words_per_line: Option<usize>,
     pub timing: CueTiming,
+    /// The gap in frames, for when the timeline's frame rate is known. The
+    /// gap in `timing` is for when it isn't.
+    pub min_gap_frames: Option<u32>,
 }
 
 /// A style's layout and timing for a script.
@@ -361,11 +558,16 @@ pub struct StyleValues {
 /// limits assume condensed text and read slower. Latin 42 characters a line
 /// at 20 a second (English, German, Dutch, Danish, Portuguese and others
 /// agree); Japanese 16 at 7; Chinese 18 at 11; Korean 16 at 14; Thai 35 at 20;
-/// Hindi 42 at 25, used for every Indic script. The Arabic guide couldn't be
-/// read, so Arabic and Hebrew take the Latin values. On screen 5/6 s to 7 s,
-/// with a two-frame gap at 24 fps. Korean counts spaces and Latin characters
-/// as half a character, which isn't modelled, so its lines come out a little
-/// short.
+/// Hindi 42 at 25, used for every Indic script. Arabic and Hebrew take the
+/// Latin values, between the 20 a second the Arabic guide sets for translated
+/// subtitles and its 23 for SDH. On screen 5/6 s to 7 s, with a two-frame gap
+/// (0.083 s at 24 fps). Korean counts spaces and Latin characters as half a
+/// character, which isn't modelled, so its lines come out a little short.
+///
+/// Standard has Film's lines at the slower speed those guides set for
+/// translated subtitles, 17 a second in Latin script (Spanish, French, German
+/// and others agree). Japanese is the exception: its 4 a second can't be kept
+/// up with speech, so it slows down from Film as much as Latin does.
 ///
 /// Broadcast follows the BBC for Latin script: 37 characters a line. The BBC
 /// reads at 160 to 180 words a minute by condensing text; verbatim speech
@@ -400,7 +602,21 @@ pub fn style_values(style: FormatStyle, script: StyleScript) -> StyleValues {
             max_chars_per_line: Some(film_chars),
             max_words_per_line: None,
             timing: film_timing,
+            min_gap_frames: Some(2),
         },
+        FormatStyle::Standard => {
+            let cps = match script {
+                StyleScript::Latin | StyleScript::Thai | StyleScript::Arabic => 17.0,
+                StyleScript::Japanese => 6.0,
+                StyleScript::Chinese => 9.0,
+                StyleScript::Korean => 12.0,
+                StyleScript::Indic => 22.0,
+            };
+            StyleValues {
+                timing: CueTiming { max_chars_per_sec: Some(cps), ..film_timing },
+                ..style_values(FormatStyle::Film, script)
+            }
+        }
         FormatStyle::Broadcast if script == StyleScript::Latin => StyleValues {
             lines: 2,
             max_chars_per_line: Some(37),
@@ -411,6 +627,7 @@ pub fn style_values(style: FormatStyle, script: StyleScript) -> StyleValues {
                 max_duration: Some(7.0),
                 min_gap: Some(0.08),
             },
+            min_gap_frames: Some(2),
         },
         FormatStyle::Broadcast => style_values(FormatStyle::Film, script),
         FormatStyle::Youtube => StyleValues { lines: 1, ..style_values(FormatStyle::Film, script) },
@@ -420,13 +637,30 @@ pub fn style_values(style: FormatStyle, script: StyleScript) -> StyleValues {
                 StyleScript::Thai => (Some(15), None),
                 _ => (None, Some(3)),
             };
-            StyleValues { lines: 1, max_chars_per_line: chars, max_words_per_line: words, timing: film_timing }
+            StyleValues {
+                lines: 1,
+                max_chars_per_line: chars,
+                max_words_per_line: words,
+                timing: film_timing,
+                min_gap_frames: Some(2),
+            }
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScriptProfile { Latin, CJK, Korean, SEAsianNoSpace, RTL, Indic }
+
+fn profile_for_script(script: StyleScript) -> ScriptProfile {
+    match script {
+        StyleScript::Latin => ScriptProfile::Latin,
+        StyleScript::Japanese | StyleScript::Chinese => ScriptProfile::CJK,
+        StyleScript::Korean => ScriptProfile::Korean,
+        StyleScript::Thai => ScriptProfile::SEAsianNoSpace,
+        StyleScript::Arabic => ScriptProfile::RTL,
+        StyleScript::Indic => ScriptProfile::Indic,
+    }
+}
 
 pub fn apply_profile(cfg: &mut PostProcessConfig, p: ScriptProfile) {
     match p {
@@ -438,7 +672,7 @@ pub fn apply_profile(cfg: &mut PostProcessConfig, p: ScriptProfile) {
         ScriptProfile::CJK => {
             cfg.max_chars_per_line = 20; // previously 16..=22; pick 20
             cfg.insert_interword_space = false;
-            cfg.enforce_kinsoku = true; // simple blacklist rules
+            cfg.enforce_kinsoku = true;
         }
         ScriptProfile::Korean => {
             // Korean uses Hangul (CJK-width characters) but, unlike Chinese/Japanese,
@@ -449,8 +683,8 @@ pub fn apply_profile(cfg: &mut PostProcessConfig, p: ScriptProfile) {
         }
         ScriptProfile::SEAsianNoSpace => { // Thai, Khmer, Lao, etc.
             cfg.max_chars_per_line = 22; // previously 18..=26; pick 22
-            cfg.insert_interword_space = true; // tokens likely presegmented
-            cfg.enforce_kinsoku = false;
+            cfg.insert_interword_space = false; // spaces separate clauses, not words
+            cfg.enforce_kinsoku = true; // vowels that can't leave their consonant
         }
         ScriptProfile::RTL => { // Arabic, Hebrew
             cfg.max_chars_per_line = 28; // previously 24..=32; pick 28
@@ -473,17 +707,73 @@ pub fn profile_for_lang(lang: &str) -> ScriptProfile {
         .to_ascii_lowercase();
     match primary.as_str() {
         // CJK (Chinese & Japanese — no inter-word spaces)
-        "zh" | "ja" => ScriptProfile::CJK,
+        "zh" | "yue" | "ja" => ScriptProfile::CJK,
         // Korean uses Hangul but separates words with spaces (eojeol)
         "ko" => ScriptProfile::Korean,
         // SE Asian no-space
         "th" | "lo" | "km" | "my" => ScriptProfile::SEAsianNoSpace,
         // RTL
-        "ar" | "fa" | "ur" | "he" => ScriptProfile::RTL,
+        "ar" | "fa" | "ur" | "he" | "iw" | "ps" | "sd" | "ug" | "yi" | "ckb" | "dv" => ScriptProfile::RTL,
         // Indic
-        "hi" | "bn" | "ta" | "te" | "ml" | "mr" | "gu" | "pa" | "kn" | "or" | "si" => ScriptProfile::Indic,
+        "hi" | "bn" | "ta" | "te" | "ml" | "mr" | "gu" | "pa" | "kn" | "or" | "si" | "ne" | "as" | "sa" => ScriptProfile::Indic,
         // default
         _ => ScriptProfile::Latin,
+    }
+}
+
+/// How many letters a text has in each kind of writing.
+#[derive(Debug, Default)]
+struct Letters {
+    han: u32,
+    kana: u32,
+    hangul: u32,
+    rtl: u32,
+    se_asian: u32,
+    indic: u32,
+    /// Latin, Cyrillic, Greek, and other scripts that use spaces.
+    spaced: u32,
+}
+
+impl Letters {
+    fn of(text: &str) -> Self {
+        let mut letters = Self::default();
+        for c in text.chars() {
+            let count = match c as u32 {
+                0x4E00..=0x9FFF | 0x3400..=0x4DBF | 0xF900..=0xFAFF => &mut letters.han,
+                0x3040..=0x30FF | 0xFF66..=0xFF9F => &mut letters.kana,
+                0xAC00..=0xD7AF | 0x1100..=0x11FF | 0x3130..=0x318F => &mut letters.hangul,
+                // Arabic + Hebrew
+                0x0590..=0x06FF | 0x0750..=0x077F | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF => &mut letters.rtl,
+                // Thai + Lao + Khmer + Myanmar (no inter-word spaces)
+                0x0E00..=0x0EFF | 0x1780..=0x17FF | 0x1000..=0x109F => &mut letters.se_asian,
+                // Devanagari, Bengali, Tamil, Telugu, Malayalam and the rest up to Sinhala
+                0x0900..=0x0DFF => &mut letters.indic,
+                _ if c.is_alphabetic() => &mut letters.spaced,
+                _ => continue,
+            };
+            *count += 1;
+        }
+        letters
+    }
+
+    /// Letters in a script, weighed by how much one says: a Chinese character
+    /// or a Korean syllable is worth about three letters of an alphabet.
+    fn weight(&self, script: StyleScript) -> u32 {
+        match script {
+            StyleScript::Latin => self.spaced,
+            StyleScript::Japanese => (self.han + self.kana) * 3,
+            // More than a few kana make it Japanese.
+            StyleScript::Chinese if self.kana * 5 > self.han + self.kana => 0,
+            StyleScript::Chinese => (self.han + self.kana) * 3,
+            StyleScript::Korean => self.hangul * 3,
+            StyleScript::Thai => self.se_asian,
+            StyleScript::Arabic => self.rtl,
+            StyleScript::Indic => self.indic,
+        }
+    }
+
+    fn total(&self) -> u32 {
+        (self.han + self.kana + self.hangul) * 3 + self.rtl + self.se_asian + self.indic + self.spaced
     }
 }
 
@@ -496,85 +786,55 @@ pub fn profile_for_lang(lang: &str) -> ScriptProfile {
 /// Latin and Cyrillic both use inter-word spaces and map to `Latin`, so
 /// European/Cyrillic output (e.g. Parakeet) correctly keeps Latin formatting.
 pub fn profile_for_text(text: &str) -> ScriptProfile {
-    let mut cjk = 0u32;
-    let mut korean = 0u32;
-    let mut rtl = 0u32;
-    let mut se_asian = 0u32;
-    let mut indic = 0u32;
-    let mut spaced = 0u32;
-
-    for c in text.chars() {
-        let cp = c as u32;
-        // CJK: Unified Ideographs + Hiragana + Katakana + CJK punctuation
-        if (0x4E00..=0x9FFF).contains(&cp)
-            || (0x3040..=0x309F).contains(&cp)
-            || (0x30A0..=0x30FF).contains(&cp)
-            || (0x3400..=0x4DBF).contains(&cp)
-            || (0xF900..=0xFAFF).contains(&cp)
-            || (0xFF66..=0xFF9F).contains(&cp)
-        {
-            cjk += 1;
-        }
-        // Hangul syllables + Jamo
-        else if (0xAC00..=0xD7AF).contains(&cp)
-            || (0x1100..=0x11FF).contains(&cp)
-            || (0x3130..=0x318F).contains(&cp)
-        {
-            korean += 1;
-        }
-        // Arabic + Hebrew (RTL)
-        else if (0x0600..=0x06FF).contains(&cp)
-            || (0x0750..=0x077F).contains(&cp)
-            || (0x0590..=0x05FF).contains(&cp)
-            || (0xFB50..=0xFDFF).contains(&cp)
-            || (0xFE70..=0xFEFF).contains(&cp)
-        {
-            rtl += 1;
-        }
-        // Thai + Lao + Khmer + Myanmar (SE Asian, no inter-word spaces)
-        else if (0x0E00..=0x0E7F).contains(&cp)
-            || (0x0E80..=0x0EFF).contains(&cp)
-            || (0x1780..=0x17FF).contains(&cp)
-            || (0x1000..=0x109F).contains(&cp)
-        {
-            se_asian += 1;
-        }
-        // Indic: Devanagari + Bengali + Tamil + Telugu + Malayalam + others
-        else if (0x0900..=0x097F).contains(&cp)
-            || (0x0980..=0x09FF).contains(&cp)
-            || (0x0A00..=0x0A7F).contains(&cp)
-            || (0x0A80..=0x0AFF).contains(&cp)
-            || (0x0B00..=0x0B7F).contains(&cp)
-            || (0x0B80..=0x0BFF).contains(&cp)
-            || (0x0C00..=0x0C7F).contains(&cp)
-            || (0x0C80..=0x0CFF).contains(&cp)
-            || (0x0D00..=0x0D7F).contains(&cp)
-            || (0x0D80..=0x0DFF).contains(&cp)
-        {
-            indic += 1;
-        } else if c.is_alphabetic() {
-            // Latin, Cyrillic, Greek, and other scripts that use spaces. This
-            // count is essential: one CJK character in an otherwise English
-            // transcript must not disable all inter-word spacing.
-            spaced += 1;
-        }
-    }
-
+    let letters = Letters::of(text);
     let best_non_latin = [
-        (cjk, ScriptProfile::CJK),
-        (korean, ScriptProfile::Korean),
-        (rtl, ScriptProfile::RTL),
-        (se_asian, ScriptProfile::SEAsianNoSpace),
-        (indic, ScriptProfile::Indic),
+        (letters.han + letters.kana, ScriptProfile::CJK),
+        (letters.hangul, ScriptProfile::Korean),
+        (letters.rtl, ScriptProfile::RTL),
+        (letters.se_asian, ScriptProfile::SEAsianNoSpace),
+        (letters.indic, ScriptProfile::Indic),
     ]
     .into_iter()
     .max_by_key(|&(n, _)| n);
 
     match best_non_latin {
-        // Ties intentionally preserve spaces for mixed-script text.
-        Some((n, profile)) if n > spaced => profile,
+        // The spaced count is essential: one CJK character in an otherwise
+        // English transcript must not disable all inter-word spacing. Ties
+        // intentionally preserve spaces for mixed-script text.
+        Some((n, profile)) if n > letters.spaced => profile,
         // No dominant non-Latin script: preserve spaces conservatively.
         _ => ScriptProfile::Latin,
+    }
+}
+
+/// The writing system one segment needs: that of the language spoken in it, or
+/// else the transcript's, as long as a fair part of the text is written in it.
+/// `None` when it has no letters to tell from.
+fn segment_script(segment: &Segment, transcript: StyleScript) -> Option<StyleScript> {
+    /// A name or two in Latin letters ("YouTube") are at home in any script.
+    const NAME_LETTERS: u32 = 20;
+    let text = segment_text(segment);
+    let letters = Letters::of(&text);
+    let total = letters.total();
+    if total == 0 {
+        return None;
+    }
+    let spoken = segment.asr.as_ref().map(|asr| style_script(&asr.language, &text));
+    let expected = spoken.into_iter().chain([transcript]).find(|&script| {
+        let names = if script == StyleScript::Latin { 0 } else { letters.spaced.min(NAME_LETTERS) };
+        letters.weight(script) * 3 >= total - names
+    });
+    const SCRIPTS: [StyleScript; 7] = [
+        StyleScript::Latin, StyleScript::Chinese, StyleScript::Japanese, StyleScript::Korean,
+        StyleScript::Thai, StyleScript::Arabic, StyleScript::Indic,
+    ];
+    expected.or_else(|| SCRIPTS.into_iter().max_by_key(|script| letters.weight(*script)))
+}
+
+fn segment_text(segment: &Segment) -> Cow<'_, str> {
+    match &segment.words {
+        Some(words) if segment.text.trim().is_empty() => Cow::Owned(words.iter().map(|word| word.text.as_str()).collect()),
+        _ => Cow::Borrowed(&segment.text),
     }
 }
 
@@ -586,123 +846,79 @@ pub fn process_segments(
     process_segments_until(segments, cfg, f64::INFINITY)
 }
 
+/// A stretch of speech in one writing system, with the settings for it.
+struct Run {
+    toks: Vec<Tok>,
+    cfg: PostProcessConfig,
+}
+
 /// Format cues using the media end on the same timeline as the segments.
 pub fn process_segments_until(
     segments: &[Segment],
     cfg: &PostProcessConfig,
     media_end: f64,
 ) -> Vec<Segment> {
-    // 1) Normalize all engine outputs into real word tokens. Segment text is
-    //    tokenized as a fallback for engines that do not provide word data.
-    let mut all: Vec<(Option<String>, WordTimestamp, bool)> = Vec::new();
-    let mut prev_end: Option<f64> = None;
-    for (seg_idx, seg) in segments.iter().enumerate() {
-        let speaker = seg.speaker_id.clone();
-        let words: Vec<WordTimestamp> = match &seg.words {
-            Some(ws) if !ws.is_empty() => ws.clone(),
-            _ => {
-                let fallback_end = if seg.end > seg.start {
-                    seg.end
-                } else {
-                    seg.start + cfg.min_sub_dur.max(0.0)
-                };
-                interpolate_segment_words(
-                    &seg.text,
-                    seg.start,
-                    fallback_end,
-                    cfg.insert_interword_space,
-                )
-            }
-        };
-        let words = if cfg.insert_interword_space {
-            restore_number_boundaries(words, &seg.text)
-        } else {
-            words
-        };
-        for (w_idx, w) in words.into_iter().enumerate() {
-            let is_first_in_seg = w_idx == 0;
-            let segment_break = is_first_in_seg
-                && seg_idx > 0
-                && prev_end.map(|pe| (w.start - pe) >= SEGMENT_BREAK_GAP_SEC).unwrap_or(false);
-            prev_end = Some(w.end);
-            all.push((speaker.clone(), w, segment_break));
-        }
-    }
-    if all.is_empty() { return Vec::new(); }
-
-    // 2) Separate trailing punctuation and preserve the engine's explicit
-    //    leading-space marker. That marker identifies both word boundaries and
-    //    BPE continuation pieces.
-    let mut toks: Vec<Tok> = Vec::with_capacity(all.len());
-    for (speaker, w, segment_break) in all.into_iter() {
-        let (core_raw, punc_raw) = split_trailing_punct(&w.text);
-        // Capture whether this token originally had a leading space/newline indicator
-        let leading_space = core_raw.starts_with(' ') || core_raw.starts_with('\n');
-        // Trim those indicators from core so rendering can decide spacing
-        let core_trimmed = core_raw.trim_start_matches(|c| c == ' ' || c == '\n');
-        let (core, punc) = (core_trimmed, punc_raw);
-        // Remove Unicode replacement characters that may appear due to lossy decoding
-        let core = core.replace('\u{FFFD}', "");
-        let punc = punc.replace('\u{FFFD}', "");
-        if core.is_empty() && punc.is_empty() { continue; }
-        toks.push(Tok {
-            word: core,
-            punc,
-            start: w.start,
-            end: w.end,
-            prob: w.probability,
-            speaker,
-            leading_space,
-            segment_break,
-            word_start: true,
-        });
-    }
-
-    // 3) Merge BPE continuation pieces, but never across speakers or meaningful
-    //    segment boundaries.
-    merge_continuations(&mut toks, cfg.insert_interword_space);
-    if !cfg.insert_interword_space {
-        split_no_space_tokens(&mut toks);
-    }
-
-    // 4) Repair invalid timestamps without changing recognized word identity.
-    sanitize_word_times(&mut toks);
+    // 1) Normalize all engine outputs into real word tokens, one run per
+    //    writing system: a transcript in several languages can mix them.
+    let runs: Vec<Run> = script_runs(segments, cfg)
+        .into_iter()
+        .map(|(range, cfg)| Run { toks: tokenize(segments, range, &cfg), cfg })
+        .filter(|run| !run.toks.is_empty())
+        .collect();
 
     let censor_set = build_censor_set(&cfg.censored_words);
+    let starts: Vec<f64> = runs.iter().map(|run| run.toks[0].start).collect();
+    let mut cues = Vec::new();
+    for (index, run) in runs.into_iter().enumerate() {
+        cues.extend(lay_out(run, segments, &censor_set, starts.get(index + 1).copied(), media_end));
+    }
+    cues
+}
 
-    // Fast path: single-word mode emits one cue per normalized word.
-    if cfg.single_word {
-        let mut cues: Vec<Segment> = toks.into_iter().map(|mut t| {
-            apply_content_formatting(&mut t, cfg, &censor_set);
-            remove_punctuation(&mut t, cfg);
-            segment_from_lines(&[std::slice::from_ref(&t)], cfg)
-        }).collect();
-        schedule_cues(&mut cues, cfg, media_end);
-        return cues;
+/// Turn one run into cues. `following` is when the next run starts.
+fn lay_out(
+    run: Run,
+    segments: &[Segment],
+    censor_set: &HashSet<String>,
+    following: Option<f64>,
+    media_end: f64,
+) -> Vec<Segment> {
+    let Run { mut toks, cfg } = run;
+
+    // 2) Grade every place a line or a subtitle could end. This reads the
+    //    words as they were recognized, so the case the user picks for the
+    //    text never moves a break.
+    if cfg.insert_interword_space {
+        sense_units::grade(&mut toks, cfg.split_gap_sec);
+    } else {
+        unspaced::grade(&mut toks, cfg.script, cfg.split_gap_sec);
     }
 
-    // 5) Transform every word once, before measuring. Case conversion can
+    // 3) Transform every word once, before measuring. Case conversion can
     //    change a word's width, so it must happen before any line fitting.
-    let mut toks = toks;
     for t in &mut toks {
-        apply_content_formatting(t, cfg, &censor_set);
+        apply_content_formatting(t, &cfg, censor_set);
     }
 
-    // 6) Choose where each subtitle starts and ends for readability, then
+    // 4) Choose where each subtitle starts and ends for readability, then
     //    break each subtitle's text into lines. Both use the punctuation
     //    (sentence ends, commas) and count it in line widths, so removing
     //    punctuation never moves a split: it only changes the text shown.
-    let layout: Vec<(std::ops::Range<usize>, Vec<usize>)> = split_into_cues(&toks, cfg, media_end)
-        .into_iter()
-        .map(|range| {
-            let lines = wrap_group(&toks[range.clone()], cfg).iter().map(|line| line.len()).collect();
-            (range, lines)
-        })
-        .collect();
+    let hold_until = following.map_or(media_end, |start| start.min(media_end));
+    let layout: Vec<(Range<usize>, Vec<usize>)> = if cfg.single_word {
+        one_word_each(&toks).into_iter().map(|range| (range.clone(), vec![range.len()])).collect()
+    } else {
+        let measure = Measure::new(&toks, &cfg);
+        split_into_cues(&measure, &cfg, hold_until)
+            .into_iter()
+            .map(|range| (range.clone(), lines::wrap(&measure, range)))
+            .collect()
+    };
 
-    // 7) Remove punctuation from the laid-out text.
+    // 5) Remove punctuation from the laid-out text. A cue that was nothing
+    //    but punctuation has nothing left to show.
     for t in &mut toks {
-        remove_punctuation(t, cfg);
+        remove_punctuation(t, &cfg);
     }
     let mut cues = Vec::with_capacity(layout.len());
     for (range, line_lengths) in layout {
@@ -712,18 +928,172 @@ pub fn process_segments_until(
             lines.push(&toks[start..start + len]);
             start += len;
         }
-        cues.push(segment_from_lines(&lines, cfg));
+        let cue = segment_from_lines(&lines, segments);
+        if !cue.text.is_empty() {
+            cues.push(cue);
+        }
     }
 
-    // 8) Display timing (minimum and maximum duration, reading speed, gaps)
+    // 6) Display timing (minimum and maximum duration, reading speed, gaps)
     //    is a scheduling concern and therefore runs last, while also clamping
     //    any natural overlap between adjacent cues.
-    schedule_cues(&mut cues, cfg, media_end);
-
+    schedule_cues(&mut cues, &cfg, following, media_end);
+    flag_unreadable(&mut cues, &cfg);
     cues
 }
 
 // === Implementation details ===
+
+/// Consecutive segments in the same writing system, and the settings for them.
+fn script_runs(segments: &[Segment], cfg: &PostProcessConfig) -> Vec<(Range<usize>, PostProcessConfig)> {
+    let mut runs: Vec<(Range<usize>, StyleScript)> = Vec::new();
+    for (index, segment) in segments.iter().enumerate() {
+        let script = segment_script(segment, cfg.script);
+        match runs.last_mut() {
+            // A segment with no letters ("2024", "...") goes with the one before.
+            Some((range, last)) if script.is_none_or(|script| script == *last) => range.end = index + 1,
+            _ => runs.push((index..index + 1, script.unwrap_or(cfg.script))),
+        }
+    }
+    runs.into_iter()
+        .map(|(range, script)| {
+            let labelled = segments[range.clone()].iter().any(|segment| segment.asr.is_some());
+            (range, cfg.for_script(script, labelled))
+        })
+        .collect()
+}
+
+/// Turn the engine's words into tokens. Punctuation goes with the word it
+/// follows, pieces of one word are joined, and scripts without spaces are cut
+/// into characters. Segment text is the fallback for engines that give no words.
+fn tokenize(segments: &[Segment], range: Range<usize>, cfg: &PostProcessConfig) -> Vec<Tok> {
+    let spaced = cfg.insert_interword_space;
+    let run = &segments[range.clone()];
+    let texts: Vec<Cow<str>> = run.iter().map(segment_text).collect();
+    let run_language = if spaced { sense_units::language_of(&texts.join(" "), &cfg.language) } else { None };
+    // Whisper's words start with a space unless they continue the last one.
+    // Other engines just leave it off the first word of every segment.
+    let marks_first_words = run
+        .iter()
+        .filter_map(|segment| segment.words.as_ref()?.first())
+        .any(|word| word.text.starts_with(char::is_whitespace));
+
+    let mut toks: Vec<Tok> = Vec::new();
+    let mut prev_end: Option<f64> = None;
+    let mut prev_spoken: Option<&str> = None;
+    for (offset, segment) in run.iter().enumerate() {
+        let language = match &segment.asr {
+            _ if !spaced => None,
+            Some(asr) if !asr.language.is_empty() => sense_units::language_of(&texts[offset], &asr.language),
+            _ => run_language,
+        };
+        let timed = segment.words.as_ref().filter(|words| !words.is_empty());
+        let words: Vec<WordTimestamp> = match timed {
+            Some(words) => words.clone(),
+            None => {
+                let fallback_end = if segment.end > segment.start {
+                    segment.end
+                } else {
+                    segment.start + cfg.min_sub_dur.max(0.0)
+                };
+                interpolate_segment_words(&segment.text, segment.start, fallback_end)
+            }
+        };
+        let words = if spaced { restore_number_boundaries(words, &segment.text) } else { words };
+
+        let spoken = segment.asr.as_ref().map(|asr| asr.language.as_str());
+        let mut language_break = offset > 0 && spoken != prev_spoken;
+        prev_spoken = spoken;
+        let mut segment_break = false;
+        let mut space_pending = offset > 0 && spaced && (timed.is_none() || segment.asr.is_some() || !marks_first_words);
+        for (index, word) in words.iter().enumerate() {
+            let (start, end) = usable_times(word, prev_end);
+            if index == 0 {
+                segment_break = prev_end.is_some_and(|prev_end| start - prev_end >= SEGMENT_BREAK_GAP_SEC);
+            }
+            prev_end = Some(end);
+
+            // Remove Unicode replacement characters that may appear due to lossy decoding
+            let raw = word.text.replace('\u{FFFD}', "");
+            let space = space_pending || raw.starts_with(char::is_whitespace);
+            let text = raw.trim();
+            if text.is_empty() {
+                space_pending = space;
+                continue;
+            }
+            space_pending = raw.ends_with(char::is_whitespace);
+
+            let next = words.get(index + 1).and_then(|next| next.text.chars().next());
+            let starts_anew = segment_break || language_break;
+            let previous = toks.last_mut().filter(|previous| !starts_anew && previous.speaker == segment.speaker_id);
+            let (mut core, mut punc) = split_trailing_punct(text);
+            let is_dash = matches!(text, "–" | "—") || (text == "-" && space && next.is_none_or(char::is_whitespace));
+            if is_dash {
+                (core, punc) = ("", text);
+            }
+            if core.is_empty() {
+                // Punctuation on its own ends the word before it, unless it is
+                // a quotation mark right before the word it opens, or the dash
+                // in front of a line of dialogue.
+                let opens = if is_dash {
+                    previous.as_ref().is_none_or(|previous| previous.punc.contains(sense_units::ends_sentence_mark))
+                } else {
+                    space
+                        && punc.chars().all(|c| matches!(c, '"' | '”' | '’'))
+                        && next.is_some_and(|c| !c.is_whitespace() && !is_trailing_punct(c))
+                };
+                if opens {
+                    (core, punc) = (punc, "");
+                } else if let Some(previous) = previous {
+                    if space && keeps_its_space(punc, language) {
+                        previous.punc.push(' ');
+                    }
+                    previous.punc.push_str(punc);
+                    previous.end = previous.end.max(end);
+                    continue;
+                }
+            }
+
+            let tok = Tok {
+                word: core.to_string(),
+                punc: punc.to_string(),
+                start,
+                end,
+                prob: word.probability.filter(|probability| probability.is_finite()),
+                speaker: segment.speaker_id.clone(),
+                leading_space: space,
+                space_in_source: space,
+                segment_break: std::mem::take(&mut segment_break),
+                language_break: std::mem::take(&mut language_break),
+                word_start: true,
+                source: range.start + offset,
+                language,
+                ..Tok::default()
+            };
+            match toks.last_mut() {
+                Some(previous) if spaced && continues_word(previous, &tok) => previous.absorb(tok),
+                _ => toks.push(tok),
+            }
+        }
+    }
+    if spaced { toks } else { unspaced::split_tokens(toks, continues_word) }
+}
+
+/// A word's times, repaired when the engine gave something impossible. They are
+/// in whole milliseconds, like the ones the cues are written with, so that
+/// formatting finished cues again weighs the same times.
+fn usable_times(word: &WordTimestamp, prev_end: Option<f64>) -> (f64, f64) {
+    let start = if word.start.is_finite() { round3(word.start.max(0.0)) } else { prev_end.unwrap_or(0.0) };
+    let end = if word.end.is_finite() { round3(word.end).max(start) } else { start };
+    (start, end)
+}
+
+/// Whether punctuation the engine set apart with a space keeps it: dashes, and
+/// in French the marks that take one ("Ça va ?").
+fn keeps_its_space(punc: &str, language: Option<&Language>) -> bool {
+    let french = language.is_some_and(|language| language.code == "fr");
+    punc.starts_with(['–', '—', '-']) || (french && punc.starts_with(['?', '!', ';', ':', '»']))
+}
 
 /// Word timestamps sometimes combine a word and the following number even
 /// though the engine's transcript separates them. Trust the transcript only
@@ -776,23 +1146,10 @@ fn restore_number_boundaries(words: Vec<WordTimestamp>, transcript: &str) -> Vec
     restored
 }
 
-fn interpolate_segment_words(
-    text: &str,
-    start: f64,
-    end: f64,
-    uses_spaces: bool,
-) -> Vec<WordTimestamp> {
-    let words: Vec<&str> = if uses_spaces {
-        text.split_whitespace().collect()
-    } else {
-        UnicodeSegmentation::graphemes(text.trim(), true)
-            .filter(|grapheme| !grapheme.chars().all(char::is_whitespace))
-            .collect()
-    };
-    if words.is_empty() {
-        return Vec::new();
-    }
-
+/// Spread a segment's time over its words by their length. Text without spaces
+/// comes out in few long pieces, which `unspaced::split_tokens` cuts further.
+fn interpolate_segment_words(text: &str, start: f64, end: f64) -> Vec<WordTimestamp> {
+    let words: Vec<&str> = text.split_whitespace().collect();
     let duration = (end - start).max(0.0);
     let weights: Vec<usize> = words
         .iter()
@@ -809,11 +1166,7 @@ fn interpolate_segment_words(
             consumed += weights[index];
             let word_end = start + duration * consumed as f64 / total_weight as f64;
             WordTimestamp {
-                text: if uses_spaces && index > 0 {
-                    format!(" {word}")
-                } else {
-                    (*word).to_string()
-                },
+                text: if index > 0 { format!(" {word}") } else { (*word).to_string() },
                 start: word_start,
                 end: word_end,
                 probability: None,
@@ -914,16 +1267,42 @@ fn apply_content_formatting(t: &mut Tok, cfg: &PostProcessConfig, censor_set: &H
     }
 }
 
-/// Remove punctuation: clear the trailing punctuation field and strip any
-/// non-letter/digit/whitespace/apostrophe characters from the word body.
+/// Remove punctuation: clear the trailing punctuation field and strip the
+/// marks around and between words from the word body.
 /// Runs after subtitles and lines are laid out, so it only changes the text.
 fn remove_punctuation(t: &mut Tok, cfg: &PostProcessConfig) {
     if cfg.remove_punctuation {
         t.punc.clear();
-        if !t.word.is_empty() {
-            t.word = strip_punct_chars(&t.word);
+        t.word = without_punctuation(&t.word);
+    }
+}
+
+/// A word without its punctuation. A mark that is part of a number or of the
+/// word itself stays: "3.5", "10:30", "20%", "Wi-Fi".
+fn without_punctuation(word: &str) -> String {
+    let chars: Vec<char> = word.chars().collect();
+    let at = |index: Option<usize>| index.and_then(|index| chars.get(index)).copied().unwrap_or(' ');
+    let mut text = String::with_capacity(word.len());
+    for (index, &c) in chars.iter().enumerate() {
+        let (before, after) = (at(index.checked_sub(1)), at(Some(index + 1)));
+        let inside = before.is_alphanumeric() && after.is_alphanumeric();
+        let numeric = before.is_numeric() && after.is_numeric();
+        match c {
+            '%' | '‰' | '°' | '$' | '€' | '£' | '¥' | '₩' | '₹' | '₽' | '₺' | '₴' | '+' | '#' | '&' | '@' => text.push(c),
+            // "U.S." is written "US", but "example.com" keeps its period.
+            '.' if !numeric => {
+                let part = |c: char| c.is_alphanumeric();
+                let long = part(at(index.checked_sub(2))) && part(at(Some(index + 2)));
+                if inside && long {
+                    text.push(c);
+                }
+            }
+            '—' | '…' if inside => text.push(' '),
+            _ if inside || !PUNCT_RE.is_match(c.encode_utf8(&mut [0; 4])) => text.push(c),
+            _ => {}
         }
     }
+    text
 }
 
 /// Unicode-aware "is this a plain alphabetic word fragment" check used for
@@ -935,130 +1314,49 @@ fn is_letter_word(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_alphabetic() || c == '\'' || c == '\u{2019}')
 }
 
-/// Merge tokens where the right token is a continuation piece (no leading space)
-/// and both sides look like alphabetic words. This avoids outputs like
+/// Whether a token is a continuation piece (no leading space) of the word
+/// before it. Joining them avoids outputs like
 /// "trans" + "human" + "ism" and instead yields "transhumanism", and equally
 /// fixes Cyrillic/Greek/etc. BPE fragments that Whisper emits without a leading
 /// space (e.g. "при" + "ветствую" -> "приветствую").
-fn merge_continuations(toks: &mut Vec<Tok>, uses_spaces: bool) {
-    if toks.is_empty() { return; }
-    let mut out: Vec<Tok> = Vec::with_capacity(toks.len());
-    for t in std::mem::take(toks).into_iter() {
-        if let Some(prev) = out.last_mut() {
-            // Token adjacency is not stronger than an utterance or speaker
-            // boundary. In particular, diarized segments often touch with no
-            // measurable gap.
-            if t.segment_break || prev.speaker != t.speaker {
-                out.push(t);
-                continue;
-            }
-            // Case 1: punctuation-only token -> append its punc to previous's
-            // punc field rather than absorbing prev.punc into the word body.
-            // This preserves terminal markers like "." when followed by a
-            // closing quote/bracket (e.g. `같아요.` + `"` -> punc=`."`).
-            if t.word.is_empty() && !t.punc.is_empty() {
-                prev.punc.push_str(&t.punc);
-                prev.end = prev.end.max(t.end);
-                continue;
-            }
-            let right_cont = !t.leading_space;
-            let both_letter_word = is_letter_word(&prev.word) && is_letter_word(&t.word);
-            let no_prev_punc = prev.punc.is_empty();
-            // Only merge if the boundary is essentially contiguous (tiny gap)
-            let tiny_gap = (t.start - prev.end) <= SUBWORD_GAP_SEC;
-            if uses_spaces && right_cont && both_letter_word && no_prev_punc && tiny_gap {
-                // Merge t into prev without inserting a space.
-                let merged = join_tokens(prev, &t, /*insert_space*/ false);
-                prev.word = merged.0;
-                prev.punc = merged.1;
-                prev.end = prev.end.max(t.end);
-                // leading_space remains from prev (merged.2)
-                continue;
-            }
-        }
-        out.push(t);
-    }
-    *toks = out;
+fn continues_word(previous: &Tok, tok: &Tok) -> bool {
+    // Token adjacency is not stronger than an utterance or speaker
+    // boundary. In particular, diarized segments often touch with no
+    // measurable gap.
+    !tok.leading_space
+        && !tok.segment_break
+        && !tok.is_apart_from(previous)
+        && previous.punc.is_empty()
+        && is_letter_word(&previous.word)
+        && is_letter_word(&tok.word)
+        // Only merge if the boundary is essentially contiguous (tiny gap)
+        && tok.start - previous.end <= SUBWORD_GAP_SEC
 }
 
-/// No-space scripts can arrive as tokenizer fragments, words, or an entire
-/// sentence in one timestamp. Grapheme tokens provide stable legal break
-/// boundaries regardless of the upstream engine's tokenization.
-fn split_no_space_tokens(toks: &mut Vec<Tok>) {
-    let mut out = Vec::new();
-    for token in std::mem::take(toks) {
-        let graphemes: Vec<&str> = UnicodeSegmentation::graphemes(token.word.as_str(), true).collect();
-        if graphemes.len() <= 1 {
-            out.push(token);
-            continue;
-        }
-
-        let duration = (token.end - token.start).max(0.0);
-        let count = graphemes.len();
-        for (index, grapheme) in graphemes.into_iter().enumerate() {
-            out.push(Tok {
-                word: grapheme.to_string(),
-                punc: if index + 1 == count { token.punc.clone() } else { String::new() },
-                start: token.start + duration * index as f64 / count as f64,
-                end: token.start + duration * (index + 1) as f64 / count as f64,
-                prob: token.prob,
-                speaker: token.speaker.clone(),
-                leading_space: index == 0 && token.leading_space,
-                segment_break: index == 0 && token.segment_break,
-                word_start: index == 0 && token.word_start,
-            });
-        }
-    }
-    *toks = out;
+/// Marks that close or end what comes before them.
+fn is_trailing_punct(c: char) -> bool {
+    matches!(c,
+        '.' | '!' | '?' | ',' | ';' | ':' | '…' | '—' | '–' | ')' | ']' | '}' | '"' | '”' | '’' | '»' | '›'
+        | '。' | '！' | '？' | '、' | '，' | '．' | '：' | '；' | '｡' | '､' | '‼' | '⁇' | '⁈' | '⁉'
+        | '）' | '］' | '｝' | '」' | '』' | '】' | '〉' | '》' | '〕' | '｣' | '〟'
+        | '،' | '؛' | '؟' | '۔' | '।' | '॥' | '։' | '።' | '፣' | '፤' | '။' | '၊' | '។' | '៕'
+    )
 }
 
+/// Split a word from the punctuation after it, with any space between them.
 fn split_trailing_punct(s: &str) -> (&str, &str) {
-    let is_punc = |c: char| matches!(c,
-        '.' | '!' | '?' | ',' | ';' | ':' | '…' | '。' | '！' | '？' | '、' | '，' |
-        '،' | '؛' | '؟' | '—' | '–' | ')' | ']' | '}' | '"' | '”' | '’' | '»'
-    );
+    let mut cut = s.len();
     // Walk backwards by char to correctly handle multi-byte Unicode punctuation
-    let cut = s.char_indices().rev()
-        .take_while(|&(_, c)| is_punc(c))
-        .last()
-        .map(|(idx, _)| idx)
-        .unwrap_or(s.len());
-    if cut < s.len() { (&s[..cut], &s[cut..]) } else { (s, "") }
-}
-
-fn is_terminal_punct(p: &str) -> bool {
-    // Match if any character in the punc string is a sentence terminator.
-    // Looser than equality so combos like `."`, `?)`, `…"` still trigger
-    // line breaks when a closing quote/bracket trails the terminator.
-    p.chars().any(|c| matches!(c, '.' | '!' | '?' | '…' | '。' | '！' | '？' | '؟'))
-}
-
-fn is_comma_like(p: &str) -> bool {
-    p.chars().any(|c| matches!(c, ',' | '，' | '、' | ';' | '،' | '؛'))
-}
-
-fn sanitize_word_times(toks: &mut [Tok]) {
-    for tok in toks {
-        if !tok.start.is_finite() {
-            tok.start = 0.0;
+    for (index, c) in s.char_indices().rev() {
+        // A hyphen after a space is a dash; right after a letter it is part of the word.
+        let dash = c == '-' && s[..index].ends_with(char::is_whitespace);
+        if is_trailing_punct(c) || dash {
+            cut = index;
+        } else if !c.is_whitespace() {
+            break;
         }
-        if !tok.end.is_finite() {
-            tok.end = tok.start;
-        }
-        tok.start = tok.start.max(0.0);
-        tok.end = tok.end.max(tok.start);
     }
-}
-
-fn join_tokens(a: &Tok, b: &Tok, insert_space: bool) -> (String, String, bool) {
-    let mut s = String::new();
-    if !a.word.is_empty() { s.push_str(&a.word); }
-    if !a.punc.is_empty() { s.push_str(&a.punc); }
-    if insert_space && b.leading_space && !b.word.is_empty() && !s.ends_with(' ') { s.push(' '); }
-    s.push_str(&b.word);
-    let p = b.punc.clone();
-    // Leading-space flag for merged token should be the first component's flag
-    (s, p, a.leading_space)
+    s.split_at(s[..cut].trim_end().len())
 }
 
 fn render_token(t: &Tok) -> String {
@@ -1079,368 +1377,158 @@ fn grapheme_count(s: &str) -> usize {
     }
 }
 
-/// Wrap one already-bounded cue group. Text remains on one line while it fits;
-/// when it overflows, a legal boundary is selected using punctuation, pauses,
-/// and line balance. No language dictionary is required.
-fn wrap_group<'a>(tokens: &'a [Tok], cfg: &PostProcessConfig) -> Vec<&'a [Tok]> {
-    let cap = cfg.max_chars_per_line.max(1);
-    let wcap = cfg.max_words_per_line.unwrap_or(usize::MAX).max(1);
-
-    let leading_space = |t: &Tok| usize::from(cfg.insert_interword_space && t.leading_space);
-    let mut widths = Vec::with_capacity(tokens.len() + 1);
-    let mut width = 0;
-    widths.push(width);
-    for t in tokens {
-        width += leading_space(t) + grapheme_count(&t.word) + grapheme_count(&t.punc);
-        widths.push(width);
-    }
-
-    let mut lines = Vec::new();
-    let mut start = 0;
-    while start < tokens.len() {
-        let remaining = &tokens[start..];
-        // The prefix sum includes separators, but the start of a line doesn't.
-        let base = widths[start] + leading_space(&remaining[0]);
-        let line_width = |len| widths[start + len] - base;
-        let split = if remaining.len() == 1
-            || (remaining.len() <= wcap && line_width(remaining.len()) <= cap)
-        {
-            remaining.len()
-        } else {
-            choose_line_break(remaining, cfg, cap, wcap, line_width)
-        };
-        // Each pass must consume at least one token, or the loop never ends.
-        debug_assert!(split >= 1 && split <= remaining.len());
-        lines.push(&remaining[..split]);
-        start += split;
-    }
-    lines
-}
-
-fn choose_line_break(
-    tokens: &[Tok],
-    cfg: &PostProcessConfig,
-    cap: usize,
-    wcap: usize,
-    line_width: impl Fn(usize) -> usize,
-) -> usize {
-    let fitting_breaks = || {
-        (1..tokens.len().min(wcap.saturating_add(1)))
-            .map(|index| (index, line_width(index)))
-            .take_while(|&(_, width)| width <= cap)
-    };
-    let mut candidates = Vec::new();
-    for (index, width) in fitting_breaks() {
-        if cfg.insert_interword_space && !tokens[index].leading_space {
-            continue;
-        }
-        if cfg.enforce_kinsoku && !is_kinsoku_break(tokens, index) {
-            continue;
-        }
-        candidates.push((index, width, break_priority(tokens, index, cfg)));
-    }
-
-    // If no preferred boundary fits, use a fitting token boundary instead of
-    // spilling one token per line (e.g. markerless text under a spaced profile).
-    if candidates.is_empty() {
-        candidates.extend(fitting_breaks().map(|(index, width)| (index, width, 0)));
-    }
-
-    let total_len = line_width(tokens.len());
-    let line_count = total_len
-        .div_ceil(cap)
-        .max(tokens.len().div_ceil(wcap))
-        .max(1);
-    let target = total_len.div_ceil(line_count);
-    let natural_tolerance = cap.min(total_len) / 3;
-
-    candidates
-        .iter()
-        .filter(|(_, len, priority)| {
-            *priority > 0 && len.abs_diff(target) <= natural_tolerance
-        })
-        .max_by_key(|(_, len, priority)| (*priority, usize::MAX - len.abs_diff(target)))
-        .or_else(|| candidates.iter().min_by_key(|(_, len, _)| len.abs_diff(target)))
-        .map(|(index, _, _)| *index)
-        .unwrap_or(1)
-}
-
-fn break_priority(tokens: &[Tok], index: usize, cfg: &PostProcessConfig) -> u8 {
-    let left = &tokens[index - 1];
-    let right = &tokens[index];
-    if is_terminal_punct(&left.punc) {
-        3
-    } else if is_comma_like(&left.punc) || right.start - left.end >= cfg.split_gap_sec * 0.5 {
-        2
-    } else {
-        0
-    }
-}
-
-/// Characters that must NOT appear at the start of a line (Japanese kinsoku shori).
-/// Includes closing punctuation, small kana, prolonged sound mark, etc.
-fn violates_kinsoku_start(c: char) -> bool {
-    matches!(c,
-        '。' | '、' | '，' | '.' | ',' | '!' | '?' | '！' | '？' | '…' |
-        '）' | ')' | '」' | '』' | '】' | '〉' | '》' | '｝' | ']' | '}' |
-        'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ' | 'っ' | 'ゃ' | 'ゅ' | 'ょ' | 'ゎ' |
-        'ァ' | 'ィ' | 'ゥ' | 'ェ' | 'ォ' | 'ッ' | 'ャ' | 'ュ' | 'ョ' | 'ヮ' | 'ー'
-    )
-}
-
-fn violates_kinsoku_end(c: char) -> bool {
-    matches!(c,
-        '（' | '(' | '「' | '『' | '【' | '〈' | '《' | '｛' | '[' | '{'
-    )
-}
-
-fn is_kinsoku_break(tokens: &[Tok], index: usize) -> bool {
-    let left_char = tokens[index - 1]
-        .punc
-        .chars()
-        .last()
-        .or_else(|| tokens[index - 1].word.chars().last());
-    let right_char = tokens[index]
-        .word
-        .chars()
-        .next()
-        .or_else(|| tokens[index].punc.chars().next());
-
-    !left_char.is_some_and(violates_kinsoku_end)
-        && !right_char.is_some_and(violates_kinsoku_start)
-}
-
 /// Speech separated by a pause this long can always be held on screen until
 /// the next subtitle; shorter gaps are closed when scheduling.
 const CLOSE_GAP_SEC: f64 = 0.5;
+
+/// A pause up to this long after a word that needs the next one ("the...")
+/// is a hesitation, so it may stay inside a subtitle.
+const HESITATION_SEC: f64 = 1.0;
 
 /// Reading speed the splitter aims for when the caller sets no limit.
 const DEFAULT_TARGET_CPS: f64 = 20.0;
 
 // Costs the splitter trades off, in arbitrary units. A subtitle costs
 // `CUE_COST`, so text shares a subtitle unless that makes it worse to read.
+// Where it ends is graded by `sense_units` and `unspaced`, on the same scale.
 const CUE_COST: f64 = 1.0;
-const BREAK_COST_SENTENCE: f64 = 0.0;
-const BREAK_COST_CLAUSE: f64 = 1.0;
-const BREAK_COST_PAUSE: f64 = 1.5;
-const BREAK_COST_PLAIN: f64 = 3.0;
 const FRAGMENT_COST: f64 = 6.0;
 // Words a subtitle may hold. Far more than any readable subtitle; it bounds the
 // splitter's work when a loose limit and dense timestamps (a crafted file) leave nothing else to.
 const MAX_CUE_TOKENS: usize = 200;
 const DANGLING_COST: f64 = 3.0;
-const INSIDE_WORD_COST: f64 = 3.0;
 const SHORT_DURATION_COST: f64 = 4.0;
-const READING_SPEED_COST: f64 = 12.0;
+const READING_SPEED_COST: f64 = 20.0;
+
+/// One subtitle per word. Pieces of a word stay together, and without spaces
+/// between words a phrase takes the place of a word.
+fn one_word_each(toks: &[Tok]) -> Vec<Range<usize>> {
+    let mut words: Vec<Range<usize>> = Vec::new();
+    for (index, tok) in toks.iter().enumerate() {
+        match words.last_mut() {
+            Some(word) if !tok.starts_unit => word.end = index + 1,
+            _ => words.push(index..index + 1),
+        }
+    }
+    words
+}
+
+/// A run of speech with no hard boundary inside it, and when the next one
+/// starts: its last subtitle may stay up until then.
+struct Block {
+    range: Range<usize>,
+    hold_until: f64,
+}
 
 /// Choose subtitle boundaries: a list of token ranges, one per subtitle.
 ///
-/// Speaker changes, engine segment breaks and long pauses always start a new
+/// Speaker changes, language changes and long pauses always start a new
 /// subtitle. Between them, every way of splitting the words is scored and the
 /// cheapest is kept (dynamic programming over split points). A subtitle must
 /// fit in `max_lines` lines and last no longer than the maximum duration; it
 /// costs more when it reads faster than the reading speed, stays up for less
 /// than the minimum duration, is a short scrap of a sentence, or ends at a
 /// weak point (mid-clause rather than at a sentence end, comma or pause).
-fn split_into_cues(toks: &[Tok], cfg: &PostProcessConfig, media_end: f64) -> Vec<std::ops::Range<usize>> {
+fn split_into_cues(measure: &Measure, cfg: &PostProcessConfig, hold_until: f64) -> Vec<Range<usize>> {
+    let toks = measure.toks;
     let mut cues = Vec::new();
-    let mut block_start = 0;
+    let mut start = 0;
     for index in 1..=toks.len() {
-        let hard = index == toks.len() || {
-            let (previous, token) = (&toks[index - 1], &toks[index]);
-            previous.speaker != token.speaker
-                || token.segment_break
-                || token.start - previous.end >= cfg.split_gap_sec
-        };
-        if hard {
-            let hold_until = toks.get(index).map_or(media_end, |t| t.start.min(media_end));
-            split_block(toks, block_start..index, hold_until, cfg, &mut cues);
-            block_start = index;
+        if index < toks.len() && !is_hard_boundary(&toks[index - 1], &toks[index], cfg) {
+            continue;
         }
+        let hold_until = toks.get(index).map_or(hold_until, |next| next.start.min(hold_until));
+        split_block(measure, &Block { range: start..index, hold_until }, cfg, &mut cues);
+        start = index;
     }
     cues
 }
 
-/// Split one run of speech with no hard boundary inside it. `hold_until` is
-/// when the next run starts: the last subtitle may stay up until then.
-fn split_block(
-    toks: &[Tok],
-    block: std::ops::Range<usize>,
-    hold_until: f64,
-    cfg: &PostProcessConfig,
-    cues: &mut Vec<std::ops::Range<usize>>,
-) {
-    let (first, end) = (block.start, block.end);
-    let n = end - first;
-    // Prefer legal split points; if they leave no way through (a long run of
-    // word pieces with no space), split anywhere rather than overflow.
-    let mut from = split_points(toks, first, end, hold_until, cfg, true);
-    if from.is_none() {
-        from = split_points(toks, first, end, hold_until, cfg, false);
-    }
-    let from = from.expect("splitting anywhere always succeeds: one token always fits");
+fn is_hard_boundary(previous: &Tok, tok: &Tok, cfg: &PostProcessConfig) -> bool {
+    let pause = tok.start - previous.end;
+    tok.is_apart_from(previous)
+        || (pause >= cfg.split_gap_sec && !(tok.tied && pause < HESITATION_SEC))
+}
+
+fn split_block(measure: &Measure, block: &Block, cfg: &PostProcessConfig, cues: &mut Vec<Range<usize>>) {
+    // Prefer to split between words; if that leaves no way through (a long run
+    // of word pieces with no space), split anywhere rather than overflow.
+    let starts = [false, true]
+        .into_iter()
+        .find_map(|anywhere| split_points(measure, block, cfg, anywhere))
+        .expect("splitting anywhere always succeeds: one token always fits");
+    let first = block.range.start;
     let mut bounds = Vec::new();
-    let mut k = n;
-    while k > 0 {
-        bounds.push((first + from[k])..(first + k));
-        k = from[k];
+    let mut end = block.range.len();
+    while end > 0 {
+        bounds.push(first + starts[end]..first + end);
+        end = starts[end];
     }
     cues.extend(bounds.into_iter().rev());
 }
 
-/// For each prefix length k of the block, where its last subtitle starts in
-/// the cheapest split. `None` when the block can't be split at legal points.
-fn split_points(
-    toks: &[Tok],
-    first: usize,
-    end: usize,
-    hold_until: f64,
-    cfg: &PostProcessConfig,
-    legal_only: bool,
-) -> Option<Vec<usize>> {
-    let n = end - first;
-    let breakable = |index: usize| !legal_only || can_break_before(toks, index, cfg);
-    // best[k]: cheapest cost of splitting toks[first..first + k]; from[k]: where its last subtitle starts.
-    let mut best = vec![f64::INFINITY; n + 1];
-    let mut from = vec![0usize; n + 1];
+/// For each prefix length of the block, where its last subtitle starts in the
+/// cheapest split. `None` when the block can't be split without cutting words.
+fn split_points(measure: &Measure, block: &Block, cfg: &PostProcessConfig, anywhere: bool) -> Option<Vec<usize>> {
+    let toks = measure.toks;
+    let (first, count) = (block.range.start, block.range.len());
+    let breakable = |index: usize| anywhere || toks[first + index].break_before < sense_units::NEVER;
+    // best[k]: cheapest cost of splitting the block's first k tokens; from[k]: where the last subtitle starts.
+    let mut best = vec![f64::INFINITY; count + 1];
+    let mut from = vec![0usize; count + 1];
     best[0] = 0.0;
-    let widest = toks[first..end].iter().map(|t| grapheme_count(&t.word) + grapheme_count(&t.punc)).max().unwrap_or(0);
-    for i in 0..n {
-        if !best[i].is_finite() || (i > 0 && !breakable(first + i)) {
+    let mut layout = Layout::new(measure, anywhere);
+    for start in 0..count {
+        if !best[start].is_finite() || (start > 0 && !breakable(start)) {
             continue;
         }
-        // The range's width on one line, kept as words are added so each step is cheap.
-        let mut width = 0;
-        for j in (i + 1)..=n {
-            if j - i > MAX_CUE_TOKENS {
+        layout.start_at(first + start);
+        for end in start + 1..=count.min(start + MAX_CUE_TOKENS) {
+            let laid_out = layout.extend();
+            let duration = toks[first + end - 1].end - toks[first + start].start;
+            let too_long = cfg.max_sub_dur > 0.0 && duration > cfg.max_sub_dur;
+            // Another word never makes a subtitle shorter or take fewer lines,
+            // so once one doesn't fit, none after it will.
+            if end - start > 1 && (too_long || laid_out.lines > measure.max_lines) {
                 break;
             }
-            let added = &toks[first + j - 1];
-            width += usize::from(j - i > 1 && cfg.insert_interword_space && added.leading_space)
-                + grapheme_count(&added.word)
-                + grapheme_count(&added.punc);
-            if j < n && !breakable(first + j) {
+            if end < count && !breakable(end) {
                 continue;
             }
-            let range = (first + i)..(first + j);
-            let duration = added.end - toks[first + i].start;
-            let in_time = cfg.max_sub_dur <= 0.0 || duration <= cfg.max_sub_dur;
-            // On one line the wrapper keeps it whole, so only a longer range needs wrapping.
-            let one_line = in_time
-                && width <= cfg.max_chars_per_line
-                && j - i <= cfg.max_words_per_line.unwrap_or(usize::MAX).max(1);
-            if j - i > 1 && !one_line && !fits(toks, range.clone(), cfg) {
-                // The wrapper's balanced breaks can make a longer subtitle fit
-                // when a shorter one doesn't, so stop only past what any layout holds.
-                if cannot_fit(j - i, width, in_time, widest, cfg) {
-                    break;
-                }
-                continue;
-            }
-            let cost = best[i] + cue_cost(toks, range, width, first, end, hold_until, cfg);
-            if cost < best[j] {
-                best[j] = cost;
-                from[j] = i;
+            let range = first + start..first + end;
+            let cost = best[start] + laid_out.strain + cue_cost(measure, range, block, cfg);
+            if cost < best[end] {
+                best[end] = cost;
+                from[end] = start;
             }
         }
     }
-    best[n].is_finite().then_some(from)
-}
-
-/// Whether a subtitle may start at this token. In spaced scripts a token with
-/// no leading space continues the previous word, unless that word ended a
-/// sentence; in Japanese, kinsoku rules forbid some characters at the start
-/// or end of a line.
-fn can_break_before(toks: &[Tok], index: usize, cfg: &PostProcessConfig) -> bool {
-    let joined = cfg.insert_interword_space
-        && !toks[index].leading_space
-        && !is_terminal_punct(&toks[index - 1].punc);
-    !joined && !(cfg.enforce_kinsoku && !is_kinsoku_break(toks, index))
-}
-
-/// A subtitle fits when its words wrap into `max_lines` lines and it is
-/// spoken within the maximum duration.
-fn fits(toks: &[Tok], range: std::ops::Range<usize>, cfg: &PostProcessConfig) -> bool {
-    let slice = &toks[range];
-    let duration = slice[slice.len() - 1].end - slice[0].start;
-    if cfg.max_sub_dur > 0.0 && duration > cfg.max_sub_dur {
-        return false;
-    }
-    let lines = wrap_group(slice, cfg);
-    lines.len() <= cfg.max_lines.max(1)
-        && lines.iter().all(|line| line.len() == 1 || line_width(line, cfg) <= cfg.max_chars_per_line)
-}
-
-/// Whether no subtitle that starts with this range can fit, however it wraps:
-/// it is spoken for too long, or has more words or characters than its lines
-/// hold. Each grows as words are added, so the range only gets further away.
-fn cannot_fit(count: usize, width: usize, in_time: bool, widest: usize, cfg: &PostProcessConfig) -> bool {
-    let lines = cfg.max_lines.max(1);
-    let words_cap = cfg.max_words_per_line.unwrap_or(usize::MAX).max(1);
-    // A line may hold one token wider than the limit, so allow for the widest.
-    let line_cap = cfg.max_chars_per_line.max(widest);
-    !in_time
-        || count > lines.saturating_mul(words_cap)
-        || width > lines.saturating_mul(line_cap).saturating_add(lines - 1)
-}
-
-fn line_width(line: &[Tok], cfg: &PostProcessConfig) -> usize {
-    line.iter()
-        .enumerate()
-        .map(|(index, t)| {
-            usize::from(index > 0 && cfg.insert_interword_space && t.leading_space)
-                + grapheme_count(&t.word)
-                + grapheme_count(&t.punc)
-        })
-        .sum()
+    best[count].is_finite().then_some(from)
 }
 
 /// What one subtitle covering `range` costs, given the block it sits in.
-fn cue_cost(
-    toks: &[Tok],
-    range: std::ops::Range<usize>,
-    chars: usize,
-    block_start: usize,
-    block_end: usize,
-    hold_until: f64,
-    cfg: &PostProcessConfig,
-) -> f64 {
+fn cue_cost(measure: &Measure, range: Range<usize>, block: &Block, cfg: &PostProcessConfig) -> f64 {
+    let toks = measure.toks;
     let slice = &toks[range.clone()];
     let start = slice[0].start;
     let last = &slice[slice.len() - 1];
-    let chars = chars as f64;
+    let next = (range.end < block.range.end).then(|| &toks[range.end]);
 
     // How long it can stay up: until the next subtitle, less the gap, or for
     // the last one in a block, into the pause after it.
-    let next_start = if range.end < block_end { toks[range.end].start } else { hold_until };
-    let mut shown = (next_start - cfg.min_gap_sec.max(0.0)).max(last.end) - start;
+    let next_start = next.map_or(block.hold_until, |next| next.start);
+    let mut shown = (next_start - cfg.gap_sec()).max(last.end) - start;
     if cfg.max_sub_dur > 0.0 {
         shown = shown.min(cfg.max_sub_dur.max(last.end - start));
     }
     let shown = shown.max(1e-3);
 
-    let mut cost = CUE_COST;
-
     // Where it ends. The end of a block is a natural boundary.
-    if range.end < block_end {
-        let gap = toks[range.end].start - last.end;
-        cost += if is_terminal_punct(&last.punc) {
-            BREAK_COST_SENTENCE
-        } else if is_comma_like(&last.punc) {
-            BREAK_COST_CLAUSE
-        } else if gap >= cfg.split_gap_sec * 0.5 {
-            BREAK_COST_PAUSE
-        } else {
-            BREAK_COST_PLAIN
-        };
-        if !toks[range.end].word_start {
-            cost += INSIDE_WORD_COST;
-        }
-    }
+    let mut cost = CUE_COST + next.map_or(0.0, |next| next.break_before);
 
     // Reading speed, judged on the time it can be shown.
     let target = cfg.max_chars_per_sec.filter(|c| *c > 0.0).unwrap_or(DEFAULT_TARGET_CPS);
-    let over = chars / shown / target - 1.0;
+    let over = measure.width(range.clone()) as f64 / shown / target - 1.0;
     if over > 0.0 {
         cost += READING_SPEED_COST * over * over;
     }
@@ -1455,29 +1543,29 @@ fn cue_cost(
     // "...speaks like that. This" or "of tow. Right. I think".
     // Only the words within a stub of each edge matter, so the scans stop there.
     let stub = (cfg.max_chars_per_line.min(60) as f64 / 4.0).max(1.0);
-    let token_width = |t: &Tok| (grapheme_count(&t.word) + grapheme_count(&t.punc)) as f64;
-    let separator = |t: &Tok| if cfg.insert_interword_space && t.leading_space { 1.0 } else { 0.0 };
-    if !is_terminal_punct(&last.punc) && range.end < block_end {
+    let separator = |t: &Tok| if t.leading_space { 1.0 } else { 0.0 };
+    if next.is_some() && !last.ends_sentence {
         // Width of the words after the sentence's end, built from the last word back.
         let mut after = 0.0;
         for k in (0..slice.len()).rev() {
-            if is_terminal_punct(&slice[k].punc) {
+            if slice[k].ends_sentence {
                 if k + 1 < slice.len() && after < stub {
                     cost += DANGLING_COST;
                 }
                 break;
             }
-            after += token_width(&slice[k]) + if k + 1 < slice.len() { separator(&slice[k + 1]) } else { 0.0 };
+            after += lines::width(&slice[k]) as f64 + slice.get(k + 1).map_or(0.0, separator);
             if after >= stub {
                 break;
             }
         }
     }
-    if range.start > block_start && !is_terminal_punct(&toks[range.start - 1].punc) {
+    let starts_clean = range.start == block.range.start || toks[range.start - 1].ends_sentence;
+    if !starts_clean {
         let mut before = 0.0;
         for (k, t) in slice.iter().enumerate() {
-            before += token_width(t) + if k > 0 { separator(t) } else { 0.0 };
-            if is_terminal_punct(&t.punc) {
+            before += lines::width(t) as f64 + if k > 0 { separator(t) } else { 0.0 };
+            if t.ends_sentence {
                 if k + 1 < slice.len() && before < stub {
                     cost += DANGLING_COST;
                 }
@@ -1490,16 +1578,9 @@ fn cue_cost(
     }
 
     // A scrap of a sentence: short, and not a whole sentence on its own.
-    let starts_clean = range.start == block_start || is_terminal_punct(&toks[range.start - 1].punc);
-    let ends_clean = range.end == block_end || is_terminal_punct(&last.punc);
+    let ends_clean = next.is_none() || last.ends_sentence;
     if !(starts_clean && ends_clean) {
-        let room = if cfg.max_chars_per_line == usize::MAX {
-            // Word limits: judge by words instead of characters.
-            let words = cfg.max_words_per_line.unwrap_or(1) as f64;
-            (slice.len() as f64) / words
-        } else {
-            chars / cfg.max_chars_per_line.max(1) as f64
-        };
+        let room = measure.fill(range);
         if room < 0.5 {
             cost += FRAGMENT_COST * (1.0 - 2.0 * room);
         }
@@ -1507,25 +1588,13 @@ fn cue_cost(
     cost
 }
 
-fn segment_from_lines(lines: &[&[Tok]], cfg: &PostProcessConfig) -> Segment {
-    let first = lines.first().and_then(|line| line.first());
-    let start = first.map_or(0.0, |token| token.start);
-    let end = lines.last().and_then(|line| line.last()).map_or(start, |token| token.end);
-    let speaker_id = first.and_then(|token| token.speaker.clone());
-    let mut text = String::new();
-    for (line_idx, line) in lines.iter().enumerate() {
-        if line_idx > 0 { text.push('\n'); }
-        for (word_idx, token) in line.iter().enumerate() {
-            if cfg.insert_interword_space && token.leading_space && word_idx > 0 {
-                text.push(' ');
-            }
-            text.push_str(&token.word);
-            text.push_str(&token.punc);
-        }
-    }
-    let words = lines
+fn segment_from_lines(lines: &[&[Tok]], segments: &[Segment]) -> Segment {
+    let toks: Vec<&Tok> = lines.iter().flat_map(|line| line.iter()).collect();
+    let start = toks.first().map_or(0.0, |token| token.start);
+    let end = toks.last().map_or(start, |token| token.end);
+    let text: Vec<String> = lines.iter().map(|line| line_text(line)).filter(|line| !line.is_empty()).collect();
+    let words = toks
         .iter()
-        .flat_map(|line| line.iter())
         .map(|token| WordTimestamp {
             text: render_token(token),
             start: round3(token.start),
@@ -1535,12 +1604,78 @@ fn segment_from_lines(lines: &[&[Tok]], cfg: &PostProcessConfig) -> Segment {
         .collect();
 
     Segment {
-        asr: None,
         start: round3(start),
         end: round3(end),
-        text,
+        text: text.join("\n"),
         words: Some(words),
-        speaker_id,
+        speaker_id: toks.first().and_then(|token| token.speaker.clone()),
+        asr: cue_recognition(&toks, segments),
+    }
+}
+
+fn line_text(line: &[Tok]) -> String {
+    let mut text = String::new();
+    // Removing punctuation can leave a token with nothing to show.
+    for token in line.iter().filter(|token| !token.word.is_empty() || !token.punc.is_empty()) {
+        if token.leading_space && !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(&token.word);
+        text.push_str(&token.punc);
+    }
+    text
+}
+
+/// How a cue's text was recognized: what the segment most of it comes from
+/// says, with the confidence of the cue's own words. Words count by their
+/// length, as when the engine judges a segment, and a segment marked for its low
+/// confidence passes the mark on only to the cues that deserve it.
+fn cue_recognition(toks: &[&Tok], segments: &[Segment]) -> Option<SegmentAsr> {
+    let mut spoken: Vec<(usize, f64)> = Vec::new();
+    for tok in toks {
+        // A word with no duration still counts for something.
+        let duration = (tok.end - tok.start).max(1e-6);
+        match spoken.iter_mut().find(|(source, _)| *source == tok.source) {
+            Some((_, total)) => *total += duration,
+            None => spoken.push((tok.source, duration)),
+        }
+    }
+    let (source, _) = spoken.into_iter().reduce(|most, other| if other.1 > most.1 { other } else { most })?;
+    let mut asr = segments.get(source)?.asr.clone()?;
+
+    let (mut total, mut letters) = (0.0, 0.0);
+    for tok in toks {
+        if let Some(probability) = tok.prob {
+            let count = tok.word.chars().filter(|c| c.is_alphanumeric()).count() as f32;
+            total += probability * count;
+            letters += count;
+        }
+    }
+    if letters > 0.0 {
+        asr.confidence = Some((total / letters * 1000.0).round() / 1000.0);
+        asr.review.retain(|code| code != "low_confidence");
+    }
+    if asr.confidence.is_some_and(|confidence| confidence < LOW_CONFIDENCE) {
+        add_review(&mut asr, "low_confidence");
+    }
+    Some(asr)
+}
+
+/// Mark the cues that still read much faster than the limit, after giving them
+/// all the time there is.
+fn flag_unreadable(cues: &mut [Segment], cfg: &PostProcessConfig) {
+    let Some(limit) = cfg.max_chars_per_sec.filter(|limit| *limit > 0.0) else { return };
+    for cue in cues {
+        let too_fast = reading_chars(&cue.text) as f64 > limit * TOO_FAST_FACTOR * (cue.end - cue.start);
+        if let Some(asr) = cue.asr.as_mut().filter(|_| too_fast) {
+            add_review(asr, "too_fast");
+        }
+    }
+}
+
+fn add_review(asr: &mut SegmentAsr, code: &str) {
+    if !asr.review.iter().any(|existing| existing == code) {
+        asr.review.push(code.to_string());
     }
 }
 
@@ -1550,16 +1685,23 @@ fn segment_from_lines(lines: &[&[Tok]], cfg: &PostProcessConfig) -> Segment {
 /// or the next cue less the minimum gap. A gap shorter than half a second is
 /// closed down to the minimum gap. Holding a cue only uses the silence after
 /// it, so speech that is simply too fast still reads too fast.
-fn schedule_cues(cues: &mut [Segment], cfg: &PostProcessConfig, media_end: f64) {
+///
+/// It always starts when its first word does. Its words keep their own times
+/// even where the gap ends the cue a moment earlier: they are only cut when
+/// they run into the next cue.
+///
+/// `following` is when the speech after these cues starts, if there is any.
+fn schedule_cues(cues: &mut [Segment], cfg: &PostProcessConfig, following: Option<f64>, media_end: f64) {
     let min_duration = cfg.min_sub_dur.max(0.0);
-    let gap = cfg.min_gap_sec.max(0.0);
     for index in 0..cues.len() {
         let start = cues[index].start;
         let natural_end = cues[index].end;
-        let next_start = cues.get(index + 1).map_or(media_end, |cue| cue.start.min(media_end));
+        let next = cues.get(index + 1).map(|cue| cue.start).or(following.map(round3));
+        let next_start = next.map_or(media_end, |next| next.min(media_end));
         // Keep the gap when there's room; a cue squeezed below it touches the next.
         // The last cue has no next cue to keep a gap from, so it may run to the media end.
-        let limit = if index + 1 < cues.len() && next_start - gap > start { next_start - gap } else { next_start };
+        let with_gap = cfg.last_moment_before(next_start);
+        let limit = if next.is_some() && with_gap > start { with_gap } else { next_start };
 
         let mut desired_end = natural_end.max(start + min_duration);
         if let Some(cps) = cfg.max_chars_per_sec.filter(|cps| *cps > 0.0) {
@@ -1567,7 +1709,7 @@ fn schedule_cues(cues: &mut [Segment], cfg: &PostProcessConfig, media_end: f64) 
         }
         // A short gap makes the screen blink between subtitles: close it, so
         // this subtitle stays up until the next (less the minimum gap).
-        if index + 1 < cues.len() && next_start - desired_end < CLOSE_GAP_SEC {
+        if next.is_some() && next_start - desired_end < CLOSE_GAP_SEC {
             desired_end = desired_end.max(next_start);
         }
         if cfg.max_sub_dur > 0.0 {
@@ -1575,10 +1717,10 @@ fn schedule_cues(cues: &mut [Segment], cfg: &PostProcessConfig, media_end: f64) 
         }
         cues[index].end = round3(desired_end.min(limit).max(start));
 
-        let cue_end = cues[index].end;
+        let spoken_until = next_start.max(start);
         if let Some(words) = cues[index].words.as_mut() {
             for word in words {
-                word.end = word.end.min(cue_end);
+                word.end = word.end.min(spoken_until);
                 word.start = word.start.min(word.end);
             }
         }
@@ -1674,7 +1816,8 @@ mod tests {
         let cues = process_segments(&segments, &cfg);
         assert_eq!(cues.len(), 2);
         assert_eq!(cues[0].end, 1.12);
-        assert!(cues[0].words.as_ref().unwrap().iter().all(|w| w.end <= 1.12));
+        // The words keep the times they were spoken at: only the cue ends early.
+        assert_eq!(cues[0].words.as_ref().unwrap()[1].end, 1.2);
         assert_eq!(cues[1].start, 1.2);
     }
 
@@ -2364,8 +2507,8 @@ mod tests {
 
     #[test]
     fn longer_subtitle_kept_when_its_wrap_fits() {
-        // "Hello. you readers" wraps to three lines at 10 characters, but adding
-        // "a" balances it into two, so all four words share one subtitle.
+        // Whatever the last word is, there is a way to lay these out in two
+        // lines of 10 characters, so all four words share one subtitle.
         let segments = [timed_words(&[("Hello.", 0.0, 0.2), ("you", 0.2, 0.4), ("readers", 0.4, 0.6), ("a", 0.6, 0.8)])];
         let mut cfg = PostProcessConfig::latin();
         cfg.max_chars_per_line = 10;
@@ -2529,6 +2672,7 @@ mod tests {
 
     #[test]
     fn kinsoku_prevents_bad_line_starts() {
+        use super::unspaced::{is_kinsoku_break, violates_kinsoku_start};
         assert!(violates_kinsoku_start('。'));
         assert!(violates_kinsoku_start('、'));
         assert!(violates_kinsoku_start('っ'));
@@ -2537,9 +2681,9 @@ mod tests {
         assert!(!violates_kinsoku_start('A'));
 
         let toks = vec![
-            Tok { word: "テスト".into(), punc: "".into(), start: 0.0, end: 0.5, prob: None, speaker: None, leading_space: false, segment_break: false, word_start: true },
-            Tok { word: "ー".into(), punc: "".into(), start: 0.5, end: 0.6, prob: None, speaker: None, leading_space: false, segment_break: false, word_start: true },
-            Tok { word: "データ".into(), punc: "".into(), start: 0.6, end: 1.0, prob: None, speaker: None, leading_space: false, segment_break: false, word_start: true },
+            Tok { word: "テスト".into(), start: 0.0, end: 0.5, ..Tok::default() },
+            Tok { word: "ー".into(), start: 0.5, end: 0.6, ..Tok::default() },
+            Tok { word: "データ".into(), start: 0.6, end: 1.0, ..Tok::default() },
         ];
         assert!(!is_kinsoku_break(&toks, 1));
         assert!(is_kinsoku_break(&toks, 2));
