@@ -251,14 +251,14 @@ export function OutputPane({ isConnected, onExport, children }: OutputPaneProps)
     actionLabel = (
       <>
         <Check className="size-4" />
-        {t("captions.sentAgain")}
+        <span className="min-w-0 truncate">{t("captions.sentAgain")}</span>
       </>
     );
   } else {
     actionLabel = (
       <>
         <Send className="size-4" />
-        {t("subtitles.addToTimeline")}
+        <span className="min-w-0 truncate">{t("subtitles.addToTimeline")}</span>
       </>
     );
   }

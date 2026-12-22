@@ -623,7 +623,8 @@
       "wholeWord": "完全一致",
       "replaceAll": "すべて置換",
       "replaceWithPlaceholder": "次に置換...",
-      "replaced_other": "{{count}} 件の字幕を変更しました"
+      "replaced_other": "{{count}} 件の字幕を変更しました",
+      "accentMatch": "アクセント記号を区別"
     },
     "searchAria": "字幕を検索",
     "searchPlaceholderCount_other": "{{count}} 件の字幕を検索...",

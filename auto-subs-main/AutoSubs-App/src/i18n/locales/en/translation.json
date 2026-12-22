@@ -630,7 +630,8 @@
       "replaceAll": "Replace all",
       "replaceWithPlaceholder": "Replace with...",
       "replaced_one": "{{count}} caption changed",
-      "replaced_other": "{{count}} captions changed"
+      "replaced_other": "{{count}} captions changed",
+      "accentMatch": "Match accents"
     },
     "addToTimeline": "Send to Timeline",
     "jumpToTimeline": "Jump to point on timeline",

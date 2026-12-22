@@ -153,7 +153,7 @@
       "noLists": "No hay listas de palabras."
     },
     "speakers": {
-      "title": "Etiquetas de hablante",
+      "title": "Hablantes",
       "countTitle": "Número de hablantes",
       "liteTitle": "Modelo de voz ligero",
       "liteDescription": "Descarga menor, menos precisa.",
@@ -621,14 +621,15 @@
     "searchAria": "Buscar subtítulos",
     "search": {
       "clear": "Borrar búsqueda",
-      "caseMatch": "Coincidir mayúsculas/minúsculas",
+      "caseMatch": "Distinguir mayúsculas",
       "wholeWord": "Palabra completa",
       "replaceAll": "Reemplazar todo",
       "replaceWithPlaceholder": "Reemplazar con...",
       "replaced_one": "{{count}} subtítulo cambiado",
-      "replaced_other": "{{count}} subtítulos cambiados"
+      "replaced_other": "{{count}} subtítulos cambiados",
+      "accentMatch": "Distinguir acentos"
     },
-    "addToTimeline": "Enviar a la línea de tiempo",
+    "addToTimeline": "Insertar subtítulos",
     "jumpToTimeline": "Saltar a este punto en la línea de tiempo",
     "unknownSpeaker": "Hablante desconocido",
     "previousSubtitles": "Historial de subtítulos",
@@ -857,14 +858,14 @@
       "label_one": "{{count}} hablante",
       "label_other": "{{count}} hablantes"
     },
-    "notConnected": "Conecta DaVinci Resolve para enviar subtítulos a una línea de tiempo.",
-    "noSubtitles": "No hay subtítulos que enviar",
+    "notConnected": "Conecta DaVinci Resolve para insertar los subtítulos en una línea de tiempo.",
+    "noSubtitles": "No hay subtítulos",
     "errors": {
       "notConnected": "Ningún editor conectado. Conecta DaVinci Resolve, Adobe Premiere Pro o After Effects para personalizar plantillas.",
       "timedOut": "Se agotó el tiempo de conexión. Asegúrate de que tu software de edición esté abierto e inténtalo de nuevo.",
       "templatesFailed": "No se pudieron cargar las plantillas"
     },
-    "sentAgain": "Enviado · Enviar de nuevo",
+    "sentAgain": "Insertar otra vez",
     "title": "Ajustes de salida",
     "batchStyle": {
       "applyAll": "Actualizar estilos",
@@ -876,7 +877,7 @@
       "failed": "No se pudieron actualizar los estilos"
     },
     "send": {
-      "adding": "Enviando...",
+      "adding": "Insertando...",
       "place": "Añadiendo los subtítulos",
       "text": "Escribiendo el texto",
       "removing": "Quitando lo añadido",

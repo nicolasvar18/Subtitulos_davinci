@@ -46,7 +46,8 @@ export const DEFAULT_SETTINGS: Settings = {
   uiLanguage: "en",
   onboardingCompleted: false,
   showEnglishOnlyModels: false,
-  subtitlePanelWidth: 340,
+  // What the window has beside the other pane when it first opens: enough for a 42 character line.
+  subtitlePanelWidth: 380,
 
   // Processing settings
   model: Math.max(0, AUTO_MODEL_INDEX),

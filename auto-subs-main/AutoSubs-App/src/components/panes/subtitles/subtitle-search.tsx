@@ -60,7 +60,11 @@ export function SubtitleSearch({
               variant={showReplace ? "action" : "bare"}
               label={t("subtitles.search.replaceAll")}
               aria-expanded={showReplace}
-              onClick={() => setShowReplace((shown) => !shown)}
+              onClick={() => {
+                setShowReplace(!showReplace);
+                // Replacing "papa" must not touch "papá" unless the user says so.
+                onOptionsChange({ ...options, ignoreAccents: showReplace });
+              }}
             >
               <Repeat2 className="size-4" />
             </IconButton>
@@ -94,6 +98,16 @@ export function SubtitleSearch({
             </IconButton>
             <IconButton
               size="sm"
+              variant={options.ignoreAccents ? "bare" : "action"}
+              label={t("subtitles.search.accentMatch")}
+              aria-pressed={!options.ignoreAccents}
+              className="text-xs"
+              onClick={() => onOptionsChange({ ...options, ignoreAccents: !options.ignoreAccents })}
+            >
+              á
+            </IconButton>
+            <IconButton
+              size="sm"
               variant={options.wholeWord ? "action" : "bare"}
               label={t("subtitles.search.wholeWord")}
               aria-pressed={Boolean(options.wholeWord)}
@@ -108,6 +122,8 @@ export function SubtitleSearch({
       {showReplace && (
         <Input
           size="lg"
+          // What to find is there already, so what to put instead is next.
+          autoFocus={hasQuery}
           start={<CornerDownRight className="size-4" />}
           end={
             <PillButton variant="ink" disabled={!canReplace} onClick={() => onReplaceAll(replacement)} className="px-4">

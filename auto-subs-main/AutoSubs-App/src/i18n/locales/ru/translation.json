@@ -643,7 +643,8 @@
       "replaced_one": "Изменён {{count}} субтитр",
       "replaced_few": "Изменено {{count}} субтитра",
       "replaced_many": "Изменено {{count}} субтитров",
-      "replaced_other": "Изменено {{count}} субтитра"
+      "replaced_other": "Изменено {{count}} субтитра",
+      "accentMatch": "Учитывать диакритику"
     },
     "addToTimeline": "Отправить на таймлайн",
     "jumpToTimeline": "Перейти к месту на таймлайне",

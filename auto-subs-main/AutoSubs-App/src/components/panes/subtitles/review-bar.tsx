@@ -46,7 +46,7 @@ export function ReviewBar({
   const summary = [
     languageLine(detectedLanguages, subtitleLanguage, i18n.language, (count) => t("subtitles.recognition.count", { count })),
     main && engineName(main.engine),
-  ].filter(Boolean).join(" · ");
+  ].filter(Boolean);
 
   return (
     <div
@@ -56,17 +56,21 @@ export function ReviewBar({
       className="flex shrink-0 flex-col gap-1.5 border-b px-3.5 py-1.5"
     >
       <div className="flex min-w-0 items-center gap-1">
-        {summary && (
+        {summary.length > 0 && (
           <Popover open={detailsOpen} onOpenChange={setDetailsOpen}>
             <PopoverTrigger
               render={
                 <PillButton
                   variant="ghost"
                   size="sm"
-                  aria-label={`${t("subtitles.recognition.title")}: ${summary}`}
+                  aria-label={`${t("subtitles.recognition.title")}: ${summary.join(" · ")}`}
                   className="-ms-2 min-w-0 shrink gap-1 px-2 font-normal text-muted-foreground"
                 >
-                  <span className="min-w-0 truncate">{summary}</span>
+                  {/* The engine drops to a hidden second line when there is no room for it. */}
+                  <span className="flex h-5 min-w-0 flex-wrap items-center gap-x-1 overflow-hidden leading-5">
+                    <span className="max-w-full truncate">{summary[0]}</span>
+                    {summary[1] && <span>· {summary[1]}</span>}
+                  </span>
                   <ChevronDown size={12} aria-hidden="true" className="shrink-0" />
                 </PillButton>
               }

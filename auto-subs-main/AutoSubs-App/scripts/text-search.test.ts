@@ -33,6 +33,22 @@ test('accents match in composed and decomposed form', () => {
     assert.equal(replaceMatches('x cancio\u0301n fin', 'n', 'N').text, 'x caNcio\u0301N fiN');
 });
 
+test('a letter typed without its accent finds it, but not the other way round', () => {
+    const ignoreAccents = true;
+    assert.deepEqual(found('Los subtítulos y SUBTÍTULO', 'subtitulo', { ignoreAccents }), ['subtítulo', 'SUBTÍTULO']);
+    assert.deepEqual(found('Los subtítulos', 'subtitulo'), []);
+    assert.deepEqual(found('él y el', 'él', { ignoreAccents }), ['él']);
+    assert.deepEqual(found('él y el', 'el', { ignoreAccents, wholeWord: true }), ['él', 'el']);
+    assert.deepEqual(found('Él y el', 'El', { ignoreAccents, caseSensitive: true }), ['Él']);
+    assert.deepEqual(found('un año', 'ano', { ignoreAccents }), []);
+    assert.deepEqual(found('cancio\u0301n', 'cancion', { ignoreAccents }), ['cancio\u0301n']);
+    assert.deepEqual(found('ещё мой мои', 'еще', { ignoreAccents }), ['ещё']);
+    assert.deepEqual(found('мой мои', 'мои', { ignoreAccents }), ['мои']);
+    assert.deepEqual(found('かがく', 'か', { ignoreAccents }), ['か']);
+    assert.deepEqual(found('각 가', '가', { ignoreAccents }), ['가']);
+    assert.deepEqual(found('a+b (sí)', '(si)', { ignoreAccents }), ['(sí)']);
+});
+
 test('the replacement is taken literally', () => {
     assert.deepEqual(replaceMatches('cuesta 5 y 5', '5', '$& $1 $$'), { text: 'cuesta $& $1 $$ y $& $1 $$', count: 2 });
     assert.deepEqual(replaceMatches('nada', 'x', 'y'), { text: 'nada', count: 0 });

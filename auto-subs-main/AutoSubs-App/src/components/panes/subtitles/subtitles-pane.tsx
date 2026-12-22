@@ -57,7 +57,7 @@ export function SubtitlesPane({
   onTranscriptDocumentsRefresh,
 }: SubtitlesPaneProps) {
   const [searchQuery, setSearchQuery] = React.useState("");
-  const [searchOptions, setSearchOptions] = React.useState<TextSearchOptions>({});
+  const [searchOptions, setSearchOptions] = React.useState<TextSearchOptions>({ ignoreAccents: true });
   const [isReviewing, setIsReviewing] = React.useState(false);
   const [selectedIndex, setSelectedIndex] = React.useState<number | null>(null);
   const [transcribeAgain, setTranscribeAgain] = React.useState<TranscribeAgainTarget | null>(null);

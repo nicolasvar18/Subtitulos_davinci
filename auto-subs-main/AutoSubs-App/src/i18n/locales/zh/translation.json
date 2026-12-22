@@ -614,7 +614,8 @@
       "wholeWord": "整词匹配",
       "replaceAll": "全部替换",
       "replaceWithPlaceholder": "替换为...",
-      "replaced_other": "已更改 {{count}} 条字幕"
+      "replaced_other": "已更改 {{count}} 条字幕",
+      "accentMatch": "区分重音符号"
     },
     "addToTimeline": "发送到时间线",
     "waitingForSubtitles": "正在等待字幕...",

@@ -622,7 +622,8 @@
       "replaceAll": "모두 바꾸기",
       "replaceWithPlaceholder": "다음으로 바꾸기...",
       "wholeWord": "전체 단어",
-      "replaced_other": "자막 {{count}}개를 바꿨습니다"
+      "replaced_other": "자막 {{count}}개를 바꿨습니다",
+      "accentMatch": "악센트 구분"
     },
     "searchAria": "자막 검색",
     "searchPlaceholderCount_other": "자막 {{count}}개 검색...",

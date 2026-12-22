@@ -1,6 +1,8 @@
 export interface TextSearchOptions {
     caseSensitive?: boolean;
     wholeWord?: boolean;
+    /** A letter typed without an accent also finds it with one: "titulo" finds "título". */
+    ignoreAccents?: boolean;
 }
 
 export interface TextRange {
@@ -19,6 +21,36 @@ const extendsWord = (character: string) => WORD_CHARACTER.test(character) && !UN
 
 const firstCharacter = (text: string) => String.fromCodePoint(text.codePointAt(0) ?? 32);
 const lastCharacter = (text: string) => Array.from(text.slice(-2)).pop() ?? ' ';
+
+// The Latin, Greek and Cyrillic letters. In other scripts a mark makes another letter or syllable.
+const ACCENTED_RANGES = [[0xc0, 0x24f], [0x370, 0x3ff], [0x400, 0x4ff], [0x1e00, 0x1fff]];
+// Letters of their own where they are used, so "ano" doesn't find "año".
+const OWN_LETTERS = new Set(['ñ', 'Ñ', 'й', 'Й']);
+
+let accented: Map<string, string> | null = null;
+
+/** The accented forms of a letter, as they go inside a character class. */
+function accentedForms(letter: string): string {
+    if (!accented) {
+        accented = new Map();
+        for (const [first, last] of ACCENTED_RANGES) {
+            for (let code = first; code <= last; code++) {
+                const form = String.fromCharCode(code);
+                const [base, ...marks] = form.normalize('NFD');
+                if (marks.length > 0 && !OWN_LETTERS.has(form)) accented.set(base, (accented.get(base) ?? '') + form);
+            }
+        }
+    }
+    return accented.get(letter) ?? '';
+}
+
+function patternFor(wanted: string, ignoreAccents: boolean): string {
+    if (!ignoreAccents) return escapeRegExp(wanted);
+    return Array.from(wanted, letter => {
+        const forms = accentedForms(letter);
+        return forms ? `[${letter}${forms}]` : escapeRegExp(letter);
+    }).join('');
+}
 
 /**
  * Text in its composed form, so "é" matches however it was typed, with the
@@ -47,7 +79,7 @@ export function findMatches(text: string, query: string, options: TextSearchOpti
     const wanted = query.trim().normalize('NFC');
     if (!wanted || !text) return [];
     const { value, positions } = compose(text);
-    const pattern = new RegExp(escapeRegExp(wanted), options.caseSensitive ? 'gu' : 'giu');
+    const pattern = new RegExp(patternFor(wanted, options.ignoreAccents ?? false), options.caseSensitive ? 'gu' : 'giu');
     const checkStart = options.wholeWord && extendsWord(firstCharacter(wanted));
     const checkEnd = options.wholeWord && extendsWord(lastCharacter(wanted));
 

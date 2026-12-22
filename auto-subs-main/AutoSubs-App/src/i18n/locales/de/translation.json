@@ -626,7 +626,8 @@
       "replaceAll": "Alle ersetzen",
       "replaceWithPlaceholder": "Ersetzen durch...",
       "replaced_one": "{{count}} Untertitel geändert",
-      "replaced_other": "{{count}} Untertitel geändert"
+      "replaced_other": "{{count}} Untertitel geändert",
+      "accentMatch": "Akzente beachten"
     },
     "addToTimeline": "Zur Timeline senden",
     "jumpToTimeline": "Zu diesem Punkt in der Timeline springen",
