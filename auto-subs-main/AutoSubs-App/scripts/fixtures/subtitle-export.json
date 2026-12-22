@@ -1,0 +1,181 @@
+{
+  "description": "What the SRT and WebVTT writers must produce. Read by scripts/subtitle-files.test.ts and by the tests in crates/transcription-engine/src/export.rs, so both writers agree. Files are given as their lines, joined with LF.",
+  "cases": [
+    {
+      "name": "plain subtitles",
+      "cues": [
+        { "start": 0, "end": 2, "text": "Hello\nworld" },
+        { "start": 3, "end": 5.25, "text": "Second cue" }
+      ],
+      "srt": [
+        "1", "00:00:00,000 --> 00:00:02,000", "Hello", "world", "",
+        "2", "00:00:03,000 --> 00:00:05,250", "Second cue", ""
+      ],
+      "vtt": [
+        "WEBVTT", "",
+        "00:00:00.000 --> 00:00:02.000", "Hello", "world", "",
+        "00:00:03.000 --> 00:00:05.250", "Second cue", ""
+      ]
+    },
+    {
+      "name": "times are rounded to the nearest millisecond, not cut",
+      "cues": [
+        { "start": 3.279, "end": 4.0019, "text": "a" },
+        { "start": 8.0004, "end": 9.0006, "text": "b" },
+        { "start": 59.9996, "end": 3599.9999, "text": "c" },
+        { "start": 7200.0415, "end": 7201.043, "text": "d" }
+      ],
+      "srt": [
+        "1", "00:00:03,279 --> 00:00:04,002", "a", "",
+        "2", "00:00:08,000 --> 00:00:09,001", "b", "",
+        "3", "00:01:00,000 --> 01:00:00,000", "c", "",
+        "4", "02:00:00,042 --> 02:00:01,043", "d", ""
+      ],
+      "vtt": [
+        "WEBVTT", "",
+        "00:00:03.279 --> 00:00:04.002", "a", "",
+        "00:00:08.000 --> 00:00:09.001", "b", "",
+        "00:01:00.000 --> 01:00:00.000", "c", "",
+        "02:00:00.042 --> 02:00:01.043", "d", ""
+      ]
+    },
+    {
+      "name": "touching subtitles still touch and short ones stay short",
+      "cues": [
+        { "start": 1, "end": 1.2346, "text": "one" },
+        { "start": 1.2346, "end": 1.3, "text": "two" },
+        { "start": 1.3, "end": 1.35, "text": "three" },
+        { "start": 9, "end": 9.1, "text": "four" }
+      ],
+      "srt": [
+        "1", "00:00:01,000 --> 00:00:01,235", "one", "",
+        "2", "00:00:01,235 --> 00:00:01,300", "two", "",
+        "3", "00:00:01,300 --> 00:00:01,350", "three", "",
+        "4", "00:00:09,000 --> 00:00:09,100", "four", ""
+      ],
+      "vtt": [
+        "WEBVTT", "",
+        "00:00:01.000 --> 00:00:01.235", "one", "",
+        "00:00:01.235 --> 00:00:01.300", "two", "",
+        "00:00:01.300 --> 00:00:01.350", "three", "",
+        "00:00:09.000 --> 00:00:09.100", "four", ""
+      ]
+    },
+    {
+      "name": "an overlap is cut where the next subtitle starts",
+      "cues": [
+        { "start": 1, "end": 3, "text": "first" },
+        { "start": 2.5, "end": 4, "text": "second" },
+        { "start": 5, "end": 6, "text": "same start" },
+        { "start": 5, "end": 7, "text": "also here" },
+        { "start": 8, "end": 7, "text": "ends early" }
+      ],
+      "srt": [
+        "1", "00:00:01,000 --> 00:00:02,500", "first", "",
+        "2", "00:00:02,500 --> 00:00:04,000", "second", "",
+        "3", "00:00:05,000 --> 00:00:06,000", "same start", "",
+        "4", "00:00:05,000 --> 00:00:07,000", "also here", "",
+        "5", "00:00:08,000 --> 00:00:08,000", "ends early", ""
+      ],
+      "vtt": [
+        "WEBVTT", "",
+        "00:00:01.000 --> 00:00:02.500", "first", "",
+        "00:00:02.500 --> 00:00:04.000", "second", "",
+        "00:00:05.000 --> 00:00:06.000", "same start", "",
+        "00:00:05.000 --> 00:00:07.000", "also here", "",
+        "00:00:08.000 --> 00:00:08.000", "ends early", ""
+      ]
+    },
+    {
+      "name": "empty subtitles are left out and use no number",
+      "cues": [
+        { "start": 0, "end": 1, "text": "  " },
+        { "start": 1, "end": 2, "text": "one" },
+        { "start": 2, "end": 3, "text": "\n\n" },
+        { "start": 3, "end": 4, "text": "two" }
+      ],
+      "srt": [
+        "1", "00:00:01,000 --> 00:00:02,000", "one", "",
+        "2", "00:00:03,000 --> 00:00:04,000", "two", ""
+      ],
+      "vtt": [
+        "WEBVTT", "",
+        "00:00:01.000 --> 00:00:02.000", "one", "",
+        "00:00:03.000 --> 00:00:04.000", "two", ""
+      ]
+    },
+    {
+      "name": "blank lines inside a subtitle would end it early, so they go",
+      "cues": [
+        { "start": 0, "end": 1, "text": "\r\none\r\n \r\n\r\ntwo\rthree \n" },
+        { "start": 1, "end": 2, "text": "next" }
+      ],
+      "srt": [
+        "1", "00:00:00,000 --> 00:00:01,000", "one", "two", "three", "",
+        "2", "00:00:01,000 --> 00:00:02,000", "next", ""
+      ],
+      "vtt": [
+        "WEBVTT", "",
+        "00:00:00.000 --> 00:00:01.000", "one", "two", "three", "",
+        "00:00:01.000 --> 00:00:02.000", "next", ""
+      ]
+    },
+    {
+      "name": "WebVTT escapes markup and arrows, SRT keeps the text as it is",
+      "cues": [
+        { "start": 0, "end": 1, "text": "R&D <b>now</b> --> go &amp; see" }
+      ],
+      "srt": [
+        "1", "00:00:00,000 --> 00:00:01,000", "R&D <b>now</b> --> go &amp; see", ""
+      ],
+      "vtt": [
+        "WEBVTT", "",
+        "00:00:00.000 --> 00:00:01.000", "R&amp;D &lt;b&gt;now&lt;/b&gt; --&gt; go &amp;amp; see", ""
+      ]
+    },
+    {
+      "name": "a set that starts before zero moves as a whole",
+      "cues": [
+        { "start": -1.5, "end": -0.5, "text": "early" },
+        { "start": 0.25, "end": 1, "text": "later" }
+      ],
+      "srt": [
+        "1", "00:00:00,000 --> 00:00:01,000", "early", "",
+        "2", "00:00:01,750 --> 00:00:02,500", "later", ""
+      ],
+      "vtt": [
+        "WEBVTT", "",
+        "00:00:00.000 --> 00:00:01.000", "early", "",
+        "00:00:01.750 --> 00:00:02.500", "later", ""
+      ]
+    },
+    {
+      "name": "every script goes out in logical order, and long files past 99 hours",
+      "cues": [
+        { "start": 0, "end": 1, "text": "¿Qué tal, señor Núñez?" },
+        { "start": 1, "end": 2, "text": "مرحبا بكم في iPhone 15\nשלום, עולם!" },
+        { "start": 2, "end": 3, "text": "字幕は、ここです。\nวันนี้อากาศดี 👍🏽" },
+        { "start": 360000, "end": 360001, "text": "Привет" }
+      ],
+      "srt": [
+        "1", "00:00:00,000 --> 00:00:01,000", "¿Qué tal, señor Núñez?", "",
+        "2", "00:00:01,000 --> 00:00:02,000", "مرحبا بكم في iPhone 15", "שלום, עולם!", "",
+        "3", "00:00:02,000 --> 00:00:03,000", "字幕は、ここです。", "วันนี้อากาศดี 👍🏽", "",
+        "4", "100:00:00,000 --> 100:00:01,000", "Привет", ""
+      ],
+      "vtt": [
+        "WEBVTT", "",
+        "00:00:00.000 --> 00:00:01.000", "¿Qué tal, señor Núñez?", "",
+        "00:00:01.000 --> 00:00:02.000", "مرحبا بكم في iPhone 15", "שלום, עולם!", "",
+        "00:00:02.000 --> 00:00:03.000", "字幕は、ここです。", "วันนี้อากาศดี 👍🏽", "",
+        "100:00:00.000 --> 100:00:01.000", "Привет", ""
+      ]
+    },
+    {
+      "name": "no subtitles",
+      "cues": [],
+      "srt": [""],
+      "vtt": ["WEBVTT", ""]
+    }
+  ]
+}

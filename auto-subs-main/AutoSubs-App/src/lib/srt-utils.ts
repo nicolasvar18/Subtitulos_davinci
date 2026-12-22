@@ -9,123 +9,97 @@ export interface GenerateSrtOptions {
     speakers?: Speaker[];
 }
 
-export function formatTimecode(seconds: number): string {
-    const safeSeconds = typeof seconds === "number" && !isNaN(seconds) ? Math.max(0, seconds) : 0;
-    const ms = Math.floor((safeSeconds % 1) * 1000);
-    const total = Math.floor(safeSeconds);
-    const s = total % 60;
-    const m = Math.floor((total / 60) % 60);
-    const h = Math.floor(total / 3600);
-    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+export type GenerateVttOptions = Pick<GenerateSrtOptions, 'includeSpeakerLabels' | 'speakers'>;
+
+const toMs = (seconds: number) => Math.floor(seconds * 1000 + 0.5);
+
+/** `HH:MM:SS,mmm`, with the mark each format uses before the milliseconds. */
+function clock(ms: number, mark: ',' | '.'): string {
+    const total = Math.max(0, ms);
+    const pad = (value: number, size = 2) => String(value).padStart(size, '0');
+    const hours = Math.floor(total / 3_600_000);
+    const minutes = Math.floor(total / 60_000) % 60;
+    const seconds = Math.floor(total / 1000) % 60;
+    return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}${mark}${pad(total % 1000, 3)}`;
 }
 
-export function generateSrt(subtitles: Subtitle[], options?: GenerateSrtOptions): string {
-    console.log('Generating SRT from subtitles:', subtitles);
+/** A time as SRT writes it, rounded to the nearest millisecond. */
+export function formatTimecode(seconds: number): string {
+    return clock(Number.isFinite(seconds) ? toMs(seconds) : 0, ',');
+}
 
-    if (!subtitles || !Array.isArray(subtitles)) {
-        console.error('Invalid subtitles input:', subtitles);
+interface FileCue {
+    startMs: number;
+    endMs: number;
+    text: string;
+}
+
+/**
+ * The cues a subtitle file holds. The Rust writer (`export.rs`) follows the
+ * same rules and is tested against the same `scripts/fixtures/subtitle-export.json`:
+ * times start at zero and are rounded, cues keep their own times (ones that
+ * touch still touch, short ones stay short) and only an overlap is cut, empty
+ * cues are left out, and no blank line is kept, since it would end a cue early.
+ */
+function fileCues(subtitles: Subtitle[], options: GenerateSrtOptions = {}): FileCue[] {
+    if (!Array.isArray(subtitles)) {
         throw new Error('Subtitles must be an array');
     }
 
-    // Deep clone and filter out invalid/malformed entries upfront
-    const sanitized = (JSON.parse(JSON.stringify(subtitles)) as any[]).filter(
-        sub => sub && typeof sub === 'object' && 'start' in sub && 'end' in sub
-    ) as Subtitle[];
+    const speakers = options.speakers ?? [];
+    const idBase = speakerIdBase(subtitles.filter(cue => cue && typeof cue === 'object'));
+    const cues = subtitles.flatMap(cue => {
+        const start = Number(cue?.start);
+        const end = Math.max(start, Number(cue?.end));
+        let text = String(cue?.text ?? '')
+            .split(/\r\n|\r|\n/)
+            .map(line => line.trimEnd())
+            .filter(Boolean)
+            .join('\n')
+            .trimStart();
+        if (!Number.isFinite(start) || !Number.isFinite(end) || !text) return [];
 
-    // Guard against negative timeline offsets: if any cue starts before 0, shift the
-    // whole set so the earliest start becomes 0. This keeps SRT valid while preserving
-    // relative timing. SRT cannot represent negative timecodes.
-    const numericStarts = sanitized.map(sub => Number(sub.start)).filter(v => !isNaN(v));
-    const minStart = numericStarts.length > 0 ? Math.min(0, ...numericStarts) : 0;
-    if (minStart < 0) {
-        for (const sub of sanitized) {
-            sub.start = Number(sub.start) - minStart;
-            sub.end = Number(sub.end) - minStart;
-        }
-    }
+        const label = options.includeSpeakerLabels ? srtCueSpeakerLabel(cue.speaker_id, speakers, idBase) : null;
+        if (label) text = `${label}: ${text}`;
+        const color = options.colorBySpeaker ? speakerCueColor(cue.speaker_id, speakers, idBase) : null;
+        if (color) text = `<font color="${color}">${text}</font>`;
+        return [{ start, end, text }];
+    });
 
-    // 1. Enforce minimum duration and fix overlaps
-    const MIN_DURATION = 0.4; // 400ms minimum duration for readability
+    // A file can't hold a time before zero, so a set that starts there moves
+    // as a whole and keeps its spacing.
+    const zero = cues.reduce((earliest, cue) => Math.min(earliest, cue.start), 0);
+    const written = cues.map(cue => ({
+        startMs: toMs(cue.start - zero),
+        endMs: toMs(cue.end - zero),
+        text: cue.text,
+    }));
+    written.forEach((cue, index) => {
+        const next = written[index + 1];
+        if (next && next.startMs > cue.startMs) cue.endMs = Math.min(cue.endMs, next.startMs);
+    });
+    return written;
+}
 
-    for (let i = 0; i < sanitized.length; i++) {
-        let current = sanitized[i];
-        let start = Number(current.start);
-        let end = Number(current.end);
+/** An SRT file. Lines end in LF. */
+export function generateSrt(subtitles: Subtitle[], options?: GenerateSrtOptions): string {
+    return fileCues(subtitles, options)
+        .map((cue, index) => `${index + 1}\n${clock(cue.startMs, ',')} --> ${clock(cue.endMs, ',')}\n${cue.text}\n`)
+        .join('\n');
+}
 
-        if (isNaN(start) || isNaN(end)) continue;
-
-        // Enforce minimum duration
-        if (end - start < MIN_DURATION) {
-            let needed = MIN_DURATION - (end - start);
-
-            // Try to expand backward into previous gap
-            let prevEnd = i > 0 ? Number(sanitized[i - 1].end) : 0;
-            let availableBackward = start - prevEnd;
-            if (availableBackward > 0) {
-                let expandBackward = Math.min(needed, availableBackward);
-                start -= expandBackward;
-                needed -= expandBackward;
-            }
-
-            // Try to expand forward into next gap
-            if (needed > 0) {
-                let nextStart = i < sanitized.length - 1 ? Number(sanitized[i + 1].start) : end + needed;
-                let availableForward = nextStart - end;
-                if (availableForward > 0) {
-                    let expandForward = Math.min(needed, availableForward);
-                    end += expandForward;
-                }
-            }
-        }
-
-        // Prevent exact overlaps (SRT importers like Premiere prefer a small gap)
-        if (i > 0) {
-            let prevEnd = Number(sanitized[i - 1].end);
-            if (start <= prevEnd) {
-                start = prevEnd + 0.001; // Push it forward to create a 1ms gap
-                if (end < start) end = start + MIN_DURATION; // Ensure valid duration
-            }
-        }
-
-        sanitized[i].start = start;
-        sanitized[i].end = end;
-    }
-
-    const includeSpeakerLabels = options?.includeSpeakerLabels === true;
-    const colorBySpeaker = options?.colorBySpeaker === true;
-    const speakers = options?.speakers ?? [];
-    const idBase = speakerIdBase(sanitized);
-
-    return sanitized
-        .map((sub, i) => {
-            const start = Number(sub.start);
-            const end = Number(sub.end);
-            let text = sub.text !== undefined ? String(sub.text).trim() : '';
-
-            if (includeSpeakerLabels && text) {
-                const label = srtCueSpeakerLabel(sub.speaker_id, speakers, idBase);
-                if (label) {
-                    text = `${label}: ${text}`;
-                }
-            }
-
-            if (isNaN(start) || isNaN(end) || !text) {
-                return ''; // Skip invalid or empty entries
-            }
-
-            const color = colorBySpeaker ? speakerCueColor(sub.speaker_id, speakers, idBase) : null;
-            if (color) {
-                text = `<font color="${color}">${text}</font>`;
-            }
-
-            return `${i + 1}\n${formatTimecode(start)} --> ${formatTimecode(end)}\n${text}\n`;
-        })
-        .filter(Boolean) // Remove any empty strings from invalid entries
-        .join("\n");
+/** A WebVTT file. Its text is escaped, so markup in a caption shows as typed. */
+export function generateVtt(subtitles: Subtitle[], options?: GenerateVttOptions): string {
+    const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return [
+        'WEBVTT\n',
+        ...fileCues(subtitles, { includeSpeakerLabels: options?.includeSpeakerLabels, speakers: options?.speakers })
+            .map(cue => `${clock(cue.startMs, '.')} --> ${clock(cue.endMs, '.')}\n${escape(cue.text)}\n`),
+    ].join('\n');
 }
 
 const SRT_TIMESTAMP =
-    /^(\d{2}:\d{2}:\d{2},\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2},\d{3})$/;
+    /^(\d{2,}:\d{2}:\d{2},\d{3})\s*-->\s*(\d{2,}:\d{2}:\d{2},\d{3})$/;
 
 // Normalize Windows (CRLF) and old-Mac (CR) line endings so cue boundaries
 // and in-cue line breaks parse the same way on every platform.
