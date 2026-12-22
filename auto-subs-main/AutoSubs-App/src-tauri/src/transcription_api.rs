@@ -635,7 +635,7 @@ async fn transcribe_to_transcript<R: Runtime>(
     captions: &CaptionOptions,
 ) -> Result<Transcript, String> {
     report_progress(0, ProgressType::Prepare, "progressSteps.prepare.normalize");
-    let source = expand_tilde(PathBuf::from(&options.audio_path));
+    let source = audio::expand_tilde(PathBuf::from(&options.audio_path));
     let session = create_session_audio(app, &source).await?;
     let samples = read_samples(&session).await?;
     report_progress(100, ProgressType::Prepare, "progressSteps.prepare.normalize");
@@ -775,34 +775,14 @@ async fn read_samples(path: &Path) -> Result<Vec<i16>, String> {
     on_disk(move || transcription_engine::audio::read_wav(&path)).await
 }
 
-/// Expand a leading `~` in a file path to the user's home directory.
-/// Windows CMD and PowerShell expand `~` as a path alias only in specific contexts;
-/// Rust's `PathBuf` does not expand it at all, so we must do it explicitly.
-fn expand_tilde(path: PathBuf) -> PathBuf {
-    let s = path.to_string_lossy();
-    if !s.starts_with('~') {
-        return path;
-    }
-    match dirs::home_dir() {
-        Some(home) => {
-            let rest = s[1..].trim_start_matches('/').trim_start_matches('\\');
-            home.join(rest)
-        }
-        None => path,
-    }
-}
-
 /// Convert the audio of `source` to what the engines read. The file is removed
 /// again unless the transcription ends well and keeps it.
 async fn create_session_audio<R: Runtime>(app: &AppHandle<R>, source: &Path) -> Result<tempfile::TempPath, String> {
-    tracing::info!("audio normalization: start input={}", source.display());
-    // TempPath keeps the file reserved while letting FFmpeg open it on Windows.
     let session = session_audio::reserve(app)?;
-    audio::normalize(app.clone(), source.to_path_buf(), session.to_path_buf(), None).await.map_err(|e| {
-        tracing::error!("audio normalization failed: {e}");
-        format!("Failed to normalize audio: {e}")
-    })?;
+    let progress = |percent| report_progress(percent, ProgressType::Prepare, "progressSteps.prepare.normalize");
+    let prepared = audio::prepare(source.to_path_buf(), session.to_path_buf(), progress).await;
     session_audio::remove_export(source);
+    prepared.inspect_err(|e| tracing::error!("the audio could not be prepared: {e}"))?;
     Ok(session)
 }
 

@@ -9,7 +9,6 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use audio_input::AudioError;
-use tauri::{AppHandle, Runtime};
 use tokio::process::Command;
 
 use crate::transcription_api::SHOULD_CANCEL;
@@ -32,16 +31,6 @@ pub async fn extract_audio_peaks(input: String, count: usize) -> Result<Vec<f32>
     convert_with_ffmpeg(find_ffmpeg(), &input, &copy, &error, || false).await?;
     let path = copy.to_path_buf();
     in_background(move || audio_input::loudness(&path, count)).await.map_err(|error| message(&error))
-}
-
-/// Same as [`prepare`], without progress.
-pub async fn normalize<R: Runtime>(
-    _app: AppHandle<R>,
-    input: PathBuf,
-    output: PathBuf,
-    _additional_ffmpeg_args: Option<Vec<String>>,
-) -> Result<(), String> {
-    prepare(input, output, |_| {}).await
 }
 
 /// Saves the sound of an audio or video file as a 16 kHz mono WAV file.
@@ -111,7 +100,7 @@ fn message(error: &AudioError) -> String {
 }
 
 /// Expands a leading `~`, which neither Rust nor Windows does.
-fn expand_tilde(path: PathBuf) -> PathBuf {
+pub fn expand_tilde(path: PathBuf) -> PathBuf {
     match (path.strip_prefix("~"), dirs::home_dir()) {
         (Ok(rest), Some(home)) => home.join(rest),
         _ => path,

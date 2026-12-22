@@ -146,7 +146,7 @@ pub fn create_context(
 ) -> Result<WhisperContext> {
     tracing::debug!("open model...");
     if !model_path.exists() {
-        bail!("whisper file doesn't exist")
+        bail!("whisper file doesn't exist");
     }
     let mut ctx_params = WhisperContextParameters::default();
 
@@ -205,7 +205,7 @@ pub fn create_context(
     }));
     match ctx_unwind_result {
         Err(error) => {
-            bail!("create whisper context crash: {:?}", error)
+            bail!("create whisper context crash: {:?}", error);
         }
         Ok(ctx_result) => {
             let ctx = ctx_result?;

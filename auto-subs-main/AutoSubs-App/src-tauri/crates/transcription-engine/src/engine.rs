@@ -417,7 +417,7 @@ impl Engine {
         cb: Option<Callbacks>,
     ) -> eyre::Result<TranscribeOutput> {
         if !std::path::Path::new(audio_path).exists() {
-            eyre::bail!("audio file doesn't exist")
+            eyre::bail!("audio file doesn't exist");
         }
         self.transcribe_samples(crate::audio::read_wav(audio_path)?, options, captions, cb).await
     }
@@ -432,7 +432,7 @@ impl Engine {
     ) -> eyre::Result<TranscribeOutput> {
         let cb = cb.unwrap_or_default();
         if samples.is_empty() {
-            eyre::bail!("audio file contains no samples")
+            eyre::bail!("audio file contains no samples");
         }
         let started = std::time::Instant::now();
         let seconds = samples.len() as f64 / 16_000.0;

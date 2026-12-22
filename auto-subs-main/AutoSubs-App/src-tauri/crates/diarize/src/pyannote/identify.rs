@@ -50,7 +50,7 @@ impl EmbeddingManager {
 
     pub fn get_best_speaker_match(&mut self, embedding: Vec<f32>) -> Result<usize> {
         if self.speakers.is_empty() {
-            bail!("no speakers")
+            bail!("no speakers");
         }
         let embedding_array = Array1::from_vec(embedding);
         let mut best_speaker_id = 0;
