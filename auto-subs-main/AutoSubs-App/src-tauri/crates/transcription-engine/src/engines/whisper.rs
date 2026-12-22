@@ -258,7 +258,7 @@ fn strip_embedded_control_markers(s: &str) -> String {
     result
 }
 
-fn get_token_timestamps(seg: &WhisperSegment) -> Vec<WordTimestamp> {
+pub(crate) fn get_token_timestamps(seg: &WhisperSegment) -> Vec<WordTimestamp> {
     #[derive(Clone)]
     struct Tok {
         text: String,
