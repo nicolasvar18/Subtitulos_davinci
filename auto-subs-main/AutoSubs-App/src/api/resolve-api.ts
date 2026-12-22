@@ -1,4 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { videoDir } from '@tauri-apps/api/path';
 import { getSubtitleDocumentPath, getAudioExportDir } from '@/lib/file-utils';
 import { Speaker, Template, TimelineInfo } from '@/types';
 
@@ -57,53 +59,69 @@ function throwIfError(data: any, fallbackFunc?: string): void {
   throw new ResolveApiError(shortMessage, detail, func, code);
 }
 
+/** What `resolve_bridge` rejects with when a request got no result. */
+function toResolveError(error: unknown, func: string): ResolveApiError {
+  if (error && typeof error === 'object') {
+    const { message, detail, code } = error as { message?: string; detail?: string; code?: string };
+    if (message) return new ResolveApiError(message, detail, func, code);
+  }
+  return new ResolveApiError(String(error), undefined, func);
+}
+
 /**
- * Posts `payload` to the AutoSubs Lua server via a small Rust shim
- * (`resolve_bridge`) and returns the parsed JSON body.
+ * Sends `payload` to the AutoSubs script inside Resolve and returns what its
+ * handler answered. `src-tauri/src/resolve_bridge.rs` explains how it gets there.
  *
- * The bridge is a file mailbox, not HTTP: Resolve 21.1 sandboxes the Lua
- * scripting state (no io/ffi/package/require), so the Rust backend writes a
- * `request.lua` chunk that the Lua server picks up with `loadfile`, and the
- * Lua server answers by writing to `Fusion.prefs` via `SavePrefs()`, which
- * Rust polls. See `src-tauri/src/resolve_bridge.rs`.
+ * `timeoutSecs` counts from the last sign of life of the script, so a long job
+ * that reports progress is never cut off.
  */
 async function callResolve(
-  payload: Record<string, unknown>,
+  payload: { func: string } & Record<string, unknown>,
   timeoutSecs?: number,
 ): Promise<any> {
-  const invokePromise = invoke<string>('resolve_bridge', {
-    args: { payload, timeoutSecs },
-  });
-
-  let text: string;
-  if (timeoutSecs && timeoutSecs > 0) {
-    const timeoutPromise = new Promise<string>((_, reject) =>
-      setTimeout(
-        () => reject(new Error(`Resolve did not respond within ${timeoutSecs} seconds`)),
-        timeoutSecs * 1000,
-      ),
-    );
-    text = await Promise.race([invokePromise, timeoutPromise]);
-  } else {
-    text = await invokePromise;
-  }
-
-  if (!text) return {};
   try {
+    const text = await invoke<string>('resolve_bridge', { args: { payload, timeoutSecs } });
     return JSON.parse(text);
-  } catch (err) {
-    console.error('[resolve-api] Failed to parse JSON response:', err, text);
-    throw new Error(
-      `Invalid JSON response from AutoSubs server: ${text.slice(0, 200)}`,
-    );
+  } catch (error) {
+    throw toResolveError(error, payload.func);
   }
 }
 
+/** How far a long request in Resolve is, like `{ func: "AddSubtitles", stage: "text", done: 40, total: 200 }`. */
+export interface ResolveProgress {
+  id: string;
+  func: string;
+  /** For `AddSubtitles`: "place" while clips are added, then "text" while they are written. */
+  stage: string;
+  done: number;
+  total: number;
+}
+
+export function onResolveProgress(listener: (progress: ResolveProgress) => void): Promise<UnlistenFn> {
+  return listen<ResolveProgress>('resolve-progress', (event) => listener(event.payload));
+}
+
+/**
+ * Stops the captions that are being added. The script takes out what it had
+ * added, and the pending `AddSubtitles` call fails with `insert_cancelled`.
+ * Returns false when no captions were being added.
+ */
+export async function cancelAddSubtitles(): Promise<boolean> {
+  const data = await callResolve({ func: 'CancelRequest', target: 'AddSubtitles' });
+  return data.cancelled === true;
+}
+
+/** Exports of crashed sessions stay behind. Later ones are removed once they have been read. */
+const LEFTOVER_AUDIO_HOURS = 24;
+
 export async function exportAudio(inputTracks: Array<string>, exportRange: 'entire' | 'inout' = 'entire') {
   const outputDir = await getAudioExportDir();
+  await callResolve({ func: 'CleanExportedAudio', dir: outputDir, olderThanHours: LEFTOVER_AUDIO_HOURS });
   const data = await callResolve({
     func: 'ExportAudio',
     outputDir,
+    // Resolve has no empty render folder, so one that had none gets this.
+    defaultRenderDir: await videoDir().catch(() => undefined),
     inputTracks,
     exportRange,
   });
@@ -124,6 +142,16 @@ export async function exportAudio(inputTracks: Array<string>, exportRange: 'enti
   return data;
 }
 
+/** An export that ended early leaves part of a file. Resolve 21.1 doesn't let the script delete it. */
+async function discardPartialAudio(data: { error?: unknown; cancelled?: boolean; path?: unknown }) {
+  if (!(data.error || data.cancelled) || typeof data.path !== 'string') return;
+  try {
+    await callResolve({ func: 'DeleteExportedAudio', path: data.path });
+  } catch (error) {
+    console.warn('[resolve-api] Could not delete the unfinished audio export:', error);
+  }
+}
+
 export async function jumpToTime(seconds: number) {
   return callResolve({ func: 'JumpToTime', seconds });
 }
@@ -131,7 +159,7 @@ export async function jumpToTime(seconds: number) {
 export async function getTimelineInfo() {
   const data = await callResolve({ func: 'GetTimelineInfo' });
   if (!data.timelineId) {
-    throw new Error('No timeline detected in Resolve.');
+    throw new ResolveApiError('No timeline detected in Resolve.', undefined, 'GetTimelineInfo', 'no_timeline');
   }
   return data as TimelineInfo;
 }
@@ -259,15 +287,15 @@ export async function applyStylesToTimeline(
 }
 
 export async function getExportProgress() {
-  return callResolve({ func: 'GetExportProgress' });
+  const data = await callResolve({ func: 'GetExportProgress' });
+  await discardPartialAudio(data);
+  return data;
 }
 
 export async function cancelExport() {
-  return callResolve({ func: 'CancelExport' });
-}
-
-export async function getRenderJobStatus() {
-  return callResolve({ func: 'GetRenderJobStatus' });
+  const data = await callResolve({ func: 'CancelExport' });
+  await discardPartialAudio(data);
+  return data;
 }
 
 export async function generatePreview(

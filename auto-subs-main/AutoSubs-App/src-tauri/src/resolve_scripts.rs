@@ -271,17 +271,14 @@ fn lua_path_bytes(p: &Path) -> Vec<u8> {
     }
 }
 
+/// A path as NUL-terminated UTF-16, without the verbatim prefix.
+///
+/// resource_dir() hands us \\?\C:\... paths. Resolve's narrow file APIs (fopen,
+/// bmd.fileexists) may not understand the prefix, and our paths are well under
+/// MAX_PATH, so drop it.
 #[cfg(target_os = "windows")]
-fn windows_lua_path_bytes(p: &Path) -> Vec<u8> {
+fn wide_path(p: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Globalization::{
-        WideCharToMultiByte, CP_ACP, WC_NO_BEST_FIT_CHARS,
-    };
-    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
-
-    // resource_dir() hands us verbatim \\?\C:\... paths on Windows. Resolve's
-    // narrow file APIs (fopen, bmd.fileexists) may not understand the prefix,
-    // and our install paths are well under MAX_PATH — drop it.
     const BS: u16 = b'\\' as u16;
     let mut wide: Vec<u16> = p.as_os_str().encode_wide().collect();
     if wide.starts_with(&[BS, BS, b'?' as u16, BS]) {
@@ -291,8 +288,34 @@ fn windows_lua_path_bytes(p: &Path) -> Vec<u8> {
             wide.insert(0, BS); // \\?\UNC\server -> \\server
         }
     }
-    let wide: Vec<u16> = wide.into_iter().chain(Some(0)).collect();
+    wide.push(0);
+    wide
+}
 
+/// The 8.3 form of an existing path, which is ASCII, or None when the volume
+/// doesn't keep one.
+#[cfg(target_os = "windows")]
+pub(crate) fn short_path(p: &Path) -> Option<String> {
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+
+    let wide = wide_path(p);
+    let needed = unsafe { GetShortPathNameW(wide.as_ptr(), std::ptr::null_mut(), 0) };
+    let mut buf = vec![0u16; needed as usize];
+    let len = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), needed) };
+    // Zero is a failure; `needed` or more means the path changed meanwhile.
+    if len == 0 || len >= needed {
+        return None;
+    }
+    String::from_utf16(&buf[..len as usize]).ok().filter(|s| s.is_ascii())
+}
+
+#[cfg(target_os = "windows")]
+fn windows_lua_path_bytes(p: &Path) -> Vec<u8> {
+    use windows_sys::Win32::Globalization::{
+        WideCharToMultiByte, CP_ACP, WC_NO_BEST_FIT_CHARS,
+    };
+
+    let wide = wide_path(p);
     unsafe {
         // 1) ANSI code page, flagging any character that had to be approximated.
         let mut used_default = 0i32;
@@ -324,21 +347,11 @@ fn windows_lua_path_bytes(p: &Path) -> Vec<u8> {
                 return buf;
             }
         }
+    }
 
-        // 2) 8.3 short path — always ASCII when it exists.
-        let needed = GetShortPathNameW(wide.as_ptr(), std::ptr::null_mut(), 0);
-        if needed > 0 {
-            let mut buf = vec![0u16; needed as usize];
-            let len = GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), needed);
-            if len > 0 {
-                buf.truncate(len as usize);
-                if let Ok(s) = String::from_utf16(&buf) {
-                    if s.is_ascii() {
-                        return s.into_bytes();
-                    }
-                }
-            }
-        }
+    // 2) 8.3 short path — always ASCII when it exists.
+    if let Some(short) = short_path(p) {
+        return short.into_bytes();
     }
 
     // 3) Last resort: UTF-8. loadfile may misread it on non-UTF-8 code pages.

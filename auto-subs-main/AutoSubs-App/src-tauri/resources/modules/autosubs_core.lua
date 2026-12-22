@@ -83,7 +83,9 @@ local templatesCache = { fingerprint = nil, list = nil }
 -- the import again. The template list cache is per project too.
 local function refresh_project()
     local current = call_api(projectManager, "GetCurrentProject")
-    if not current then error("No project is open in DaVinci Resolve", 0) end
+    if not current then
+        error({ code = "no_project", error = "No project is open in DaVinci Resolve" }, 0)
+    end
     project = current
     mediaPool = project:GetMediaPool()
     local currentId = project:GetUniqueId()
@@ -512,7 +514,7 @@ function GetTimelineInfo()
     info.startTimecode = call_api(timeline, "GetStartTimecode") or timecode.to_timecode(start_frame, rate)
     info.markIn, info.markOut = absolute_marks(timeline, start_frame)
     info.inputTracks = list_tracks(timeline, "audio")
-    info.subtitleTracks = list_tracks(timeline, "subtitle")
+    info.subtitleTracks = call_api(timeline, "GetTrackCount", "subtitle") or 0
     info.outputTracks = list_tracks(timeline, "video")
     table.insert(info.outputTracks, 1, { value = "0", label = "Add to New Track" })
     return info
@@ -1307,8 +1309,13 @@ local function serve(request, instance_id)
         ok, result, control = pcall(handler, data)
         current_request_id = nil
         if not ok then
-            print("[AutoSubs Server] handler error (" .. data.func .. "): " .. tostring(result))
-            result = { code = "handler_failed", message = "Server handler failed", detail = tostring(result) }
+            local err = type(result) == "table" and result or { detail = tostring(result) }
+            result = {
+                code = err.code or "handler_failed",
+                message = err.error or "Server handler failed",
+                detail = err.detail,
+            }
+            print("[AutoSubs Server] " .. data.func .. ": " .. tostring(result.detail or result.message))
         end
     end
 

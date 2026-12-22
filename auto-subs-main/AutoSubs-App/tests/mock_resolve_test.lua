@@ -141,10 +141,8 @@ local function with_server(opts, script)
     if not os.getenv("VERBOSE") then print = function() end end
     local boot = assert(mock.real.loadfile(MODULES .. "/bootstrap.lua"))()
     local ok, err = xpcall(function()
-        boot(MODULES .. "/..", "", false, {
-            mailbox_dir = app.dir, mode = "manual",
-            -- The sandbox has no loadfile; the installed launcher brings its modules.
-            modules = nil,
+        boot(opts.modules and "/nowhere" or MODULES .. "/..", "", false, {
+            mailbox_dir = app.dir, mode = "manual", modules = opts.modules,
         })
     end, debug.traceback)
     print = quiet
@@ -229,6 +227,32 @@ do
     same(timecode.to_timecode(215784, timecode.rate(59.94, "1")), "01:00:00;00", "59.94 DF hour")
     same(timecode.to_timecode(107892, timecode.rate(29.97, "0")), "00:59:56:12", "29.97 NDF hour of time")
     same(timecode.to_timecode(86400, timecode.rate(23.976)), "01:00:00:00", "23.976 hour of timecode")
+end
+
+section("messages the app reads and writes")
+do
+    -- The same files are read by the tests of resolve_bridge.rs.
+    local mailbox = module("mailbox")
+    local world = mock.install({})
+    world.clock = 1766430010
+    local text = "Canción 日本 😀"
+    local dir = root .. "/fixtures"
+    os.execute('mkdir -p "' .. dir .. '"')
+    local function fixture(name) return mock.read_file(HERE .. "fixtures/mailbox/" .. name) end
+    mock.write_file(dir .. "/request.json", fixture("request.json"))
+    local box = mailbox.open(dir, json, fusion)
+    local request = box:take()
+    same(request.id, "1766430000000001", "the app's request is read")
+    same(request.data.func, "Ping", "with its function")
+    same(request.data.text, text .. ' "x" \\ --> ]] \n tab\t', "and its text")
+
+    box:respond(request.id, true, json.encode({ message = text, n = 2, list = { 1, 2 } }))
+    local header, body = mailbox.decode_message(json, mock.read_file(dir .. "/response.json"))
+    local want_header, want_body = mailbox.decode_message(json, fixture("response.json"))
+    for key, value in pairs(want_header) do same(header[key], value, "answer header " .. key) end
+    body, want_body = json.decode(body), json.decode(want_body)
+    same(body.message, want_body.message, "the answer has its text as markers")
+    same(body.n .. #body.list, want_body.n .. #want_body.list, "and the rest")
 end
 
 section("clip lengths from templates of another frame rate")
@@ -423,12 +447,26 @@ local function scenarios(sandbox)
         app:ask("Ping")
         local project = world.project
         world.project = nil
-        local body = app:ask("GetTimelineInfo")
-        same(body.code, "handler_failed", "is an error the app can show")
-        check(body.detail:find("No project is open", 1, true), "in plain words", body.detail)
+        local body, header = app:ask("GetTimelineInfo")
+        same(header.ok, false, "is an error")
+        same(body.code, "no_project", "with its code")
+        check(body.message:find("No project is open", 1, true), "in plain words", body.message)
         world.project = project
         same(app:ask("GetTimelineInfo").name, "Timeline 1", "and it goes on afterwards")
     end)
+
+    do
+        -- What the installed script carries, for the Resolve versions that can't
+        -- load a file.
+        local modules = {}
+        for path in io.popen('ls "' .. MODULES .. '"'):read("*a"):gmatch("([%w_]+)%.lua") do
+            modules[path] = mock.read_file(MODULES .. "/" .. path .. ".lua")
+        end
+        scene("the installed script brings its modules", { timeline = {}, modules = modules }, function(app)
+            same(app:ask("GetVersion").captionTemplateVersion, mock.TEMPLATE_VERSION, "it starts without reading a file")
+            same(app:ask("AddSubtitles", add_request({ { 0, 1 } })).result.ok, true, "and works")
+        end)
+    end
 
     scene("long texts", { timeline = { length = 24 * 4000 } }, function(app, world, tl)
         local list = {}
@@ -459,7 +497,7 @@ local function scenarios(sandbox)
         same(#info.inputTracks, 3, "audio tracks")
         same(#info.outputTracks, 3, "video tracks and the new one")
         same(info.outputTracks[1].value, "0", "new track first")
-        same(#info.subtitleTracks, 1, "subtitle tracks")
+        same(info.subtitleTracks, 1, "subtitle tracks")
         same(info.resolveVersion, "21.0.4.5", "version")
         same(info.isStudio, true, "edition")
         tl:ClearMarkInOut()
