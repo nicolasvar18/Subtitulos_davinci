@@ -2,16 +2,22 @@ use whisper_rs::{WhisperVadContext, WhisperVadContextParams, WhisperVadParams};
 use crate::types::SpeechSegment;
 use eyre::Result;
 
-/// Silero reports tight boundaries and can clip a word's onset/offset, so the
-/// ASR sees a partial word at a chunk edge (half words, or stray symbols with
-/// normalizing models). Boundaries are grown by this much, taking audio only
-/// from the surrounding silence.
-const SPEECH_PAD_MS: f64 = 200.0;
+/// What the models picked by name use. A silence has to last 500 ms, as in
+/// Silero and pyannote: with 200 ms, natural pauses inside a phrase cut it into
+/// pieces, particularly in languages with more of them (e.g. Russian).
+pub const WHOLE_PHRASES: VadSettings =
+    VadSettings { start_pad_ms: 200, end_pad_ms: 200, min_silence_ms: 500, threshold: 0.5 };
 
 /// Detect speech segments with Silero VAD via whisper-rs. Input `int_samples` must be mono i16 at 16_000 Hz.
+///
+/// Silero reports tight boundaries and can clip a word's onset/offset, so the
+/// ASR sees a partial word at a chunk edge (half words, or stray symbols with
+/// normalizing models). Boundaries are grown by the padding in `settings`,
+/// taking audio only from the surrounding silence.
 pub fn get_segments(
     vad_model: &str,
     int_samples: &[i16],
+    settings: &VadSettings,
 ) -> Result<Vec<SpeechSegment>> {
     // Convert entire integer buffer to f32 for VAD processing
     let mut samples = vec![0.0f32; int_samples.len()];
@@ -26,10 +32,8 @@ pub fn get_segments(
     let mut vad = WhisperVadContext::new(vad_model, ctx_params)?;
 
     let mut vadp = WhisperVadParams::new();
-    // 500 ms aligns with common VAD defaults (Silero/pyannote). 200 ms was
-    // aggressive and chopped natural mid-phrase pauses, particularly in
-    // languages with more inter-word pausing (e.g. Russian).
-    vadp.set_min_silence_duration(500); // ms — silences shorter than this are not treated as breaks
+    vadp.set_min_silence_duration(settings.min_silence_ms as i32);
+    vadp.set_threshold(settings.threshold);
 
     let segs = vad.segments_from_samples(vadp, &samples)?;
 
@@ -39,18 +43,77 @@ pub fn get_segments(
         .filter(|(st, en)| en > st)
         .collect();
 
-    Ok(build_segments(&raw, int_samples))
+    Ok(build_segments(&raw, int_samples, settings))
+}
+
+/// How speech is told apart from silence.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VadSettings {
+    /// Audio given to the recogniser before and after each stretch of speech.
+    pub start_pad_ms: u32,
+    pub end_pad_ms: u32,
+    /// Shorter silences do not separate two stretches of speech.
+    pub min_silence_ms: u32,
+    /// Speech probability, 0 to 1, above which a frame counts as speech.
+    pub threshold: f32,
+}
+
+impl Default for VadSettings {
+    fn default() -> Self {
+        Self { start_pad_ms: 200, end_pad_ms: 200, min_silence_ms: 200, threshold: 0.5 }
+    }
+}
+
+impl VadSettings {
+    /// The same settings with every value in a range that makes sense.
+    pub fn limited(self) -> Self {
+        Self {
+            start_pad_ms: self.start_pad_ms.min(2_000),
+            end_pad_ms: self.end_pad_ms.min(2_000),
+            min_silence_ms: self.min_silence_ms.min(5_000),
+            threshold: if self.threshold.is_finite() { self.threshold.clamp(0.05, 0.95) } else { 0.5 },
+        }
+    }
+}
+
+/// Start and end of every stretch of speech, in seconds and without padding.
+/// `samples` are 16 kHz mono.
+pub fn detect_speech(vad_model: &str, samples: &[f32], settings: &VadSettings) -> Result<Vec<(f64, f64)>> {
+    /// Long enough for a "sí" or a "no", too long for a click.
+    const MIN_SPEECH_MS: i32 = 100;
+    if samples.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut ctx_params = WhisperVadContextParams::new();
+    ctx_params.set_n_threads(1); // See `get_segments`.
+    let mut vad = WhisperVadContext::new(vad_model, ctx_params)?;
+    let mut params = WhisperVadParams::new();
+    params.set_threshold(settings.threshold);
+    params.set_min_silence_duration(settings.min_silence_ms as i32);
+    params.set_min_speech_duration(MIN_SPEECH_MS);
+    params.set_speech_pad(0);
+    let total = samples.len() as f64 / 16_000.0;
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for segment in vad.segments_from_samples(params, samples)? {
+        let start = (segment.start as f64 / 100.0).clamp(out.last().map_or(0.0, |s| s.1), total);
+        let end = (segment.end as f64 / 100.0).min(total);
+        if end > start {
+            out.push((start, end));
+        }
+    }
+    Ok(out)
 }
 
 /// Pad the raw VAD boundaries and cut the matching samples out of `int_samples`.
 /// Indices are computed in f64 and clamped as `usize`: an f32 clamp bound cannot
 /// represent sample counts above 2^24 exactly and can round past the buffer end.
-fn build_segments(raw: &[(f64, f64)], int_samples: &[i16]) -> Vec<SpeechSegment> {
+fn build_segments(raw: &[(f64, f64)], int_samples: &[i16], settings: &VadSettings) -> Vec<SpeechSegment> {
     const SR: f64 = 16_000.0;
     let n = int_samples.len();
     let total_sec = n as f64 / SR;
 
-    pad_boundaries(raw, total_sec)
+    pad_boundaries(raw, total_sec, settings)
         .into_iter()
         .filter_map(|(start_sec, end_sec)| {
             let start_sec = start_sec.clamp(0.0, total_sec);
@@ -71,12 +134,13 @@ fn build_segments(raw: &[(f64, f64)], int_samples: &[i16]) -> Vec<SpeechSegment>
         .collect()
 }
 
-/// Grow each boundary by up to [`SPEECH_PAD_MS`], but never past the audio ends
+/// Grow each boundary by up to its padding, but never past the audio ends
 /// and never more than halfway into the gap to the neighbouring segment, so
 /// segments stay disjoint and no speech is transcribed twice. Segments that the
 /// VAD already reported as overlapping are trimmed back to the gap midpoint.
-fn pad_boundaries(raw: &[(f64, f64)], total_sec: f64) -> Vec<(f64, f64)> {
-    let pad = SPEECH_PAD_MS / 1000.0;
+fn pad_boundaries(raw: &[(f64, f64)], total_sec: f64, settings: &VadSettings) -> Vec<(f64, f64)> {
+    let start_pad = settings.start_pad_ms as f64 / 1000.0;
+    let end_pad = settings.end_pad_ms as f64 / 1000.0;
     raw.iter()
         .enumerate()
         .map(|(i, &(start_sec, end_sec))| {
@@ -88,8 +152,8 @@ fn pad_boundaries(raw: &[(f64, f64)], total_sec: f64) -> Vec<(f64, f64)> {
             let end_ceil = raw
                 .get(i + 1)
                 .map_or(total_sec, |next| end_sec + (next.0 - end_sec) / 2.0);
-            let start = (start_sec - pad).max(start_floor).max(0.0);
-            let end = (end_sec + pad).min(end_ceil).min(total_sec);
+            let start = (start_sec - start_pad).max(start_floor).max(0.0);
+            let end = (end_sec + end_pad).min(end_ceil).min(total_sec);
             (start, end.max(start))
         })
         .collect()
@@ -98,6 +162,17 @@ fn pad_boundaries(raw: &[(f64, f64)], total_sec: f64) -> Vec<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_can_be_partial_and_stay_in_range() {
+        let given: VadSettings = serde_json::from_str(r#"{"startPadMs": 9999999, "threshold": 7}"#).unwrap();
+        assert_eq!(given.min_silence_ms, 200);
+        assert_eq!(
+            given.limited(),
+            VadSettings { start_pad_ms: 2_000, end_pad_ms: 200, min_silence_ms: 200, threshold: 0.95 }
+        );
+        assert_eq!(VadSettings::default().limited(), VadSettings::default());
+    }
 
     fn assert_close(actual: f64, expected: f64) {
         assert!((actual - expected).abs() < 1e-9, "{actual} != {expected}");
@@ -111,7 +186,7 @@ mod tests {
         let dur = len as f64 / 16_000.0;
         for over in [1.0 / 16_000.0, 2.0 / 16_000.0, 5.0] {
             let raw = vec![(dur - 1.0, dur + over)];
-            let segs = build_segments(&raw, &buf);
+            let segs = build_segments(&raw, &buf, &WHOLE_PHRASES);
             assert_eq!(segs.len(), 1);
             let last = segs.last().unwrap();
             assert!(last.end <= dur + 1e-9);
@@ -124,14 +199,14 @@ mod tests {
     #[test]
     fn segment_entirely_past_the_buffer_is_dropped() {
         let buf = vec![0i16; 16_000];
-        let segs = build_segments(&[(5.0, 6.0)], &buf);
+        let segs = build_segments(&[(5.0, 6.0)], &buf, &WHOLE_PHRASES);
         assert!(segs.is_empty());
     }
 
     #[test]
     fn pads_into_surrounding_silence_without_overlapping() {
         let raw = vec![(1.0, 2.0), (5.0, 6.0)];
-        let padded = pad_boundaries(&raw, 10.0);
+        let padded = pad_boundaries(&raw, 10.0, &WHOLE_PHRASES);
         assert_close(padded[0].0, 0.8);
         assert_close(padded[0].1, 2.2);
         assert_close(padded[1].0, 4.8);
@@ -142,7 +217,7 @@ mod tests {
     fn pad_is_limited_to_half_the_gap_and_audio_bounds() {
         // 0.1 s gap between the segments, 0.05 s of audio either side.
         let raw = vec![(0.05, 1.0), (1.1, 2.0)];
-        let padded = pad_boundaries(&raw, 2.05);
+        let padded = pad_boundaries(&raw, 2.05, &WHOLE_PHRASES);
         assert_close(padded[0].0, 0.0);
         assert_close(padded[0].1, 1.05);
         assert_close(padded[1].0, 1.05);
@@ -152,7 +227,7 @@ mod tests {
     #[test]
     fn overlapping_input_segments_are_trimmed_to_the_midpoint() {
         let raw = vec![(0.0, 1.2), (1.0, 2.0)];
-        let padded = pad_boundaries(&raw, 3.0);
+        let padded = pad_boundaries(&raw, 3.0, &WHOLE_PHRASES);
         assert!(padded[0].1 <= padded[1].0, "segments must stay disjoint: {padded:?}");
     }
 }

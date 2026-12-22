@@ -6,10 +6,11 @@
 //! transcription engine directly.
 //!
 //! The heavy lifting is reused verbatim from the GUI path:
-//! [`crate::transcription_api::transcribe_audio`] already normalizes audio via the
-//! ffmpeg sidecar, downloads the Whisper model if missing, transcribes, optionally
-//! diarizes, formats, and returns a `Transcript`. We only translate CLI args into
-//! its `FrontendTranscribeOptions` and serialize the result as JSON.
+//! [`crate::transcription_api::transcribe_audio`] already converts the audio,
+//! transcribes, optionally diarizes, formats, and returns a `Transcript`. We only
+//! turn CLI args into its `FrontendTranscribeOptions` and write the result.
+//!
+//! Nothing is downloaded unless `--download` is given.
 
 use std::io::{IsTerminal, Write};
 use std::sync::Arc;
@@ -24,42 +25,9 @@ use std::process::Command;
 
 use crate::transcript_types::{Segment, Transcript};
 use crate::transcription_api::{FrontendTranscribeOptions, transcribe_audio};
-use transcription_engine::TextDensity;
-
-/// Transcription model identifiers accepted by `--model`, grouped by family and
-/// ordered best-first within each group. Hardcoded here because the model catalog
-/// currently lives only in the frontend (`AutoSubs-App/src/lib/models.ts`); when
-/// that catalog moves to the backend this should be sourced from it instead.
-const MODELS: &[&str] = &[
-    // Whisper
-    "tiny",
-    "tiny.en",
-    "base",
-    "base.en",
-    "small",
-    "small.en",
-    "medium",
-    "medium.en",
-    "large-v3-turbo",
-    "large-v3",
-    // Parakeet
-    "parakeet",
-    // GigaAM
-    "gigaam-v3",
-    "gigaam-v4-ctc",
-    "gigaam-multilingual",
-    // Omni-ASR
-    "omni-asr-1b-ctc",
-    // Moonshine
-    "moonshine-tiny",
-    "moonshine-base",
-    "moonshine-tiny-ar",
-    "moonshine-tiny-zh",
-    "moonshine-tiny-ja",
-    "moonshine-tiny-ko",
-    "moonshine-tiny-uk",
-    "moonshine-tiny-vi",
-];
+use transcription_engine::auto::LanguageMode;
+use transcription_engine::manifest::{DEFAULT_MODEL_ID, MANIFEST};
+use transcription_engine::{ModelManager, TextDensity};
 
 /// True when the app was launched with CLI arguments, meaning "run headless,
 /// don't open a window". Checked against raw `argv` *before* the Tauri app is
@@ -121,8 +89,8 @@ pub async fn run<R: Runtime>(app: AppHandle<R>) -> ! {
 
     // `--list-models`: print the known model identifiers (one per line) and exit.
     if arg_flag(&matches, "list-models") {
-        for model in MODELS {
-            println!("{model}");
+        for model in &MANIFEST.models {
+            println!("{}", model.id);
         }
         flush_and_exit(0);
     }
@@ -141,6 +109,16 @@ pub async fn run<R: Runtime>(app: AppHandle<R>) -> ! {
         }
     }
 
+    // `--import-models <folder>`: for computers without an internet connection.
+    if let Some(folder) = arg_str(&matches, "import-models") {
+        let cache_dir = crate::models::get_cache_dir(app).unwrap_or_else(|e| fail(&e));
+        match ModelManager::new(cache_dir).import_folder(std::path::Path::new(&folder), None, None) {
+            Ok(report) => println!("{}", json!(report)),
+            Err(e) => fail(&e.ipc_message()),
+        }
+        flush_and_exit(0);
+    }
+
     run_transcribe(app, matches).await
 }
 
@@ -155,7 +133,7 @@ async fn run_transcribe<R: Runtime>(app: AppHandle<R>, m: Matches) -> ! {
         }
     };
 
-    // GPU: default on (mirrors transcribe_audio's `.or(Some(true))`); --no-gpu wins.
+    // The processor unless asked otherwise; --no-gpu wins.
     let enable_gpu = if arg_flag(&m, "no-gpu") {
         Some(false)
     } else if arg_flag(&m, "gpu") {
@@ -195,16 +173,21 @@ async fn run_transcribe<R: Runtime>(app: AppHandle<R>, m: Matches) -> ! {
         flush_and_exit(2);
     }
     if forced_alignment {
-        eprintln!(
-            "autosubs: MMS forced-alignment weights may be downloaded (317MB); CC BY-NC 4.0, noncommercial use"
-        );
+        eprintln!("autosubs: the MMS forced-alignment model is CC BY-NC 4.0, for noncommercial use only");
     }
+    let languages = |list: String| {
+        list.split(',').map(|l| l.trim().to_ascii_lowercase()).filter(|l| !l.is_empty()).collect::<Vec<_>>()
+    };
 
     let options = FrontendTranscribeOptions {
         audio_path: input,
         offset: None,
-        model: arg_str(&m, "model").unwrap_or_else(|| "small".to_string()),
+        model: arg_str(&m, "model").unwrap_or_else(|| DEFAULT_MODEL_ID.to_string()),
         lang: arg_str(&m, "lang"),
+        language_mode: arg_flag(&m, "multi-language").then_some(LanguageMode::Multi),
+        allowed_languages: arg_str(&m, "languages").map(languages).unwrap_or_default(),
+        allow_download: arg_flag(&m, "download"),
+        vad: None,
         translate: Some(translate),
         target_language: arg_str(&m, "target-language"),
         enable_dtw: arg_flag(&m, "no-dtw").then_some(false),
@@ -284,12 +267,12 @@ async fn run_transcribe<R: Runtime>(app: AppHandle<R>, m: Matches) -> ! {
     }
 
     match result {
-        Ok(transcript) => {
-            if let Some(err) = &transcript.translation_error {
-                eprintln!(
-                    "autosubs: warning: translation service unreachable, output is in the source language ({err})"
-                );
+        Ok(mut transcript) => {
+            // Nobody is going to play it.
+            if let Some(audio) = transcript.audio_path.take() {
+                let _ = std::fs::remove_file(audio);
             }
+            report(&transcript);
             let mut rendered = match format {
                 OutputFormat::Json => serde_json::to_string_pretty(&transcript)
                     .unwrap_or_else(|e| fail(&format!("failed to serialize transcript: {e}"))),
@@ -312,6 +295,31 @@ async fn run_transcribe<R: Runtime>(app: AppHandle<R>, m: Matches) -> ! {
             flush_and_exit(0);
         }
         Err(e) => fail(&e),
+    }
+}
+
+/// What a person should know about the result, next to the text itself.
+fn report(t: &Transcript) {
+    for found in &t.detected_languages {
+        eprintln!(
+            "autosubs: language {} ({:.0}% sure, {:.0} s of speech)",
+            found.language,
+            found.confidence * 100.0,
+            found.seconds
+        );
+    }
+    for span in &t.review_spans {
+        eprintln!("autosubs: warning: speech without text from {} to {}", ts_clock(span.start), ts_clock(span.end));
+    }
+    let doubtful = t.segments.iter().filter(|s| s.asr.as_ref().is_some_and(|a| !a.review.is_empty())).count();
+    if doubtful > 0 {
+        eprintln!("autosubs: {doubtful} of {} subtitles are worth reviewing", t.segments.len());
+    }
+    if t.warnings.iter().any(|w| w == "parakeet_unavailable") {
+        eprintln!("autosubs: warning: Parakeet could not be loaded, Whisper wrote everything");
+    }
+    if t.translation_error.is_some() {
+        eprintln!("autosubs: warning: this model can't make that translation, the text is in the language spoken");
     }
 }
 

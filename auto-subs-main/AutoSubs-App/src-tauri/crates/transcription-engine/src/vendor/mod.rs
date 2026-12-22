@@ -55,4 +55,6 @@ pub struct TranscriptionSegment {
     pub end: f32,
     /// The transcribed text for this segment
     pub text: String,
+    /// Mean probability of its tokens, when the model reports one
+    pub confidence: Option<f32>,
 }

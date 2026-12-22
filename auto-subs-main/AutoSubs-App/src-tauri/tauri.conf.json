@@ -117,12 +117,21 @@
         {
           "name": "model",
           "short": "m",
-          "description": "Transcription model: a Whisper size (tiny, base, small, medium, large-v3, large-v3-turbo, plus .en variants), parakeet, or a moonshine variant (moonshine-tiny, moonshine-base, ...). Downloaded automatically if missing. Default: small. See --list-models.",
+          "description": "Transcription model: auto, a Whisper size (tiny, base, small, medium, large-v3, large-v3-turbo, plus .en variants), parakeet, or a moonshine variant (moonshine-tiny, moonshine-base, ...). Default: auto, which detects the language and picks Parakeet or Whisper base. See --list-models.",
           "takesValue": true
         },
         {
           "name": "list-models",
           "description": "List the available transcription models and exit."
+        },
+        {
+          "name": "download",
+          "description": "Download the models that are missing. Without it a missing model is an error."
+        },
+        {
+          "name": "import-models",
+          "description": "Copy the models found in this folder, for computers without internet, and exit.",
+          "takesValue": true
         },
         {
           "name": "install-resolve-scripts",
@@ -147,12 +156,21 @@
           "takesValue": true
         },
         {
+          "name": "multi-language",
+          "description": "The speakers change language: detect it for each stretch of speech (model auto)."
+        },
+        {
+          "name": "languages",
+          "description": "Languages to choose from when detecting, separated by commas, e.g. es,en (model auto).",
+          "takesValue": true
+        },
+        {
           "name": "translate",
-          "description": "Translate the transcript to English."
+          "description": "Translate with the model itself: Whisper into English, Canary between its languages."
         },
         {
           "name": "target-language",
-          "description": "Target language code for translation.",
+          "description": "Target language code for --translate. Default: en.",
           "takesValue": true
         },
         {
@@ -175,11 +193,11 @@
         },
         {
           "name": "gpu",
-          "description": "Force GPU acceleration on."
+          "description": "Use the graphics card."
         },
         {
           "name": "no-gpu",
-          "description": "Disable GPU acceleration (CPU only)."
+          "description": "Use only the processor (default)."
         },
         {
           "name": "no-dtw",

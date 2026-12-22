@@ -25,6 +25,7 @@ use tokio::process::Command as TokioCommand;
 
 mod audio_preprocess;
 mod models;
+mod session_audio;
 mod transcription_api;
 mod transcript_types;
 mod logging;
@@ -556,6 +557,11 @@ fn main() {
                 });
             }
 
+            // Audio left behind by a session that was killed instead of closed.
+            if let Err(e) = session_audio::clear(app.handle()) {
+                tracing::warn!("{e}");
+            }
+
             // Drop a leftover mailbox request (e.g. the Exit written just
             // before a previous app quit) so a freshly launched Lua script
             // can't replay it before our first request.
@@ -688,6 +694,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             transcription_api::transcribe_audio,
+            transcription_api::retranscribe_range,
+            session_audio::delete_session_audio,
             transcription_api::ensure_models,
             transcription_api::download_model,
             transcription_api::cancel_transcription,
@@ -775,6 +783,11 @@ fn main() {
                         tauri::async_runtime::spawn(async move {
                             app_handle.exit(0);
                         });
+                    }
+                }
+                RunEvent::Exit if !headless => {
+                    if let Err(e) = session_audio::clear(app) {
+                        tracing::warn!("{e}");
                     }
                 }
                 RunEvent::WindowEvent { event, .. } => {

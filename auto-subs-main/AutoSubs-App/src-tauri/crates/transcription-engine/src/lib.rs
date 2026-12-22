@@ -1,5 +1,7 @@
 pub mod align;
 pub mod audio;
+pub mod auto;
+pub mod captions;
 pub mod engine;
 pub mod keyword_boost;
 pub mod engines;
@@ -8,19 +10,17 @@ pub mod manifest;
 pub mod model_manager;
 pub mod vad;
 pub mod types;
-pub mod translation_client;
-pub mod translation_pipeline;
 pub mod utils;
 pub mod formatting;
 pub mod ggml_header;
 pub mod post_process;
 
 // Re-exports (crate users only need these)
-pub use engine::{Engine, EngineConfig, ContentFormatting, TranscribeOutput};
-pub use vad::get_segments;
+pub use captions::{format_captions, CaptionOptions};
+pub use engine::{Engine, EngineConfig, TranscribeOutput};
 pub use types::{Callbacks, DiarizeBackend, LabeledProgressFn, NewSegmentFn, SegmentStage, SpeakersIdentifiedFn, TranscribeOptions, Segment, SegmentAsr, WordTimestamp, ProgressType};
 pub use model_manager::ModelManager;
-pub use utils::{get_translate_languages, get_whisper_languages};
+pub use utils::get_whisper_languages;
 pub use formatting::{CensorStyle, CueTiming, FormatStyle, PostProcessConfig, StyleScript, StyleValues, style_script, style_values, process_segments, TextCase, TextDensity};
 
 /// Install whisper.cpp logging hooks so output is routed through Rust's tracing system

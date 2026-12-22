@@ -1,6 +1,5 @@
-// use eyre::Result;
-// use num::integer::div_floor;
 use serde::{Deserialize, Serialize};
+use transcription_engine::auto::{DetectedLanguage, ReviewSpan};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct WordTimestamp {
@@ -72,13 +71,36 @@ pub struct Transcript {
     #[serde(rename = "originalSegments")]
     pub original_segments: Vec<Segment>,
     pub speakers: Vec<Speaker>,
-    /// Set when translation was requested but the service was unreachable;
-    /// the segments are then in the source language.
+    /// `unsupported_pair` when a translation was asked for that the model can't
+    /// do; the segments are then in the language that was spoken.
     #[serde(
         rename = "translationError",
         default,
         skip_serializing_if = "Option::is_none"
     )]
     pub translation_error: Option<String>,
+    /// The languages heard, most speech first (automatic model only).
+    #[serde(rename = "detectedLanguages", default)]
+    pub detected_languages: Vec<DetectedLanguage>,
+    /// Speech nobody could write, for a person to look at.
+    #[serde(rename = "reviewSpans", default)]
+    pub review_spans: Vec<ReviewSpan>,
+    /// Codes of what went differently than asked for.
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    /// The audio that was transcribed, as 16 kHz mono WAV. It is there until the
+    /// app closes.
+    #[serde(rename = "audioPath", default, skip_serializing_if = "Option::is_none")]
+    pub audio_path: Option<String>,
 }
 
+/// What transcribing a section again gives. The times are the transcript's.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SectionTranscript {
+    pub segments: Vec<Segment>,
+    pub original_segments: Vec<Segment>,
+    pub detected_languages: Vec<DetectedLanguage>,
+    pub review_spans: Vec<ReviewSpan>,
+    pub warnings: Vec<String>,
+}

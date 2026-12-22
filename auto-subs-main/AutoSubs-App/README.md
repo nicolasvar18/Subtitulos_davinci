@@ -17,7 +17,7 @@ A cross-platform desktop app for generating subtitles with speaker diarization, 
 - **Backend:** Rust (async via Tokio)
 - **Transcription:** Whisper, Parakeet, Moonshine (via whisper-rs / ONNX Runtime)
 - **Speaker Diarization:** Pyannote
-- **Translation:** Google Translate API
+- **Translation:** the transcription model itself (Whisper into English, Canary between its languages)
 - **Audio Processing:** FFmpeg (bundled sidecar)
 
 ## Architecture Overview
@@ -81,7 +81,7 @@ graph TB
 1. User selects a file and clicks Transcribe
 2. Rust backend preprocesses audio via FFmpeg (normalization, format conversion)
 3. Transcription engine runs the chosen AI model (Whisper / Parakeet / Moonshine) locally
-4. Optionally runs Pyannote for speaker diarization and Google Translate for translation
+4. Optionally tells speakers apart and, with models that can, translates
 5. Formatter applies line-breaking, timing constraints, and language-specific rules
 6. Results stream back to the UI in real time; user edits and exports
 
