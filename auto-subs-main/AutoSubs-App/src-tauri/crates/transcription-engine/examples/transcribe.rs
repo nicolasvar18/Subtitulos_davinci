@@ -1,13 +1,15 @@
 use eyre::{Result, eyre};
 use std::sync::Arc;
-use transcription_engine::{Callbacks, ContentFormatting, Engine, EngineConfig, ProgressType, Segment, SegmentStage, TextCase, TranscribeOptions, TranscribeOutput};
+use transcription_engine::{Callbacks, CaptionOptions, Engine, EngineConfig, ProgressType, Segment, SegmentStage, TranscribeOptions, TranscribeOutput};
 
 struct CliArgs {
     audio_path: String,
     model: String,
     lang: Option<String>,
     translate_to: Option<String>,
-    use_native_translation: bool,
+    download: bool,
+    progress: bool,
+    cache_dir: Option<String>,
     diarize: bool,
     vad: Option<bool>,
     max_speakers: Option<usize>,
@@ -18,15 +20,17 @@ struct CliArgs {
 fn print_usage(program: &str) {
     eprintln!("Usage: {program} <audio-path> [options]");
     eprintln!("\nOptions:");
-    eprintln!("  --model <name>                 Model to use (default: tiny)");
+    eprintln!("  --model <name>                 Model to use (default: auto)");
+    eprintln!("  --cache-dir <path>             Folder with the models (default: ./cache)");
+    eprintln!("  --download                     Download the models that are missing");
     eprintln!("  --lang <code>                  Source language code (default: auto)");
-    eprintln!("  --translate-to <code>          Translate transcript to target language");
-    eprintln!("  --native-translation           Use the model's built-in translation (Whisper→en, Canary→supported)");
+    eprintln!("  --translate-to <code>          Translate with the model itself (Whisper→en, Canary→supported)");
     eprintln!("  --diarize                      Enable speaker labeling");
     eprintln!("  --no-vad                       Disable voice activity detection");
     eprintln!("  --max-speakers <n>             Limit detected speakers when diarization is enabled");
     eprintln!("  --output <path>                Write JSON output to this path (default: segments.json)");
     eprintln!("  --no-gpu                       Disable GPU acceleration");
+    eprintln!("  --progress                     Print the progress of every stage");
 }
 
 fn parse_args() -> Result<CliArgs> {
@@ -34,10 +38,12 @@ fn parse_args() -> Result<CliArgs> {
     let program = std::env::args().next().unwrap_or_else(|| "cargo run --example transcribe --".into());
 
     let mut audio_path: Option<String> = None;
-    let mut model = "tiny".to_string();
+    let mut model = "auto".to_string();
     let mut lang = Some("auto".to_string());
     let mut translate_to: Option<String> = None;
-    let mut use_native_translation = false;
+    let mut download = false;
+    let mut progress = false;
+    let mut cache_dir: Option<String> = None;
     let mut diarize = false;
     let mut vad = Some(true);
     let mut max_speakers: Option<usize> = None;
@@ -55,8 +61,14 @@ fn parse_args() -> Result<CliArgs> {
             "--translate-to" => {
                 translate_to = Some(args.next().ok_or_else(|| eyre!("missing value for --translate-to"))?);
             }
-            "--native-translation" => {
-                use_native_translation = true;
+            "--cache-dir" => {
+                cache_dir = Some(args.next().ok_or_else(|| eyre!("missing value for --cache-dir"))?);
+            }
+            "--download" => {
+                download = true;
+            }
+            "--progress" => {
+                progress = true;
             }
             "--diarize" => {
                 diarize = true;
@@ -103,7 +115,9 @@ fn parse_args() -> Result<CliArgs> {
         model,
         lang,
         translate_to,
-        use_native_translation,
+        download,
+        progress,
+        cache_dir,
         diarize,
         vad,
         max_speakers,
@@ -112,7 +126,6 @@ fn parse_args() -> Result<CliArgs> {
     })
 }
 
-#[allow(dead_code)]
 fn on_progress(percent: i32, progress_type: ProgressType, label: &str) {
     let prefix = match progress_type {
         ProgressType::Prepare => "⚙️",
@@ -127,7 +140,6 @@ fn on_progress(percent: i32, progress_type: ProgressType, label: &str) {
 fn on_new_segment(_index: usize, segment: &Segment, stage: SegmentStage) {
     let prefix = match stage {
         SegmentStage::Transcribe => "",
-        SegmentStage::Translate => "🌐 ",
         SegmentStage::Align => "= ",
     };
     match &segment.speaker_id {
@@ -142,7 +154,10 @@ async fn main() -> Result<()> {
 
     let args = parse_args()?;
 
-    let mut config = EngineConfig::default();
+    let mut config = EngineConfig { allow_download: args.download, ..Default::default() };
+    if let Some(cache_dir) = args.cache_dir {
+        config.cache_dir = cache_dir.into();
+    }
     if let Some(use_gpu) = args.use_gpu {
         config.use_gpu = Some(use_gpu);
     }
@@ -150,7 +165,6 @@ async fn main() -> Result<()> {
     let options = TranscribeOptions {
         model: args.model,
         lang: args.lang,
-        use_native_translation: Some(args.use_native_translation),
         translate_target: args.translate_to,
         enable_vad: args.vad,
         enable_diarize: Some(args.diarize),
@@ -162,27 +176,19 @@ async fn main() -> Result<()> {
         speakers_identified: Some(Arc::new(|count: usize| {
             println!("identified {count} speaker(s)");
         })),
-        progress: None, // Some(Arc::new(on_progress)),
+        progress: args.progress.then(|| Arc::new(on_progress) as _),
         new_segment_callback: Some(Arc::new(on_new_segment)),
         is_cancelled: None,
     };
 
-    let content_formatting = ContentFormatting {
-        text_case: TextCase::None,
-        remove_punctuation: false,
-        censored_words: vec![],
-        censor_style: Default::default(),
-        ..Default::default()
-    };
-
     let mut engine = Engine::new(config);
     let TranscribeOutput { segments, language, translation_error, .. } = engine
-        .transcribe_audio(&args.audio_path, options, None, None, None, None, Some(content_formatting), Some(callbacks))
+        .transcribe_audio(&args.audio_path, options, &CaptionOptions::default(), Some(callbacks))
         .await?;
 
     println!("\nTranscribed {} segments (language: {})", segments.len(), language);
     if let Some(err) = translation_error {
-        println!("Translation skipped, kept the source language: {err}");
+        println!("Not translated, the text is in the language spoken: {err}");
     }
 
     let json = serde_json::to_string_pretty(&segments)?;

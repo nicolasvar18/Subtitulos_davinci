@@ -1,29 +1,16 @@
-use crate::formatting::{CensorStyle, CueTiming, FormatStyle, PostProcessConfig, TextCase, TextDensity, process_segments_until};
-use crate::post_process::vad_snap::{snap_timestamps_to_vad, extract_vad_intervals, VadSnapConfig};
-use crate::types::{Callbacks, DiarizeBackend, LabeledProgressFn, NewSegmentFn, Segment, SpeechSegment};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
-
-/// Frontend-requested content formatting applied after structural line-wrapping,
-/// plus the display timing limits the cues are scheduled with.
-#[derive(Clone, Debug, Default)]
-pub struct ContentFormatting {
-    pub text_case: TextCase,
-    pub remove_punctuation: bool,
-    pub censored_words: Vec<String>,
-    pub censor_style: CensorStyle,
-    pub timing: CueTiming,
-    /// A caption style, which sets the line count, line limit and timing for
-    /// the text's script; the density, line count and timing given replace its values.
-    pub style: Option<FormatStyle>,
-}
-
+use crate::auto::{self, AutoModels, AutoOptions, DetectedLanguage, Hooks, ReviewSpan, Stage, Turn};
+use crate::captions::{format_captions, CaptionOptions};
 use crate::manifest::{self, Engine as ModelEngine};
+use crate::post_process::vad_snap::{extract_vad_intervals, snap_timestamps_to_vad, VadSnapConfig};
+use crate::types::{Callbacks, DiarizeBackend, LabeledProgressFn, ProgressType, Segment, SegmentStage, SpeechSegment};
+use std::path::PathBuf;
 
 #[derive(Clone, Debug)]
 pub struct EngineConfig {
     pub cache_dir: PathBuf,              // Cache directory for downloaded models
+    /// Download the models that are missing. Off unless the person agreed to it;
+    /// then a missing model is an error.
+    pub allow_download: bool,
     pub enable_dtw: Option<bool>, // Enable DTW for better word timestamps - this will disable flash attention
     pub enable_flash_attn: Option<bool>, // Enable flash attention for faster inference (works best for larger models)
     pub use_gpu: Option<bool>,           // Enable GPU acceleration
@@ -40,6 +27,7 @@ impl Default for EngineConfig {
     fn default() -> Self {
         Self {
             cache_dir: "./cache".into(),
+            allow_download: false,
             enable_dtw: Some(true),
             enable_flash_attn: Some(false),
             use_gpu: Some(true),
@@ -54,208 +42,163 @@ impl Default for EngineConfig {
     }
 }
 
-/// Fallback speech segmentation when VAD/diarization returns nothing.
-///
-/// Splits the audio into chunks of roughly `chunk_seconds` while trying to place
-/// boundaries on short silence windows instead of cutting through speech. This
-/// avoids splitting a word or syllable when the audio crosses a chunk edge.
-fn fixed_chunk_fallback(audio_samples: &[i16], chunk_seconds: f64) -> Vec<SpeechSegment> {
-    const SAMPLE_RATE: f64 = 16000.0;
-    const SEARCH_WINDOW_SECONDS: f64 = 0.5; // look ~0.5 s before the target for silence
+type Cancel<'a> = Option<&'a (dyn Fn() -> bool + Send + Sync)>;
 
-    let chunk_samples = (chunk_seconds * SAMPLE_RATE) as usize;
-    let search_window = (SEARCH_WINDOW_SECONDS * SAMPLE_RATE) as usize;
-    let total = audio_samples.len();
-
-    let mut segments = Vec::new();
-    let mut start = 0usize;
-    while start < total {
-        let target = (start + chunk_samples).min(total);
-        let split = if target == total {
-            total
-        } else {
-            crate::utils::find_low_energy_split(audio_samples, start, target, search_window)
-        };
-
-        segments.push(SpeechSegment {
-            start: start as f64 / SAMPLE_RATE,
-            end: split as f64 / SAMPLE_RATE,
-            samples: audio_samples[start..split].to_vec(),
-            speaker_id: None,
-        });
-
-        if split == total {
-            break;
-        }
-        start = split;
-    }
-    segments
-}
-
-async fn prepare_speech_segments(
-    models: &mut crate::model_manager::ModelManager,
+/// Split the audio by who speaks. Empty when nobody was told apart.
+async fn find_speakers(
+    models: &crate::model_manager::ModelManager,
     cfg: &EngineConfig,
     audio_samples: &[i16],
     options: &crate::TranscribeOptions,
     progress: Option<&LabeledProgressFn>,
     speakers_identified: Option<&crate::types::SpeakersIdentifiedFn>,
-    is_cancelled: Option<&(dyn Fn() -> bool + Send + Sync)>,
+    is_cancelled: Cancel<'_>,
 ) -> eyre::Result<Vec<SpeechSegment>> {
-    let speech_segments = if let Some(true) = options.enable_diarize {
-        let resolved = DiarizeBackend::resolve(options.diarize_backend, options.max_speakers);
-        tracing::info!("diarization backend: {resolved:?}");
-        let backend = match resolved {
-            DiarizeBackend::Sortformer => diarize::DiarizeBackend::Sortformer {
-                model_path: match &cfg.diarize_sortformer_model_path {
-                    Some(path) => PathBuf::from(path),
-                    None => models.ensure_diarize_sortformer_model(progress, is_cancelled).await?,
-                },
+    let resolved = DiarizeBackend::resolve(options.diarize_backend, options.max_speakers);
+    tracing::info!("diarization backend: {resolved:?}");
+    let backend = match resolved {
+        DiarizeBackend::Sortformer => diarize::DiarizeBackend::Sortformer {
+            model_path: match &cfg.diarize_sortformer_model_path {
+                Some(path) => PathBuf::from(path),
+                None => models.ensure_diarize_sortformer_model(progress, is_cancelled).await?,
             },
-            DiarizeBackend::Pyannote => {
-                let (segment_model_path, embedding_model_path) = match (
-                    &cfg.diarize_segment_model_path,
-                    &cfg.diarize_embedding_model_path,
-                ) {
-                    (Some(seg), Some(emb)) => (PathBuf::from(seg), PathBuf::from(emb)),
-                    _ => models.ensure_diarize_models(progress, is_cancelled).await?,
-                };
-                diarize::DiarizeBackend::Pyannote {
-                    segment_model_path,
-                    embedding_model_path,
-                }
+        },
+        DiarizeBackend::Pyannote => {
+            let (segment_model_path, embedding_model_path) = match (
+                &cfg.diarize_segment_model_path,
+                &cfg.diarize_embedding_model_path,
+            ) {
+                (Some(seg), Some(emb)) => (PathBuf::from(seg), PathBuf::from(emb)),
+                _ => models.ensure_diarize_models(progress, is_cancelled).await?,
+            };
+            diarize::DiarizeBackend::Pyannote {
+                segment_model_path,
+                embedding_model_path,
             }
-        };
+        }
+    };
 
-        let threshold = options
-            .advanced
-            .as_ref()
-            .and_then(|a| a.diarize_threshold)
-            .unwrap_or(0.5);
-        let diarize_options = diarize::DiarizeOptions {
-            backend,
-            threshold,
-            max_speakers: match options.max_speakers {
-                Some(0) | None => usize::MAX,
-                Some(n) => n,
-            },
-        };
+    let threshold = options
+        .advanced
+        .as_ref()
+        .and_then(|a| a.diarize_threshold)
+        .unwrap_or(0.5);
+    let diarize_options = diarize::DiarizeOptions {
+        backend,
+        threshold,
+        max_speakers: match options.max_speakers {
+            Some(0) | None => usize::MAX,
+            Some(n) => n,
+        },
+    };
 
-        let diarize_progress = |pct| {
-            if let Some(callback) = progress {
-                callback(pct, crate::ProgressType::Analyze, "progressSteps.analyze.diarize");
-            }
-        };
-        let diarize_progress_callback =
-            progress.map(|_| &diarize_progress as &diarize::ProgressFn<'_>);
+    let diarize_progress = |pct| {
+        if let Some(callback) = progress {
+            callback(pct, ProgressType::Analyze, "progressSteps.analyze.diarize");
+        }
+    };
+    let diarize_progress_callback =
+        progress.map(|_| &diarize_progress as &diarize::ProgressFn<'_>);
 
-        let diarized = diarize::diarize(
+    let diarized = diarize::diarize(
+        audio_samples,
+        16000,
+        &diarize_options,
+        diarize_progress_callback,
+        is_cancelled,
+    )?;
+
+    // Report how many distinct speakers were actually found so the UI can say
+    // "3 speakers" instead of just "Identifying speakers". Unassigned segments
+    // ("?") are not a speaker and must not inflate the count.
+    if let Some(cb) = speakers_identified {
+        let distinct: std::collections::BTreeSet<&str> = diarized
+            .iter()
+            .filter_map(|segment| segment.speaker_id.as_deref())
+            .filter(|id| *id != "?")
+            .collect();
+        cb(distinct.len());
+    }
+
+    Ok(diarized)
+}
+
+/// The stretches of speech to recognise. Empty when nobody speaks: then there
+/// is nothing to write, and inventing text for noise or music helps no one.
+async fn prepare_speech_segments(
+    models: &crate::model_manager::ModelManager,
+    cfg: &EngineConfig,
+    audio_samples: &[i16],
+    options: &crate::TranscribeOptions,
+    cb: &Callbacks,
+) -> eyre::Result<Vec<SpeechSegment>> {
+    let progress = cb.progress.as_deref();
+    let is_cancelled = cb.is_cancelled.as_deref();
+    if options.enable_diarize.unwrap_or(false) {
+        let found = find_speakers(
+            models,
+            cfg,
             audio_samples,
-            16000,
-            &diarize_options,
-            diarize_progress_callback,
+            options,
+            progress,
+            cb.speakers_identified.as_deref(),
             is_cancelled,
-        )?;
-
-        // Report how many distinct speakers were actually found so the UI can say
-        // "3 speakers" instead of just "Identifying speakers". Unassigned segments
-        // ("?") are not a speaker and must not inflate the count.
-        if let Some(cb) = speakers_identified {
-            let distinct: std::collections::BTreeSet<&str> = diarized
-                .iter()
-                .filter_map(|segment| segment.speaker_id.as_deref())
-                .filter(|id| *id != "?")
-                .collect();
-            cb(distinct.len());
+        )
+        .await?;
+        if !found.is_empty() {
+            return Ok(found);
         }
-
-        diarized
-    } else if let Some(true) = options.enable_vad {
-        let vad_model_path: PathBuf = if let Some(ref p) = cfg.vad_model_path {
-            PathBuf::from(p)
-        } else {
-            tracing::info!("VAD: ensuring Silero VAD model is available");
-            let p = models.ensure_vad_model(progress, is_cancelled).await?;
-            tracing::info!("VAD: model ready at {}", p.display());
-            p
-        };
-
-        let vad_model_path_str = vad_model_path.to_string_lossy().to_string();
-        tracing::info!(
-            "VAD: running speech detection on {} samples ({:.2}s of audio)",
-            audio_samples.len(),
-            audio_samples.len() as f64 / 16000.0
-        );
-        if let Some(callback) = progress {
-            callback(0, crate::ProgressType::Analyze, "progressSteps.analyze.vad");
-        }
-        let vad_start = std::time::Instant::now();
-        let speech_segments = crate::vad::get_segments(&vad_model_path_str, audio_samples)
-            .map_err(|e| eyre::eyre!("{:?}", e))?;
-        tracing::info!(
-            "VAD: detected {} speech segment(s) in {:.2}s",
-            speech_segments.len(),
-            vad_start.elapsed().as_secs_f64()
-        );
-        if let Some(callback) = progress {
-            callback(100, crate::ProgressType::Analyze, "progressSteps.analyze.vad");
-        }
-        speech_segments
-    } else {
-        vec![SpeechSegment {
+        tracing::warn!("no speaker was found; looking for speech without telling speakers apart");
+    }
+    if !options.enable_vad.unwrap_or(false) {
+        return Ok(vec![SpeechSegment {
             start: 0.0,
             end: audio_samples.len() as f64 / 16000.0,
             samples: audio_samples.to_vec(),
             speaker_id: None,
-        }]
-    };
-
-    // If VAD/diarization found no speech at all, fall back to fixed 30s chunks
-    // instead of producing an empty transcript. This keeps quiet/noisy clips
-    // usable while still respecting Whisper's ~30s context limit.
-    if speech_segments.is_empty() {
-        tracing::warn!(
-            "speech detection returned 0 segments; falling back to fixed 30s chunks"
-        );
-        let fallback = fixed_chunk_fallback(audio_samples, 30.0);
-        tracing::info!(
-            "fallback: split {}s of audio into {} fixed chunk(s)",
-            audio_samples.len() as f64 / 16000.0,
-            fallback.len()
-        );
-        return Ok(fallback);
+        }]);
     }
 
+    let vad_model_path = match &cfg.vad_model_path {
+        Some(path) => PathBuf::from(path),
+        None => models.ensure_vad_model(progress, is_cancelled).await?,
+    };
+    if let Some(callback) = progress {
+        callback(0, ProgressType::Analyze, "progressSteps.analyze.vad");
+    }
+    let vad_start = std::time::Instant::now();
+    let settings = options.vad.unwrap_or(crate::vad::WHOLE_PHRASES).limited();
+    let speech_segments =
+        crate::vad::get_segments(&vad_model_path.to_string_lossy(), audio_samples, &settings)?;
+    tracing::info!(
+        "VAD: detected {} speech segment(s) in {:.2}s",
+        speech_segments.len(),
+        vad_start.elapsed().as_secs_f64()
+    );
+    if let Some(callback) = progress {
+        callback(100, ProgressType::Analyze, "progressSteps.analyze.vad");
+    }
     Ok(speech_segments)
 }
 
-fn resolve_native_target(
-    engine_kind: ModelEngine,
-    from_lang: &str,
-    translate_to: Option<&str>,
-    use_native: bool,
-) -> Option<String> {
-    if !use_native {
-        return None;
+/// Whether a model can turn speech in `from` into text in `target` by itself.
+fn translates(engine: ModelEngine, model: &str, from: &str, target: &str) -> bool {
+    if from == target {
+        return false;
     }
-
-    let target = translate_to?;
-    // Skip native translation when the user explicitly set the source
-    // language equal to the target — there's nothing to translate. The
-    // "auto" case is handled after detection via the effective_lang check
-    // in `transcribe_audio`.
-    if from_lang != "auto" && from_lang == target {
-        return None;
-    }
-    match engine_kind {
-        ModelEngine::Whisper if target == "en" => Some(target.to_string()),
-        ModelEngine::Canary
-            if crate::engines::canary::canary_supports_translation(from_lang, target) =>
-        {
-            Some(target.to_string())
+    match engine {
+        // large-v3-turbo was trained without translating: asked to, it
+        // transcribes. The `.en` models know a single language.
+        ModelEngine::Whisper => {
+            target == "en" && !model.starts_with("large-v3-turbo") && !model.ends_with(".en")
         }
-        _ => None,
+        ModelEngine::Canary => crate::engines::canary::canary_supports_translation(from, target),
+        _ => false,
     }
 }
+
+/// Set on the output when a translation was asked for that no local model does.
+pub const UNSUPPORTED_PAIR: &str = "unsupported_pair";
 
 fn align_segments(
     aligner_dir: &std::path::Path,
@@ -350,53 +293,6 @@ fn align_segments(
     Ok(())
 }
 
-fn build_post_process_config(
-    output_lang: &str,
-    density: Option<TextDensity>,
-    max_lines: Option<usize>,
-    custom_max_chars_per_line: Option<usize>,
-    custom_max_words_per_line: Option<usize>,
-    content_formatting: Option<ContentFormatting>,
-    segments: &[Segment],
-) -> eyre::Result<PostProcessConfig> {
-    let joined: String = segments
-        .iter()
-        .map(|s| s.text.as_str())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let mut pp_cfg = if output_lang == "auto" {
-        PostProcessConfig::for_text(&joined)
-    } else {
-        PostProcessConfig::for_language(output_lang)
-    };
-    // A caption style sets the line count, line limit and timing for the
-    // text's script; the density, line count and timing given replace its values.
-    if let Some(style) = content_formatting.as_ref().and_then(|cf| cf.style) {
-        pp_cfg
-            .apply_style(style, crate::formatting::style_script(output_lang, &joined))
-            .map_err(|e| eyre::eyre!(e))?;
-    }
-
-    if let Some(d) = density {
-        pp_cfg.apply_density(d);
-        if d == TextDensity::Custom {
-            pp_cfg.apply_custom_limit(custom_max_chars_per_line, custom_max_words_per_line);
-        }
-    }
-    if let Some(ml) = max_lines {
-        pp_cfg.max_lines = ml;
-    }
-    if let Some(cf) = content_formatting {
-        pp_cfg.text_case = cf.text_case;
-        pp_cfg.remove_punctuation = cf.remove_punctuation;
-        pp_cfg.censored_words = cf.censored_words;
-        pp_cfg.censor_style = cf.censor_style;
-        pp_cfg.apply_timing(&cf.timing).map_err(|e| eyre::eyre!(e))?;
-    }
-
-    Ok(pp_cfg)
-}
-
 pub struct TranscribeOutput {
     /// Engine output before formatting, with untouched word data.
     pub segments: Vec<Segment>,
@@ -406,9 +302,26 @@ pub struct TranscribeOutput {
     pub language: String,
     /// End of the decoded media on the same timeline as the segments.
     pub media_end: f64,
-    /// Set when translation was requested but the service was unreachable.
-    /// The segments are then in the source language rather than the target.
+    /// [`UNSUPPORTED_PAIR`] when a translation was asked for that this model
+    /// can't do. The segments are then in the language that was spoken.
     pub translation_error: Option<String>,
+    /// The languages heard, most speech first (automatic model only).
+    pub detected_languages: Vec<DetectedLanguage>,
+    /// Speech without text that a person has to look at (automatic model only).
+    pub review_spans: Vec<ReviewSpan>,
+    /// Codes of what went differently than asked for.
+    pub warnings: Vec<String>,
+}
+
+/// What recognising gives, before the captions are laid out.
+#[derive(Default)]
+struct Recognised {
+    segments: Vec<Segment>,
+    language: String,
+    translation_error: Option<String>,
+    languages: Vec<DetectedLanguage>,
+    review: Vec<ReviewSpan>,
+    warnings: Vec<String>,
 }
 
 pub struct Engine {
@@ -419,7 +332,8 @@ pub struct Engine {
 impl Engine {
     pub fn new(cfg: EngineConfig) -> Self {
         Self {
-            models: crate::model_manager::ModelManager::new(cfg.cache_dir.clone()),
+            models: crate::model_manager::ModelManager::new(cfg.cache_dir.clone())
+                .with_downloads(cfg.allow_download),
             cfg,
         }
     }
@@ -495,251 +409,245 @@ impl Engine {
         Ok(cfg)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub async fn transcribe_audio(
         &mut self,
         audio_path: &str,
         options: crate::TranscribeOptions,
-        max_lines: Option<usize>,
-        density: Option<TextDensity>,
-        custom_max_chars_per_line: Option<usize>,
-        custom_max_words_per_line: Option<usize>,
-        content_formatting: Option<ContentFormatting>,
+        captions: &CaptionOptions,
+        cb: Option<Callbacks>,
+    ) -> eyre::Result<TranscribeOutput> {
+        if !std::path::Path::new(audio_path).exists() {
+            eyre::bail!("audio file doesn't exist")
+        }
+        self.transcribe_samples(crate::audio::read_wav(audio_path)?, options, captions, cb).await
+    }
+
+    /// `samples` are 16 kHz mono.
+    pub async fn transcribe_samples(
+        &mut self,
+        samples: Vec<i16>,
+        options: crate::TranscribeOptions,
+        captions: &CaptionOptions,
         cb: Option<Callbacks>,
     ) -> eyre::Result<TranscribeOutput> {
         let cb = cb.unwrap_or_default();
-        if !std::path::PathBuf::from(audio_path).exists() {
-            eyre::bail!("audio file doesn't exist")
-        }
-
-        // Route to the appropriate engine based on the manifest. Models not in
-        // the manifest fall back to Whisper (legacy behavior).
-        let model_entry = manifest::get(&options.model);
-        let engine_kind = model_entry
-            .map(|e| e.engine)
-            .unwrap_or(ModelEngine::Whisper);
-
-        // Ensure/download the appropriate model. If a pre-resolved path is
-        // present (from prepare_models), use it and skip the cache check.
-        let _model_path = match model_entry {
-            Some(entry) => {
-                if let Some(p) = &self.cfg.asr_model_path {
-                    let path = PathBuf::from(p);
-                    if !path.exists() {
-                        eyre::bail!("ASR model path does not exist: {}", p);
-                    }
-                    path
-                } else {
-                    self.models
-                        .ensure_model(entry, cb.progress.as_deref(), cb.is_cancelled.as_deref())
-                        .await?
-                }
-            }
-            None => {
-                if let Some(p) = &self.cfg.asr_model_path {
-                    let path = PathBuf::from(p);
-                    if !path.exists() {
-                        eyre::bail!("Whisper model path does not exist: {}", p);
-                    }
-                    path
-                } else {
-                    self.models
-                        .ensure_whisper_model(&options.model, cb.progress.as_deref(), cb.is_cancelled.as_deref())
-                        .await?
-                }
-            }
-        };
-
-        let original_samples = crate::audio::read_wav(audio_path)?;
-        if original_samples.is_empty() {
+        if samples.is_empty() {
             eyre::bail!("audio file contains no samples")
         }
+        let started = std::time::Instant::now();
+        let seconds = samples.len() as f64 / 16_000.0;
+        let media_end = options.offset.unwrap_or(0.0) + seconds;
+        tracing::info!("transcribing {seconds:.2}s of audio with model {}", options.model);
 
-        let speech_segments = prepare_speech_segments(
-            &mut self.models,
-            &self.cfg,
-            &original_samples,
-            &options,
-            cb.progress.as_deref(),
-            cb.speakers_identified.as_deref(),
-            cb.is_cancelled.as_deref(),
-        )
-        .await?;
+        // Models that aren't in the manifest are Whisper files the user imported.
+        let entry = manifest::get(&options.model);
+        let found = if entry.is_some_and(|e| e.is_composite()) {
+            self.recognise_automatically(&samples, &options, &cb).await?
+        } else {
+            let kind = entry.map_or(ModelEngine::Whisper, |e| e.engine);
+            self.recognise_with_model(kind, samples, options, &cb).await?
+        };
+
+        // `segments` stay as recognised so the captions can be laid out again
+        // later without transcribing.
+        if let Some(callback) = cb.progress.as_deref() {
+            callback(0, ProgressType::Finish, "progressSteps.finish");
+        }
+        let formatted_segments =
+            format_captions(&found.segments, &found.language, media_end, captions).map_err(|e| eyre::eyre!(e))?;
+        if let Some(callback) = cb.progress.as_deref() {
+            callback(100, ProgressType::Finish, "progressSteps.finish");
+        }
+
+        let elapsed = started.elapsed().as_secs_f64();
+        tracing::info!(
+            "transcription complete: {seconds:.2}s of audio in {elapsed:.2}s ({:.2}x speed)",
+            seconds / elapsed.max(1e-9)
+        );
+        Ok(TranscribeOutput {
+            segments: found.segments,
+            formatted_segments,
+            language: found.language,
+            media_end,
+            translation_error: found.translation_error,
+            detected_languages: found.languages,
+            review_spans: found.review,
+            warnings: found.warnings,
+        })
+    }
+
+    /// The automatic model: the language decides which engine writes.
+    async fn recognise_automatically(
+        &mut self,
+        samples: &[i16],
+        options: &crate::TranscribeOptions,
+        cb: &Callbacks,
+    ) -> eyre::Result<Recognised> {
+        let paths = self.models.ensure_auto_model(cb.progress.as_deref(), cb.is_cancelled.as_deref()).await?;
+        let models = AutoModels { parakeet: paths.parakeet_dir, whisper: paths.whisper_model, vad: paths.vad_model };
+
+        let mut turns = Vec::new();
+        if options.enable_diarize.unwrap_or(false) {
+            let speech = find_speakers(
+                &self.models,
+                &self.cfg,
+                &levelled(samples),
+                options,
+                cb.progress.as_deref(),
+                cb.speakers_identified.as_deref(),
+                cb.is_cancelled.as_deref(),
+            )
+            .await?;
+            turns = speech
+                .into_iter()
+                .filter_map(|s| {
+                    let speaker = s.speaker_id.filter(|id| id != "?")?;
+                    Some(Turn { span: auto::Span::new(s.start, s.end), speaker })
+                })
+                .collect();
+        }
+
+        let advanced = options.advanced.clone().unwrap_or_default();
+        let auto_options = AutoOptions {
+            language: options.lang.clone().filter(|l| !l.is_empty() && !l.eq_ignore_ascii_case("auto")),
+            mode: options.language_mode,
+            allowed: options.allowed_languages.clone(),
+            vad: options.vad.unwrap_or_default().limited(),
+            use_gpu: self.cfg.use_gpu.unwrap_or(false),
+            gpu_device: self.cfg.gpu_device,
+            keywords: advanced.keywords.unwrap_or_default(),
+            prompt: advanced.init_prompt,
+            forced: options.forced_engine,
+            range: options.range,
+            turns,
+        };
+        let offset = options.offset.unwrap_or(0.0);
+        let progress = |stage: Stage, done: f64| {
+            let (kind, label) = match stage {
+                Stage::Speech => (ProgressType::Analyze, "progressSteps.analyze.vad"),
+                Stage::Language => (ProgressType::Analyze, "progressSteps.analyze.language"),
+                Stage::Loading => (ProgressType::Analyze, "progressSteps.analyze.loading"),
+                Stage::Text => (ProgressType::Transcribe, "progressSteps.transcribe"),
+            };
+            if let Some(callback) = cb.progress.as_deref() {
+                callback((done * 100.0).round() as i32, kind, label);
+            }
+        };
+        let segment = |index: usize, segment: &Segment| {
+            if let Some(callback) = cb.new_segment_callback.as_deref() {
+                let mut segment = segment.clone();
+                shift(&mut segment, offset);
+                callback(index, &segment, SegmentStage::Transcribe);
+            }
+        };
+        let hooks =
+            Hooks { progress: Some(&progress), segment: Some(&segment), cancelled: cb.is_cancelled.clone() };
+        let mut out = auto::transcribe(samples, &models, &auto_options, &hooks)?;
+
+        out.segments.iter_mut().for_each(|s| shift(s, offset));
+        for span in &mut out.review {
+            span.start += offset;
+            span.end += offset;
+        }
+        let language = out
+            .languages
+            .first()
+            .map(|d| d.language.clone())
+            .or(auto_options.language)
+            .unwrap_or_else(|| "auto".to_string());
+        // The parts of this model only write what is said.
+        let translation_error = options
+            .translate_target
+            .as_ref()
+            .filter(|target| **target != language)
+            .map(|_| UNSUPPORTED_PAIR.to_string());
+        Ok(Recognised {
+            segments: out.segments,
+            language,
+            translation_error,
+            languages: out.languages,
+            review: out.review,
+            warnings: out.warnings,
+        })
+    }
+
+    /// Any model the user picked by name.
+    async fn recognise_with_model(
+        &mut self,
+        engine_kind: ModelEngine,
+        samples: Vec<i16>,
+        mut options: crate::TranscribeOptions,
+        cb: &Callbacks,
+    ) -> eyre::Result<Recognised> {
+        let progress = cb.progress.as_deref();
+        let is_cancelled = cb.is_cancelled.as_deref();
+
+        // A path resolved by `prepare_models`, or a file the user imported, is
+        // used as it is.
+        let model_path = match (&self.cfg.asr_model_path, manifest::get(&options.model)) {
+            (Some(path), _) => {
+                let path = PathBuf::from(path);
+                if !path.exists() {
+                    eyre::bail!("ASR model path does not exist: {}", path.display());
+                }
+                path
+            }
+            (None, Some(entry)) => self.models.ensure_model(entry, progress, is_cancelled).await?,
+            (None, None) => self.models.ensure_whisper_model(&options.model, progress, is_cancelled).await?,
+        };
+
+        let samples = levelled(&samples);
+        let speech_segments =
+            prepare_speech_segments(&self.models, &self.cfg, &samples, &options, cb).await?;
+        let from_lang = options.lang.clone().unwrap_or_else(|| "auto".to_string());
+        if speech_segments.is_empty() {
+            tracing::info!("nobody speaks in this audio");
+            return Ok(Recognised { language: from_lang, ..Default::default() });
+        }
 
         // Extract VAD intervals for post-processing timestamp correction.
         // Shifted by the same user offset the engines bake into emitted
         // timestamps so both share one timeline.
-        let vad_intervals =
-            extract_vad_intervals(&speech_segments, options.offset.unwrap_or(0.0));
-
-        let num_samples: usize = speech_segments.iter().map(|s| s.samples.len()).sum();
-        let audio_duration_sec = num_samples as f64 / 16000.0;
-
-        tracing::info!(
-            "starting transcription pipeline: segments={}, total_audio_duration={:.2}s, model={}",
-            speech_segments.len(),
-            audio_duration_sec,
-            options.model
-        );
-
-        let transcribe_start = std::time::Instant::now();
-
-        // Capture translation options before moving `options` into the pipeline
-        let translate_to = options.translate_target.clone();
-        let from_lang = options.lang.clone().unwrap_or_else(|| "auto".to_string());
-        let use_native = options.use_native_translation.unwrap_or(false);
-        let enable_forced_alignment = options.enable_forced_alignment.unwrap_or(false);
         let user_offset = options.offset.unwrap_or(0.0);
-        let alignment_cancellation: Option<Arc<dyn Fn() -> bool + Send + Sync>> =
-            cb.is_cancelled.clone();
-        let engine_cancellation = alignment_cancellation
-            .clone()
-            .map(|cancelled| Box::new(move || cancelled()) as Box<dyn Fn() -> bool + Send + Sync>);
+        let vad_intervals = extract_vad_intervals(&speech_segments, user_offset);
 
-        let native_target =
-            resolve_native_target(engine_kind, &from_lang, translate_to.as_deref(), use_native);
+        let wanted = options.translate_target.take();
+        options.translate_target =
+            wanted.clone().filter(|target| translates(engine_kind, &options.model, &from_lang, target));
+        let native_target = options.translate_target.clone();
+        let enable_forced_alignment = options.enable_forced_alignment.unwrap_or(false);
 
         let mut engine_cfg = self.cfg.clone();
-        // DTW costs a chunk of memory and forces flash attention off, so only pay
-        // for it when something downstream actually consumes its word timings:
-        //   - Forced alignment recomputes word timings from the audio anyway.
-        //   - The post-translation pass throws the ASR words away and rebuilds
-        //     them uniformly (`regenerate_words_uniform`), so the precision is
-        //     wasted. Native translation is excluded: there the engine emits
-        //     target-language tokens directly and their DTW timings survive.
-        let post_translation_discards_word_timings =
-            translate_to.is_some() && native_target.is_none();
-        if enable_forced_alignment || post_translation_discards_word_timings {
+        // DTW costs a chunk of memory and forces flash attention off. Forced
+        // alignment recomputes the word times from the audio, so it isn't needed then.
+        if enable_forced_alignment && native_target.is_none() {
             engine_cfg.enable_dtw = Some(false);
         }
-
-        // `use_native_translation` requests the model's built-in translation.
-        // The routing above determined `native_target` — when set, the engine
-        // already produced output in the target language, so we suppress the
-        // Google Translate post-pass. When None (model can't do native for this
-        // pair), we fall back to Google Translate if `translate_target` is set.
-        let suppress_post_translation = native_target.is_some();
-
-        // Build a streaming translation pipeline when it will be used. The
-        // pipeline consumes segments as they are emitted by the ASR engine,
-        // batches them, translates, and re-emits the translated text back to
-        // the live preview using the same segment index.
-        let source_matches_target = translate_to
-            .as_deref()
-            .map(|target| from_lang != "auto" && from_lang == target)
-            .unwrap_or(false);
-        let translation_pipeline: Option<crate::translation_pipeline::TranslationPipeline> =
-            if !suppress_post_translation && translate_to.is_some() && !source_matches_target {
-                Some(crate::translation_pipeline::TranslationPipeline::new(
-                    from_lang.clone(),
-                    translate_to.clone().unwrap_or_default(),
-                    cb.clone(),
-                ))
-            } else {
-                None
-            };
-
-        let mut translation_error: Option<String> = None;
-        let (mut segments, detected_lang) = if let Some(pipeline) = translation_pipeline {
-            let submitter = pipeline.submitter().clone();
-            let next_index = Arc::new(AtomicUsize::new(0));
-            let submit_cb: Arc<NewSegmentFn> = Arc::new(move |_idx: usize, segment: &Segment, _stage: crate::types::SegmentStage| {
-                let idx = next_index.fetch_add(1, Ordering::SeqCst);
-                submitter.submit(idx, segment.clone());
-            });
-
-            let (_segments, detected_lang) = crate::engines::run_engine(
-                engine_kind,
-                _model_path.as_path(),
-                speech_segments,
-                &options,
-                native_target.as_deref(),
-                &engine_cfg,
-                cb.progress.as_deref(),
-                Some(&*submit_cb),
-                engine_cancellation,
-            )
-            .await?;
-
-            // Drop the translation callback (and the sender clone it owns) before
-            // asking the pipeline to finish, or the channel never closes and
-            // finish() hangs indefinitely.
-            drop(submit_cb);
-
-            // The pipeline may still be translating the final batch; finish it
-            // and use its ordered output as the authoritative segments. If the
-            // service was unreachable, keep the finished transcription in the
-            // source language rather than failing the whole run.
-            let translated = match pipeline.finish().await {
-                Ok(translated) => Some(translated),
-                Err(e) => match e.downcast::<crate::translation_pipeline::TranslationUnavailable>() {
-                    Ok(unavailable) => {
-                        tracing::warn!("{unavailable}; keeping the transcription in the source language");
-                        translation_error = Some(unavailable.0);
-                        None
-                    }
-                    Err(e) => return Err(e),
-                },
-            };
-
-            // With `from_lang = auto`, we couldn't know before detection whether
-            // the source already matches the target. If detection resolved to the
-            // target, the translation was a no-op: keep the engine's original
-            // segments so their ASR word timings survive instead of being replaced
-            // by the pipeline's uniformly regenerated timestamps.
-            let detected_matches_target = translate_to
-                .as_deref()
-                .zip(detected_lang.as_deref())
-                .map(|(target, detected)| detected == target)
-                .unwrap_or(false);
-            match translated.filter(|_| !detected_matches_target) {
-                None => (_segments, detected_lang),
-                Some(mut translated) => {
-                    // The engine's returned vector has had overlapping boundaries clamped,
-                    // but the translation pipeline snapshots segments before that clamping.
-                    // Apply the clamped timings from the engine to the translated segments
-                    // so the final transcript cannot contain overlapping intervals.
-                    for (i, clamped) in _segments.iter().enumerate() {
-                        if let Some(seg) = translated.get_mut(i) {
-                            seg.start = clamped.start;
-                            seg.end = clamped.end.max(clamped.start);
-                            crate::translation_client::regenerate_words_uniform(seg);
-                        }
-                    }
-
-                    // Prefer the detected language from the engine; fall back to the
-                    // user-specified source language.
-                    (translated, detected_lang)
-                }
-            }
-        } else {
-            crate::engines::run_engine(
-                engine_kind,
-                _model_path.as_path(),
-                speech_segments,
-                &options,
-                native_target.as_deref(),
-                &engine_cfg,
-                cb.progress.as_deref(),
-                cb.new_segment_callback.as_deref(),
-                engine_cancellation,
-            )
-            .await?
-        };
-
-        // Choose effective language: detected if present, otherwise the user-provided from_lang
-        let effective_lang: &str = detected_lang.as_deref().unwrap_or(&from_lang);
+        let engine_cancellation = cb
+            .is_cancelled
+            .clone()
+            .map(|cancelled| Box::new(move || cancelled()) as Box<dyn Fn() -> bool + Send + Sync>);
+        let (mut segments, detected_lang) = crate::engines::run_engine(
+            engine_kind,
+            model_path.as_path(),
+            speech_segments,
+            &options,
+            native_target.as_deref(),
+            &engine_cfg,
+            progress,
+            cb.new_segment_callback.as_deref(),
+            engine_cancellation,
+        )
+        .await?;
+        let effective_lang = detected_lang.unwrap_or(from_lang);
 
         let has_native_word_timestamps = matches!(
             engine_kind,
             ModelEngine::Parakeet | ModelEngine::SenseVoice
         );
-
-        if enable_forced_alignment && translate_to.is_none() && !has_native_word_timestamps {
-            if alignment_cancellation
-                .as_ref()
-                .is_some_and(|cancelled| cancelled())
-            {
+        let align = enable_forced_alignment && native_target.is_none() && !has_native_word_timestamps;
+        if align {
+            if is_cancelled.is_some_and(|cancelled| cancelled()) {
                 eyre::bail!("Transcription cancelled");
             }
             let aligner_dir = match &self.cfg.aligner_model_dir {
@@ -757,21 +665,17 @@ impl Engine {
                     }
                     path
                 }
-                None => {
-                    self.models
-                        .ensure_aligner_model(cb.progress.as_deref(), alignment_cancellation.as_deref())
-                        .await?
-                }
+                None => self.models.ensure_aligner_model(progress, is_cancelled).await?,
             };
             align_segments(
                 &aligner_dir,
-                &original_samples,
+                &samples,
                 &mut segments,
-                Some(effective_lang),
+                Some(&effective_lang),
                 user_offset,
-                cb.progress.as_deref(),
+                progress,
                 cb.new_segment_callback.as_deref(),
-                alignment_cancellation.as_deref(),
+                is_cancelled,
             )?;
         } else if enable_forced_alignment {
             if has_native_word_timestamps {
@@ -780,84 +684,29 @@ impl Engine {
                     options.model
                 );
             } else {
-                tracing::info!("forced alignment skipped because translation is enabled");
+                tracing::info!("forced alignment skipped because the text is a translation");
             }
         }
 
         // VAD-guided timestamp snapping: correct leading-edge drift, trailing
         // overhang, and word overlaps against the detected speech regions.
         // Only worthwhile for Whisper-derived word timings — forced alignment
-        // recomputes word timings acoustically, Parakeet/SenseVoice emit native
-        // word timings, and post-translation rebuilds words uniformly; snapping
-        // those to coarse VAD bounds would only degrade them.
-        let forced_alignment_ran =
-            enable_forced_alignment && translate_to.is_none() && !has_native_word_timestamps;
-        if !has_native_word_timestamps
-            && !forced_alignment_ran
-            && !post_translation_discards_word_timings
-        {
+        // recomputes word timings acoustically, and Parakeet/SenseVoice emit native
+        // word timings; snapping those to coarse VAD bounds would only degrade them.
+        if !has_native_word_timestamps && !align {
             snap_timestamps_to_vad(&mut segments, &vad_intervals, &VadSnapConfig::default());
         }
 
-        // Determine the final output language of the transcript.
-        // - Native translation (Whisper→en or Canary→supported) => the target
-        // - Post-translation via Google Translate => the target
-        // - Otherwise (including a failed post-translation) => effective
-        //   (detected or user-specified) language
-        // Since `translate_target` always carries the target when translation
-        // is on (including "en"), this covers both native and Google paths.
-        let output_lang: String = match (&translate_to, &translation_error) {
-            (Some(to_lang), None) => to_lang.clone(),
-            _ => effective_lang.to_string(),
-        };
-
-        // Build a config from the output language, not the source language.
-        // Using the source language here was the cause of the spacing bug: when translating
-        // from a CJK language (e.g. Japanese) to English, the CJK profile (insert_interword_space=false)
-        // was applied to English output, stripping all inter-word spaces.
-        //
-        // When the output language is still "auto" (engine reported no detected
-        // language and no translate target), infer the script from the transcribed
-        // text so CJK/Korean/RTL/Indic/SE-Asian output is not formatted with Latin
-        // spacing/wrapping rules. Engines like SenseVoice/Canary/Cohere/Parakeet do
-        // not surface a detected language, so this is the only way to pick the right
-        // profile for their `auto` output.
-        let pp_cfg = build_post_process_config(
-            &output_lang,
-            density,
-            max_lines,
-            custom_max_chars_per_line,
-            custom_max_words_per_line,
-            content_formatting,
-            &segments,
-        )?;
-
-        // Run structural + content formatting to produce the display-ready segments,
-        // while preserving the raw post-translation `segments` as `original_segments`
-        // so the frontend can reformat later without re-transcribing.
-        if let Some(callback) = cb.progress.as_deref() {
-            callback(0, crate::ProgressType::Finish, "progressSteps.finish");
-        }
-        let media_end = user_offset + original_samples.len() as f64 / 16_000.0;
-        let formatted_segments = process_segments_until(&segments, &pp_cfg, media_end);
-        if let Some(callback) = cb.progress.as_deref() {
-            callback(100, crate::ProgressType::Finish, "progressSteps.finish");
-        }
-
-        let elapsed = transcribe_start.elapsed();
-        tracing::info!(
-            "transcription complete: processed {:.2}s of audio in {:.2}s ({:.2}x speed)",
-            audio_duration_sec,
-            elapsed.as_secs_f64(),
-            audio_duration_sec / elapsed.as_secs_f64()
-        );
-
-        Ok(TranscribeOutput {
+        let translation_error = wanted
+            .filter(|target| native_target.is_none() && *target != effective_lang)
+            .map(|_| UNSUPPORTED_PAIR.to_string());
+        Ok(Recognised {
             segments,
-            formatted_segments,
-            language: output_lang,
-            media_end,
+            // The captions are laid out by the language of the text, not of the
+            // speech: a Japanese video translated into English needs spaces.
+            language: native_target.unwrap_or(effective_lang),
             translation_error,
+            ..Default::default()
         })
     }
 
@@ -875,5 +724,54 @@ impl Engine {
     /// Returns true if successfully deleted, false if model doesn't exist or deletion failed.
     pub fn delete_cached_model(&self, model_name: &str) -> bool {
         self.models.delete_cached_model(model_name)
+    }
+}
+
+/// Quiet speech raised to a normal level, so it is found and understood.
+fn levelled(samples: &[i16]) -> Vec<i16> {
+    auto::level(samples).into_iter().map(|s| (s * 32768.0).round() as i16).collect()
+}
+
+fn shift(segment: &mut Segment, by: f64) {
+    segment.start += by;
+    segment.end += by;
+    for word in segment.words.iter_mut().flatten() {
+        word.start += by;
+        word.end += by;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_models_that_can_are_asked_to_translate() {
+        assert!(translates(ModelEngine::Whisper, "small", "auto", "en"));
+        assert!(translates(ModelEngine::Whisper, "small", "es", "en"));
+        assert!(!translates(ModelEngine::Whisper, "small", "en", "en"));
+        assert!(!translates(ModelEngine::Whisper, "small", "en", "es"));
+        assert!(!translates(ModelEngine::Whisper, "large-v3-turbo", "es", "en"));
+        assert!(!translates(ModelEngine::Whisper, "base.en", "auto", "en"));
+        assert!(translates(ModelEngine::Canary, "canary", "es", "de"));
+        assert!(!translates(ModelEngine::Canary, "canary", "auto", "de"));
+        assert!(!translates(ModelEngine::Parakeet, "parakeet", "es", "en"));
+    }
+
+    #[test]
+    fn audio_at_a_normal_level_is_left_alone() {
+        let loud: Vec<i16> = (0..48_000).map(|i| if i % 9_000 < 6_000 { ((i as f32 * 0.09).sin() * 12_000.0) as i16 } else { 3 }).collect();
+        assert_eq!(levelled(&loud), loud);
+        assert_eq!(levelled(&[i16::MIN, i16::MAX, 0, -1]), [i16::MIN, i16::MAX, 0, -1]);
+    }
+
+    #[test]
+    fn a_shift_moves_the_words_too() {
+        let word = crate::types::WordTimestamp { text: " a".into(), start: 1.0, end: 1.5, probability: None };
+        let mut segment =
+            Segment { start: 1.0, end: 1.5, text: "a".into(), words: Some(vec![word]), speaker_id: None, asr: None };
+        shift(&mut segment, 10.0);
+        let word = &segment.words.as_ref().unwrap()[0];
+        assert_eq!((segment.start, segment.end, word.start, word.end), (11.0, 11.5, 11.0, 11.5));
     }
 }

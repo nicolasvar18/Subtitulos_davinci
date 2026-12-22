@@ -101,7 +101,8 @@ mod tests {
         assert_eq!(reformat(raw, serde_json::json!({}))[0]["end"], 42.7);
     }
 
-    // run with cargo test transcribe_audio_smoke -- --nocapture
+    // run with cargo test transcribe_audio_smoke -- --ignored --nocapture
+    #[ignore = "needs tests/data/test-audio.wav and the tiny.en model"]
     #[tokio::test(flavor = "multi_thread")]
     async fn transcribe_audio_smoke() {
         let _test = TRANSCRIPTION_TEST.lock().await;
@@ -114,38 +115,10 @@ mod tests {
         // Use a portable test asset path (avoid absolute machine paths)
         let wav = format!("{}/tests/data/test-audio.wav", env!("CARGO_MANIFEST_DIR"));
 
-        let options = FrontendTranscribeOptions {
-            audio_path: wav,
-            offset: None,
-            model: "tiny.en".into(),
-            lang: Some("en".into()),
-            translate: Some(false),
-            target_language: None,
-            enable_dtw: Some(false),
-            enable_gpu: Some(true),
-            enable_diarize: Some(false),
-            enable_forced_alignment: Some(false),
-            enable_vad: None,
-            max_speakers: None,
-            diarize_backend: None,
-            density: None,
-            max_lines: None,
-            custom_max_chars_per_line: None,
-            custom_max_words_per_line: None,
-            timing: Default::default(),
-            caption_style: None,
-            text_case: None,
-            remove_punctuation: None,
-            censored_words: None,
-            censor_style: None,
-            custom_prompt: None,
-            asr_model_path: None,
-            vad_model_path: None,
-            diarize_segment_path: None,
-            diarize_embedding_path: None,
-            diarize_sortformer_path: None,
-            aligner_model_dir: None,
-        };
+        let options: FrontendTranscribeOptions = serde_json::from_value(serde_json::json!({
+            "audioPath": wav, "model": "tiny.en", "lang": "en", "enableDtw": false, "enableGpu": true,
+        }))
+        .unwrap();
 
         let res = transcribe_audio(handle, options).await;
         assert!(res.is_ok(), "transcription failed: {:?}", res.err());
@@ -164,7 +137,8 @@ mod tests {
     }
 
     // Runs transcription while ensuring VAD model is present; saves a VAD transcript snapshot.
-    // run with: cargo test transcribe_audio_with_vad -- --nocapture
+    // run with: cargo test transcribe_audio_with_vad -- --ignored --nocapture
+    #[ignore = "needs tests/data/jfk.wav, the tiny.en model and the speaker model"]
     #[tokio::test(flavor = "multi_thread")]
     async fn transcribe_audio_with_vad() {
         let _test = TRANSCRIPTION_TEST.lock().await;
@@ -176,38 +150,11 @@ mod tests {
 
         let wav = format!("{}/tests/data/jfk.wav", env!("CARGO_MANIFEST_DIR"));
 
-        let options = FrontendTranscribeOptions {
-            audio_path: wav,
-            offset: None,
-            model: "tiny.en".into(),
-            lang: Some("en".into()),
-            translate: Some(false),
-            target_language: None,
-            enable_dtw: Some(true),
-            enable_gpu: Some(true),
-            enable_diarize: Some(true),
-            enable_forced_alignment: Some(false),
-            enable_vad: Some(true),
-            max_speakers: None,
-            diarize_backend: None,
-            density: None,
-            max_lines: None,
-            custom_max_chars_per_line: None,
-            custom_max_words_per_line: None,
-            timing: Default::default(),
-            caption_style: None,
-            text_case: None,
-            remove_punctuation: None,
-            censored_words: None,
-            censor_style: None,
-            custom_prompt: None,
-            asr_model_path: None,
-            vad_model_path: None,
-            diarize_segment_path: None,
-            diarize_embedding_path: None,
-            diarize_sortformer_path: None,
-            aligner_model_dir: None,
-        };
+        let options: FrontendTranscribeOptions = serde_json::from_value(serde_json::json!({
+            "audioPath": wav, "model": "tiny.en", "lang": "en", "enableDtw": true, "enableGpu": true,
+            "enableDiarize": true, "enableVad": true,
+        }))
+        .unwrap();
 
         let res = transcribe_audio(handle, options).await;
         assert!(res.is_ok(), "VAD transcription failed: {:?}", res.err());

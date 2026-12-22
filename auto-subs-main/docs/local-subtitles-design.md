@@ -50,19 +50,32 @@ Every segment and cue may carry `asr` (absent for transcripts made by other mode
 - `reason`: why that engine was used. `supported` (Parakeet knows the language), `unsupported` (language outside Parakeet's list), `parakeet_failed` (its text did not pass validation, Whisper won), `parakeet_kept` (validation failed twice and Whisper was not better), `parakeet_unavailable` (could not load), `manual` (engine or language forced for a section).
 - `review`: absent or empty when nothing looks wrong. Codes: `low_confidence`, `wrong_script`, `wrong_language`, `too_fast`, `too_slow`, `repeated`, `language_uncertain`.
 
+### Other options
+
+- `translate` with `targetLanguage` only works when the model can do it itself: Whisper (not `large-v3-turbo` nor the `.en` ones) into English, Canary between its languages. Otherwise the text stays in the language spoken and `translationError` is `unsupported_pair`. The automatic model never translates.
+- `enableGpu` missing means the processor.
+- With `enableDiarize`, segments are cut where the speaker changes.
+
 ### Transcript fields
 
 - `detectedLanguages`: `[{ "language": "es", "confidence": 0.98, "seconds": 61.2 }]`, most speech first.
 - `reviewSpans`: `[{ "start": 12.1, "end": 13.4, "reason": "no_text" }]`, speech that no engine could write. The app never invents text for them; it shows them under the Review filter.
 - `warnings`: codes such as `parakeet_unavailable`.
-- `audioPath`: 16 kHz mono WAV kept for playback and for transcribing a section again. Session only.
+- `audioPath`: 16 kHz mono WAV kept for playback and for transcribing a section again. Every model returns it. It is removed when the app closes, and at the next start if the app was killed. The timeline audio exported from Resolve is removed as soon as it has been converted; files the user chose are never touched.
+- `segments: []` is a valid result: nobody speaks, and nothing is made up.
 
-### Section commands
+Progress labels, in order: `progressSteps.prepare.normalize`, `progressSteps.analyze.diarize` (if asked for), `progressSteps.analyze.vad`, `progressSteps.analyze.language`, `progressSteps.analyze.loading`, `progressSteps.transcribe`, `progressSteps.finish`.
 
-- `retranscribe_range({ audioPath, start, end, offset, options })` returns `{ segments, originalSegments, detectedLanguages, reviewSpans, warnings }` for that range. `options.lang` forces the language and `options.model` may be `auto`, `parakeet` or `base`.
-- `missing_models({ options })` returns `[{ id, sizeBytes, source, license }]`: what a run would have to download. The app asks before downloading.
-- `import_models_folder({ path })` returns `{ imported: [ids], skipped: [{ file, reason }] }`.
-- `delete_session_audio()` removes temporary audio.
+### Commands
+
+Failures are `code: sentence`. The codes for models are `models_missing`, `no_network`, `download_stalled`, `http_error`, `disk_full`, `bad_hash`, `cancelled`, `unknown_model`, `not_a_folder` and `io_error`; for sections, `audio_missing` and `bad_range`.
+
+- `missing_models({ options })` returns `[{ id, sizeBytes, source, license, licenseUrl, attribution, commercialUse }]`: what a run would have to download. The app asks before downloading.
+- `ensure_models({ request })` downloads only with `request.allowDownload`. Without it, and in `transcribe_audio` always, a missing model is `models_missing`.
+- `download_model({ model, progress })` downloads: pressing the button is the permission.
+- `import_models_folder({ path, progress })` returns `{ imported, alreadyInstalled, skipped: [{ file, reason }] }`.
+- `retranscribe_range({ audioPath, start, end, offset, options })` returns `{ segments, originalSegments, detectedLanguages, reviewSpans, warnings }`. Times are the transcript's, both ways, and `offset` is what they are ahead of the audio's. `options.lang` forces the language. With the models `parakeet` and `base` that engine writes the section whatever its language; `auto` chooses again. The 10 s around the section are heard with it but not written. A section with less than 3 s of speech and no fixed language takes the language of what is around it. It sends no progress events; `cancel_transcription` stops it.
+- `delete_session_audio()` removes the audio of every transcript.
 
 ## Resolve bridge
 

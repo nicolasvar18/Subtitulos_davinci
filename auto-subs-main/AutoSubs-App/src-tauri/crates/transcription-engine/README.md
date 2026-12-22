@@ -1,82 +1,52 @@
 # Transcription Engine
 
-Whisper-rs, transcribe-rs ONNX engines, and AutoSubs' diarization/VAD pipeline with subtitle formatting.
+Local speech recognition, speaker detection and subtitle formatting for AutoSubs. It does not depend on DaVinci Resolve or Tauri.
 
 ## Quickstart
 
 ```rust
+use std::sync::Arc;
 use transcription_engine::{
-    Callbacks, CensorStyle, ContentFormatting, Engine, EngineConfig, ProgressType, Segment, TextCase,
-    TranscribeOptions, TranscribeOutput,
+    Callbacks, CaptionOptions, Engine, EngineConfig, TranscribeOptions, TranscribeOutput,
 };
 
 #[tokio::main]
 async fn main() -> eyre::Result<()> {
-    whisper_rs::install_logging_hooks();
+    transcription_engine::install_logging_hooks();
 
-    let mut engine = Engine::new(EngineConfig::default());
-
-    let options = TranscribeOptions {
-        model: "base.en".into(),
-        lang: Some("en".into()),
-        enable_vad: Some(true),
+    let mut engine = Engine::new(EngineConfig {
+        cache_dir: "models".into(),
+        allow_download: true, // Off by default: then a missing model is an error.
+        ..Default::default()
+    });
+    let options = TranscribeOptions { model: "auto".into(), ..Default::default() };
+    let callbacks = Callbacks {
+        progress: Some(Arc::new(|percent, stage, label| println!("{label}: {percent}% ({stage:?})"))),
+        new_segment_callback: Some(Arc::new(|_, segment, _| println!("{}", segment.text))),
         ..Default::default()
     };
 
-    fn on_new_segment(seg: &Segment) {
-        println!("{}", seg.text);
-    }
-
-    fn on_progress(percent: i32, ty: ProgressType, label: &str) {
-        println!("{label}: {percent}% ({ty:?})");
-    }
-
-    let callbacks = Callbacks {
-        progress: Some(&on_progress),
-        new_segment_callback: Some(&on_new_segment),
-        is_cancelled: None,
-    };
-
-    let TranscribeOutput { segments, formatted_segments, language, .. } = engine
-        .transcribe_audio(
-            "./audio.wav",
-            options,
-            Some(2),
-            None,
-            None,
-            Some(ContentFormatting {
-                text_case: TextCase::None,
-                remove_punctuation: false,
-                censored_words: vec![],
-                censor_style: CensorStyle::Middle,
-                ..Default::default()
-            }),
-            Some(callbacks),
-        )
-        .await?;
-
-    println!("segments: {}, cues: {}, language: {}", segments.len(), formatted_segments.len(), language);
+    // 16 kHz mono 16-bit WAV.
+    let TranscribeOutput { segments, formatted_segments, language, review_spans, .. } =
+        engine.transcribe_audio("audio.wav", options, &CaptionOptions::default(), Some(callbacks)).await?;
+    println!("{} segments, {} captions, language {language}", segments.len(), formatted_segments.len());
+    println!("{} stretches of speech without text", review_spans.len());
     Ok(())
 }
 ```
 
-## Formatting only
+`examples/transcribe.rs` is the same with command line options.
 
-If you already have `Vec<Segment>`, call the formatter directly:
+## Models
 
-```rust
-use transcription_engine::{process_segments, PostProcessConfig};
+- `auto` detects the language with Whisper base and writes with Parakeet, or with Whisper base when Parakeet doesn't know the language or its text doesn't hold up. See `src/auto/` and `docs/local-subtitles-design.md`.
+- Every other model of `models.json` runs on its own through `src/engines/`.
+- The path of an imported whisper.cpp model goes in `EngineConfig::asr_model_path`.
 
-let cfg = PostProcessConfig::for_language("en");
-let cues = process_segments(&segments, &cfg);
-```
+## Output
 
-## Translation
-
-Set `translate_target` on `TranscribeOptions`. The engine will use native translation when available and fall back to Google Translate otherwise. If Google Translate can't be reached, the transcription is still returned in the source language and `TranscribeOutput::translation_error` says why.
-
-## Notes
-
-- `Engine::transcribe_audio` returns a `TranscribeOutput`: `segments` (engine output before formatting), `formatted_segments`, `language` (the language the segments are in), and `translation_error` (set when Google Translate couldn't be reached and the segments were kept in the source language).
-- `ContentFormatting` controls text case, punctuation stripping, censored words, and the censor style.
-- `PostProcessConfig` can be tuned directly if you need custom line/length limits.
+- `segments` are as recognised. `format_captions` turns them into `formatted_segments` and can do it again with another `CaptionOptions`, without transcribing.
+- `language` is the language the text is in.
+- An empty transcript means that nobody speaks.
+- `translate_target` asks the model itself to translate: Whisper into English, Canary between its languages. If it can't, the text stays in the language spoken and `translation_error` is `unsupported_pair`.
+- `detected_languages`, `review_spans`, `warnings` and `Segment::asr` are filled in by `auto`.

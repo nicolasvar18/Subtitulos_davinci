@@ -16,6 +16,7 @@ pub mod language;
 mod levels;
 mod router;
 mod sections;
+mod speakers;
 
 use crate::types::{Segment, SegmentAsr, WordTimestamp};
 use crate::vad::VadSettings;
@@ -31,6 +32,7 @@ pub use check::REVIEW_CONFIDENCE;
 pub use levels::level;
 pub use router::Forced;
 pub use sections::Span;
+pub use speakers::Turn;
 
 pub const SAMPLE_RATE: usize = 16_000;
 
@@ -40,6 +42,8 @@ const SURE_LANGUAGE: f32 = 0.6;
 const HOLE_SECS: f64 = 2.0;
 /// Silence between two segments.
 const SEGMENT_GAP_SECS: f64 = 0.5;
+/// A shorter piece of speech, left at the edge of a section, is not a word.
+const MIN_SPEECH_SECS: f64 = 0.05;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -65,6 +69,11 @@ pub struct AutoOptions {
     pub keywords: Vec<String>,
     pub prompt: Option<String>,
     pub forced: Option<Forced>,
+    /// The only part to transcribe. What is said around it is still heard.
+    pub range: Option<Span>,
+    /// Who speaks when, if the speakers were told apart. Segments are cut where
+    /// the speaker changes.
+    pub turns: Vec<Turn>,
 }
 
 pub struct AutoModels {
@@ -151,7 +160,17 @@ pub fn transcribe(samples: &[i16], models: &AutoModels, options: &AutoOptions, h
         tracing::info!("nobody speaks in {:.1} s of audio", samples.len() as f64 / SAMPLE_RATE as f64);
         return Ok(AutoOutput::default());
     }
-    let speech = boundaries::sharpen(&speech, &boundaries::Envelope::new(&audio));
+    let all = boundaries::sharpen(&speech, &boundaries::Envelope::new(&audio));
+    let end = audio.len() as f64 / SAMPLE_RATE as f64;
+    let range = options.range.unwrap_or(Span::new(0.0, end));
+    let speech: Vec<Span> = all
+        .iter()
+        .map(|s| Span::new(s.start.max(range.start), s.end.min(range.end)))
+        .filter(|s| s.secs() >= MIN_SPEECH_SECS)
+        .collect();
+    if speech.is_empty() {
+        return Ok(AutoOutput::default());
+    }
 
     let mut whisper = WhisperAsr::load(
         &models.whisper,
@@ -164,6 +183,13 @@ pub fn transcribe(samples: &[i16], models: &AutoModels, options: &AutoOptions, h
     let allowed = if allowed.is_empty() { (0..known.len()).collect() } else { allowed };
     let spoken = match fixed {
         Some(language) => vec![(speech.clone(), Decision { language, confidence: 1.0 })],
+        // A section too short to tell its language takes that of what is around it.
+        None if speech.iter().map(Span::secs).sum::<f64>() < language::MIN_DECIDE_SECS => {
+            decide_languages(&mut whisper, &audio, &all, LanguageMode::Single, &allowed, hooks)?
+                .into_iter()
+                .map(|(_, decision)| (speech.clone(), decision))
+                .collect()
+        }
         None => decide_languages(&mut whisper, &audio, &speech, options.mode, &allowed, hooks)?,
     };
 
@@ -194,13 +220,12 @@ pub fn transcribe(samples: &[i16], models: &AutoModels, options: &AutoOptions, h
         languages: &known,
         forced: options.forced,
     };
-    let mut phrases = recognise(&mut router, &audio, &speech, &spoken, &known, options, hooks)?;
+    let mut phrases = recognise(&mut router, &audio, &speech, &spoken, &known, range, options, hooks)?;
     if fixed.is_some() {
         // Chosen by a person, so there is nothing to be unsure about.
         phrases.iter_mut().for_each(|p| p.language_confidence = None);
     }
-    let end = audio.len() as f64 / SAMPLE_RATE as f64;
-    Ok(assemble(phrases, &speech, end, warnings))
+    Ok(assemble(phrases, &speech, end, warnings, &options.turns))
 }
 
 /// Speech grouped by language, in order.
@@ -269,12 +294,14 @@ fn group_by_language(windows: Vec<Window>, decisions: Vec<Decision>) -> Spoken {
     out.into_iter().map(|(spans, decision, _)| (spans, decision)).collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn recognise(
     router: &mut Router,
     audio: &[f32],
     speech: &[Span],
     spoken: &Spoken,
     known: &[&'static str],
+    range: Span,
     options: &AutoOptions,
     hooks: &Hooks,
 ) -> Result<Vec<Phrase>> {
@@ -291,6 +318,7 @@ fn recognise(
     };
 
     let mut done = 0.0;
+    let mut reported = 0;
     let mut phrases: Vec<Phrase> = Vec::new();
     for (i, (chunk, decision)) in work.iter().enumerate() {
         hooks.check()?;
@@ -303,6 +331,9 @@ fn recognise(
         let mut found = router.recognise(source, chunk, room, known[decision.language])?;
         for phrase in &mut found {
             phrase.language_confidence.get_or_insert(decision.confidence);
+            if options.range.is_some() {
+                phrase.words.retain(|w| (range.start..range.end).contains(&((w.start + w.end) / 2.0)));
+            }
         }
 
         if chunk.overlaps_previous {
@@ -314,13 +345,14 @@ fn recognise(
             }
         }
         done += chunk.speech_secs();
-        for (n, phrase) in found.iter().enumerate() {
+        for phrase in &found {
             if let (Some(report), false) = (hooks.segment, phrase.words.is_empty()) {
                 // A preview: the times are settled at the end.
                 let mut words = phrase.words.clone();
                 boundaries::fit_to_voice(&mut words, speech, end);
                 let confidence = phrase.verdict.confidence;
-                report(phrases.len() + n, &segment(words, &phrase.language, Some(describe(phrase, confidence))));
+                report(reported, &segment(words, &phrase.language, Some(describe(phrase, confidence))));
+                reported += 1;
             }
         }
         phrases.extend(found);
@@ -348,7 +380,7 @@ fn segment(mut words: Vec<WordTimestamp>, language: &str, asr: Option<SegmentAsr
 }
 
 /// Settle the times, and turn the phrases into segments and things to review.
-fn assemble(phrases: Vec<Phrase>, speech: &[Span], end: f64, warnings: Vec<String>) -> AutoOutput {
+fn assemble(phrases: Vec<Phrase>, speech: &[Span], end: f64, warnings: Vec<String>, turns: &[Turn]) -> AutoOutput {
     // Every word at once, so none is moved over a neighbour.
     let mut words: Vec<WordTimestamp> = Vec::new();
     let mut owner: Vec<usize> = Vec::new();
@@ -360,18 +392,23 @@ fn assemble(phrases: Vec<Phrase>, speech: &[Span], end: f64, warnings: Vec<Strin
         }
     }
     boundaries::fit_to_voice(&mut words, speech, end);
+    let speaker = speakers::speakers(&words, turns);
 
     let mut segments = Vec::new();
     let mut from = 0;
     for i in 1..=words.len() {
         let ends = i == words.len()
             || owner[i] != owner[from]
+            || speaker[i] != speaker[from]
             || words[i].start - words[i - 1].end >= SEGMENT_GAP_SECS;
         if ends {
             let phrase = &phrases[owner[from]];
             let piece = words[from..i].to_vec();
             let asr = describe(phrase, check::mean_confidence(&piece));
-            segments.push(segment(piece, &phrase.language, Some(asr)));
+            segments.push(Segment {
+                speaker_id: speaker[from].map(str::to_string),
+                ..segment(piece, &phrase.language, Some(asr))
+            });
             from = i;
         }
     }
@@ -501,7 +538,7 @@ mod tests {
             phrase("hello there", 4.0, 1.0, "en", Some(0.4)),
         ];
         let speech = spans(&phrases);
-        let out = assemble(phrases, &speech, 6.0, vec![]);
+        let out = assemble(phrases, &speech, 6.0, vec![], &[]);
         assert_eq!(out.segments.len(), 2);
         let first = out.segments[0].asr.as_ref().unwrap();
         assert_eq!((out.segments[0].text.as_str(), first.engine.as_str(), first.review.len()), ("hola a todos", "parakeet", 0));
@@ -519,16 +556,28 @@ mod tests {
             word.end += 1.0;
         }
         let speech = [Span::new(0.0, 1.0), Span::new(2.0, 3.0)];
-        let out = assemble(vec![one], &speech, 3.0, vec![]);
+        let out = assemble(vec![one], &speech, 3.0, vec![], &[]);
         assert_eq!(out.segments.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["uno dos", "tres cuatro"]);
         assert_eq!(out.segments[0].asr.as_ref().unwrap().language_confidence, None);
+    }
+
+    #[test]
+    fn a_new_speaker_starts_a_new_segment() {
+        let one = phrase("vienes mañana claro que sí", 0.0, 2.5, "es", None);
+        let turns = [
+            Turn { span: Span::new(0.0, 1.0), speaker: "1".into() },
+            Turn { span: Span::new(1.0, 2.5), speaker: "2".into() },
+        ];
+        let out = assemble(vec![one], &[Span::new(0.0, 2.5)], 3.0, vec![], &turns);
+        let said: Vec<_> = out.segments.iter().map(|s| (s.speaker_id.as_deref().unwrap(), s.text.as_str())).collect();
+        assert_eq!(said, [("1", "vienes mañana"), ("2", "claro que sí")]);
     }
 
     #[test]
     fn unwritten_speech_is_reported_and_not_filled_in() {
         let phrases = vec![phrase("hola", 0.0, 0.5, "es", None), phrase("", 3.0, 2.0, "es", None)];
         let speech = spans(&phrases);
-        let out = assemble(phrases, &speech, 6.0, vec![]);
+        let out = assemble(phrases, &speech, 6.0, vec![], &[]);
         assert_eq!(out.segments.len(), 1);
         assert_eq!(out.review, [ReviewSpan { start: 3.0, end: 5.0, reason: "no_text".into() }]);
     }
@@ -539,14 +588,14 @@ mod tests {
         one.span.end = 6.0;
         one.words[1].start = 5.5;
         one.words[1].end = 6.0;
-        let out = assemble(vec![one], &[Span::new(0.0, 6.0)], 6.0, vec![]);
+        let out = assemble(vec![one], &[Span::new(0.0, 6.0)], 6.0, vec![], &[]);
         assert_eq!(out.review, [ReviewSpan { start: 0.5, end: 5.5, reason: "no_text".into() }]);
     }
 
     #[test]
     fn lone_punctuation_is_not_a_caption() {
         let one = phrase(". ...", 0.0, 0.5, "es", None);
-        assert!(assemble(vec![one], &[Span::new(0.0, 0.5)], 1.0, vec![]).segments.is_empty());
+        assert!(assemble(vec![one], &[Span::new(0.0, 0.5)], 1.0, vec![], &[]).segments.is_empty());
     }
 
     #[test]

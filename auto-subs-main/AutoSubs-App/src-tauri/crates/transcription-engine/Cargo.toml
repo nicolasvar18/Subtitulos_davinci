@@ -14,9 +14,8 @@ regex = "1"
 serde = { version = "1", features = ["derive"] }
 zip = { version = "4.3.0", default-features = false, features = ["deflate"] }
 # TLS is rustls with ring and the certificates of the operating system, so a Linux
-# build doesn't depend on the distribution's OpenSSL. Only translation_client.rs
-# needs "query".
-reqwest = { version = "0.13", default-features = false, features = ["query", "rustls-no-provider", "stream", "system-proxy"] }
+# build doesn't depend on the distribution's OpenSSL.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream", "system-proxy"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 fs4 = "1.1"
 hound = "3.5"
