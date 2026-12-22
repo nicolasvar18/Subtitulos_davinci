@@ -10,6 +10,7 @@ test('codes are found in fields, messages and JSON, as whole words', () => {
     assert.equal(errorCodeOf('error [no_timeline]'), 'no_timeline');
     assert.equal(errorCodeOf('my_render_failed_flag'), null);
     assert.equal(errorCodeOf({ code: 'something_else', message: 'insert_failed' }), 'insert_failed');
+    assert.equal(errorCodeOf({ code: 'unknown_function', message: 'Unknown function' }), 'bridge_protocol');
     assert.equal(errorCodeOf(undefined), null);
     assert.equal(errorCodeOf(new Error('Something broke')), null);
 });
@@ -36,6 +37,7 @@ test('stopping something is not a failure', () => {
     assert.equal(isCancellation('cancelled: cancelled'), true);
     assert.equal(isCancellation(new Error('Transcription cancelled')), true);
     assert.equal(isCancellation({ code: 'render_cancelled', message: 'x' }), true);
+    assert.equal(isCancellation({ code: 'insert_cancelled', message: 'x' }), true);
     assert.equal(isCancellation('disk_full: the disk is full'), false);
     assert.equal(isCancellation(undefined), false);
 });

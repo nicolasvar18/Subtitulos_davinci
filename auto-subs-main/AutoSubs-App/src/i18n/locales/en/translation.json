@@ -872,7 +872,11 @@
       "failed": "Couldn't update timeline styles"
     },
     "send": {
-      "adding": "Sending..."
+      "adding": "Sending...",
+      "place": "Adding the captions",
+      "text": "Writing their text",
+      "removing": "Taking out what was added",
+      "count": "{{done}} of {{total}}"
     },
     "preset": {
       "new": "New preset",
@@ -1209,10 +1213,6 @@
       "title": "AutoSubs is not running in Resolve",
       "message": "In Resolve, choose Workspace > Scripts > AutoSubs, then check again."
     },
-    "clips_blocked": {
-      "title": "Resolve did not accept the captions",
-      "message": "Try again, or use the subtitle track instead."
-    },
     "models_missing": {
       "title": "Models are missing",
       "message": "Download them from the model list, or import them from a folder, then try again."
@@ -1256,6 +1256,18 @@
     "bad_range": {
       "title": "This part has no audio",
       "message": "Its times are outside the audio. Correct the start and the end of the caption, then try again."
+    },
+    "insert_cancelled": {
+      "title": "Adding the captions was stopped",
+      "message": "Send them again when you want."
+    },
+    "timeline_changed": {
+      "title": "Another timeline was opened",
+      "message": "Open the timeline the captions are for and send them again. Leave it open until they are all there."
+    },
+    "bridge_failed": {
+      "title": "The app can't use its shared folder",
+      "message": "It talks to Resolve through that folder. Check that the disk isn't full and that you can save files in your user folder, then try again."
     }
   }
 }

@@ -861,7 +861,11 @@
       "failed": "无法更新时间线样式"
     },
     "send": {
-      "adding": "正在发送..."
+      "adding": "正在发送...",
+      "place": "正在添加字幕",
+      "text": "正在写入文字",
+      "removing": "正在移除已添加的内容",
+      "count": "{{done}} / {{total}}"
     },
     "preset": {
       "new": "新建预设",
@@ -1194,10 +1198,6 @@
       "title": "AutoSubs 未在 Resolve 中运行",
       "message": "请在 Resolve 中选择 Workspace > Scripts > AutoSubs，然后重新检查。"
     },
-    "clips_blocked": {
-      "title": "Resolve 未接受字幕",
-      "message": "请重试，或改用字幕轨道。"
-    },
     "models_missing": {
       "title": "缺少模型",
       "message": "请从模型列表下载，或从文件夹导入，然后重试。"
@@ -1241,6 +1241,18 @@
     "bad_range": {
       "title": "这一部分没有音频",
       "message": "其时间超出了音频范围。请更正字幕的开始和结束时间，然后重试。"
+    },
+    "insert_cancelled": {
+      "title": "已停止添加字幕",
+      "message": "可以随时重新发送。"
+    },
+    "timeline_changed": {
+      "title": "打开了另一条时间线",
+      "message": "请打开这些字幕所属的时间线并重新发送。在全部添加完成之前请保持打开。"
+    },
+    "bridge_failed": {
+      "title": "无法使用共享文件夹",
+      "message": "应用通过该文件夹与 Resolve 通信。请检查磁盘是否已满，以及能否在用户文件夹中保存文件，然后重试。"
     }
   }
 }

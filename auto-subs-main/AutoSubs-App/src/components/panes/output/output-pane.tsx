@@ -17,7 +17,7 @@ import { OutputSheet } from "@/components/panes/output/output-sheet";
 import { FusionPresetEditor } from "@/components/panes/output/fusion-preset-editor";
 import { useCaptionPresets } from "@/components/panes/output/use-caption-presets";
 import { useResolveTemplates } from "@/components/panes/output/use-resolve-templates";
-import { InsertResult } from "@/components/panes/output/insert-result";
+import { InsertProgressBar, InsertResult } from "@/components/panes/output/insert-result";
 import { useInsertCaptions } from "@/components/panes/output/use-insert-captions";
 import { NativeInsertDialog } from "@/components/dialogs/native-insert-dialog";
 import { applyStylesToTimeline } from "@/api/resolve-api";
@@ -302,6 +302,15 @@ export function OutputPane({ isConnected, onExport, children }: OutputPaneProps)
           // field, so the list ends at an edge rather than being cut off.
           className="shrink-0 border-t pt-1.5"
         >
+          {insertion.isInserting && isTextPlus && (
+            <div className="px-3.5 pb-1 pt-2">
+              <InsertProgressBar
+                progress={insertion.progress}
+                isCancelling={insertion.isCancelling}
+                onCancel={() => void insertion.cancel()}
+              />
+            </div>
+          )}
           {insertion.report && (
             <div className="px-3.5 pt-2">
               <InsertResult

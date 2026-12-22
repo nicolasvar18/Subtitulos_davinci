@@ -15,11 +15,13 @@ export const ERROR_CODES = [
     'template_missing',
     'insert_mismatch',
     'insert_failed',
+    'insert_cancelled',
+    'timeline_changed',
     'native_waiting',
     'bridge_timeout',
     'bridge_protocol',
+    'bridge_failed',
     'script_not_running',
-    'clips_blocked',
     'models_missing',
     'no_network',
     'download_stalled',
@@ -52,6 +54,8 @@ export function errorText(error: unknown): string {
 export function errorCodeOf(error: unknown): ErrorCode | null {
     const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
     if (isErrorCode(code)) return code;
+    // The script in Resolve is of another version, so it doesn't know what it was asked.
+    if (code === 'unknown_function') return 'bridge_protocol';
     return (CODE_IN_TEXT.exec(errorText(error))?.[1] as ErrorCode | undefined) ?? null;
 }
 
@@ -65,7 +69,8 @@ export function errorSentence(error: unknown): string {
 
 /** The user stopped it, which is not a failure to report. */
 export function isCancellation(error: unknown): boolean {
-    if (errorCodeOf(error) === 'render_cancelled') return true;
+    const code = errorCodeOf(error);
+    if (code === 'render_cancelled' || code === 'insert_cancelled') return true;
     return /cancell?ed/i.test(errorText(error));
 }
 

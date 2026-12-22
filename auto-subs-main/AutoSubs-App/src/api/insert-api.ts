@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getSubtitleDocumentPath } from "@/lib/file-utils";
 import { ResolveApiError, type FontSwapInfo } from "@/api/resolve-api";
 
@@ -61,9 +62,16 @@ export class InsertError extends ResolveApiError {
   }
 }
 
-// Reading the timeline after a long insert takes a while, and Resolve answers
-// nothing else meanwhile.
-const INSERT_TIMEOUT_SECS = 30 * 60;
+/** How far the script is: it adds the clips ("place") and then writes them ("text"). */
+export interface InsertProgress {
+  stage: string;
+  done: number;
+  total: number;
+}
+
+// Counts from the script's last sign of life. Reading a long timeline again
+// at the end gives none for a while.
+const INSERT_TIMEOUT_SECS = 5 * 60;
 const CHECK_TIMEOUT_SECS = 60;
 
 type Reply = Record<string, any>;
@@ -128,6 +136,22 @@ export async function insertTextPlus(
     throw new InsertError("Resolve did not place every caption where it belongs", undefined, "AddSubtitles", "insert_mismatch", report);
   }
   return report;
+}
+
+/** Follow the captions while they are added. */
+export function onInsertProgress(listener: (progress: InsertProgress) => void): Promise<UnlistenFn> {
+  return listen<InsertProgress & { func: string }>("resolve-progress", ({ payload }) => {
+    if (payload.func === "AddSubtitles") listener(payload);
+  });
+}
+
+/**
+ * Stop the captions being added. The script takes out what it had added, and
+ * the pending insert fails with `insert_cancelled`. False when none was running.
+ */
+export async function cancelInsert(): Promise<boolean> {
+  const reply = await call("CancelRequest", { target: "AddSubtitles" }, CHECK_TIMEOUT_SECS);
+  return reply.cancelled === true;
 }
 
 /** Put the subtitles in the media pool and add the track they go on. The user inserts them. */

@@ -872,7 +872,11 @@
       "failed": "Timeline-Stile konnten nicht geändert werden"
     },
     "send": {
-      "adding": "Wird gesendet..."
+      "adding": "Wird gesendet...",
+      "place": "Untertitel werden eingefügt",
+      "text": "Text wird geschrieben",
+      "removing": "Eingefügtes wird entfernt",
+      "count": "{{done}} von {{total}}"
     },
     "preset": {
       "new": "Neue Voreinstellung",
@@ -1209,10 +1213,6 @@
       "title": "AutoSubs läuft nicht in Resolve",
       "message": "Wähle in Resolve Workspace > Scripts > AutoSubs und prüfe dann erneut."
     },
-    "clips_blocked": {
-      "title": "Resolve hat die Untertitel nicht angenommen",
-      "message": "Versuche es erneut oder nutze die Untertitelspur."
-    },
     "models_missing": {
       "title": "Es fehlen Modelle",
       "message": "Lade sie über die Modellliste oder importiere sie aus einem Ordner, und versuche es erneut."
@@ -1256,6 +1256,18 @@
     "bad_range": {
       "title": "Dieser Teil hat kein Audio",
       "message": "Seine Zeiten liegen außerhalb des Audios. Korrigiere Start und Ende des Untertitels und versuche es erneut."
+    },
+    "insert_cancelled": {
+      "title": "Das Einfügen wurde gestoppt",
+      "message": "Sende sie erneut, wann du willst."
+    },
+    "timeline_changed": {
+      "title": "Eine andere Timeline wurde geöffnet",
+      "message": "Öffne die Timeline, für die die Untertitel sind, und sende sie erneut. Lass sie offen, bis alle da sind."
+    },
+    "bridge_failed": {
+      "title": "Der gemeinsame Ordner ist nicht nutzbar",
+      "message": "Über diesen Ordner spricht die App mit Resolve. Prüfe, ob der Datenträger voll ist und ob du in deinem Benutzerordner speichern kannst, und versuche es dann erneut."
     }
   }
 }

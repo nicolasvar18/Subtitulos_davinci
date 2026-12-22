@@ -1,7 +1,7 @@
 import { AlertTriangle, CheckCircle2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { InsertReport } from "@/api/insert-api";
-import { IconButton, Notice } from "@/components/kit";
+import type { InsertProgress, InsertReport } from "@/api/insert-api";
+import { IconButton, Notice, PillButton, Progress } from "@/components/kit";
 import { describeMismatches } from "@/lib/insert-report";
 import type { FrameRate } from "@/types";
 
@@ -64,5 +64,40 @@ export function InsertResult({
         </IconButton>
       </div>
     </Notice>
+  );
+}
+
+/** How far the script is with the captions, and the way to stop it. */
+export function InsertProgressBar({
+  progress,
+  isCancelling,
+  onCancel,
+}: {
+  progress: InsertProgress | null;
+  isCancelling: boolean;
+  onCancel: () => void;
+}) {
+  const { t } = useTranslation();
+  const label = isCancelling
+    ? t("captions.send.removing")
+    : t(progress?.stage === "text" ? "captions.send.text" : "captions.send.place");
+  const shown = isCancelling ? null : progress;
+  return (
+    <div data-region="output-progress" className="flex items-center gap-3">
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <div className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
+          <span className="min-w-0 truncate">{label}</span>
+          {shown && (
+            <span className="shrink-0 tabular-nums">
+              {t("captions.send.count", { done: shown.done, total: shown.total })}
+            </span>
+          )}
+        </div>
+        <Progress value={shown ? shown.done : null} max={shown?.total || 100} aria-label={label} />
+      </div>
+      <PillButton size="sm" disabled={isCancelling} onClick={onCancel}>
+        {t("common.cancel")}
+      </PillButton>
+    </div>
   );
 }

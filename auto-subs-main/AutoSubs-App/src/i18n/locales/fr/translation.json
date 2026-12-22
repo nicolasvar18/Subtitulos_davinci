@@ -872,7 +872,11 @@
       "failed": "Impossible d’actualiser les styles"
     },
     "send": {
-      "adding": "Envoi en cours..."
+      "adding": "Envoi en cours...",
+      "place": "Ajout des sous-titres",
+      "text": "Écriture du texte",
+      "removing": "Retrait de ce qui a été ajouté",
+      "count": "{{done}} sur {{total}}"
     },
     "preset": {
       "new": "Nouveau préréglage",
@@ -1209,10 +1213,6 @@
       "title": "AutoSubs n’est pas lancé dans Resolve",
       "message": "Dans Resolve, choisissez Workspace > Scripts > AutoSubs, puis revérifiez."
     },
-    "clips_blocked": {
-      "title": "Resolve n’a pas accepté les sous-titres",
-      "message": "Réessayez, ou utilisez la piste de sous-titres."
-    },
     "models_missing": {
       "title": "Il manque des modèles",
       "message": "Téléchargez-les depuis la liste des modèles ou importez-les depuis un dossier, puis réessayez."
@@ -1256,6 +1256,18 @@
     "bad_range": {
       "title": "Cette partie n’a pas d’audio",
       "message": "Ses temps sont hors de l’audio. Corrigez le début et la fin du sous-titre, puis réessayez."
+    },
+    "insert_cancelled": {
+      "title": "L’ajout des sous-titres a été arrêté",
+      "message": "Renvoyez-les quand vous voulez."
+    },
+    "timeline_changed": {
+      "title": "Une autre timeline a été ouverte",
+      "message": "Ouvrez la timeline de ces sous-titres et renvoyez-les. Laissez-la ouverte jusqu’à ce qu’ils y soient tous."
+    },
+    "bridge_failed": {
+      "title": "L’app ne peut pas utiliser son dossier partagé",
+      "message": "C’est par ce dossier qu’elle communique avec Resolve. Vérifiez que le disque n’est pas plein et que vous pouvez enregistrer dans votre dossier utilisateur, puis réessayez."
     }
   }
 }

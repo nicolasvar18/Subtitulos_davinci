@@ -861,7 +861,11 @@
       "failed": "타임라인 스타일을 업데이트하지 못했습니다"
     },
     "send": {
-      "adding": "전송 중..."
+      "adding": "전송 중...",
+      "place": "자막을 추가하는 중",
+      "text": "텍스트를 쓰는 중",
+      "removing": "추가한 것을 제거하는 중",
+      "count": "{{done}} / {{total}}"
     },
     "preset": {
       "new": "새 프리셋",
@@ -1194,10 +1198,6 @@
       "title": "Resolve에서 AutoSubs가 실행되고 있지 않습니다",
       "message": "Resolve에서 Workspace > Scripts > AutoSubs를 선택한 뒤 다시 확인하세요."
     },
-    "clips_blocked": {
-      "title": "Resolve가 자막을 받아들이지 않았습니다",
-      "message": "다시 시도하거나 자막 트랙을 사용하세요."
-    },
     "models_missing": {
       "title": "모델이 없습니다",
       "message": "모델 목록에서 다운로드하거나 폴더에서 가져온 뒤 다시 시도하세요."
@@ -1241,6 +1241,18 @@
     "bad_range": {
       "title": "이 부분에는 오디오가 없습니다",
       "message": "시간이 오디오 범위를 벗어났습니다. 자막의 시작과 끝을 고친 뒤 다시 시도하세요."
+    },
+    "insert_cancelled": {
+      "title": "자막 추가를 중지했습니다",
+      "message": "원할 때 다시 전송하세요."
+    },
+    "timeline_changed": {
+      "title": "다른 타임라인이 열렸습니다",
+      "message": "이 자막의 타임라인을 열고 다시 전송하세요. 모두 추가될 때까지 열어 두세요."
+    },
+    "bridge_failed": {
+      "title": "공유 폴더를 사용할 수 없습니다",
+      "message": "앱은 이 폴더를 통해 Resolve와 통신합니다. 디스크에 여유가 있는지, 사용자 폴더에 저장할 수 있는지 확인한 뒤 다시 시도하세요."
     }
   }
 }

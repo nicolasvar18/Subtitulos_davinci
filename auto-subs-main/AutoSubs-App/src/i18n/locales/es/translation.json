@@ -872,7 +872,11 @@
       "failed": "No se pudieron actualizar los estilos"
     },
     "send": {
-      "adding": "Enviando..."
+      "adding": "Enviando...",
+      "place": "Añadiendo los subtítulos",
+      "text": "Escribiendo el texto",
+      "removing": "Quitando lo añadido",
+      "count": "{{done}} de {{total}}"
     },
     "preset": {
       "new": "Nuevo preajuste",
@@ -1209,10 +1213,6 @@
       "title": "AutoSubs no está en marcha en Resolve",
       "message": "En Resolve, elige Área de trabajo > Secuencias de comandos > AutoSubs y vuelve a comprobar."
     },
-    "clips_blocked": {
-      "title": "Resolve no aceptó los subtítulos",
-      "message": "Inténtalo de nuevo o usa la pista de subtítulos."
-    },
     "models_missing": {
       "title": "Faltan modelos",
       "message": "Descárgalos desde la lista de modelos o impórtalos de una carpeta, e inténtalo de nuevo."
@@ -1256,6 +1256,18 @@
     "bad_range": {
       "title": "Esta parte no tiene audio",
       "message": "Sus tiempos quedan fuera del audio. Corrige el inicio y el fin del subtítulo e inténtalo de nuevo."
+    },
+    "insert_cancelled": {
+      "title": "Se detuvo el envío de los subtítulos",
+      "message": "Vuelve a enviarlos cuando quieras."
+    },
+    "timeline_changed": {
+      "title": "Se abrió otra línea de tiempo",
+      "message": "Abre la línea de tiempo de estos subtítulos y vuelve a enviarlos. Déjala abierta hasta que estén todos."
+    },
+    "bridge_failed": {
+      "title": "La app no puede usar su carpeta compartida",
+      "message": "Por esa carpeta habla con Resolve. Comprueba que el disco no esté lleno y que puedas guardar archivos en tu carpeta de usuario, y vuelve a intentarlo."
     }
   }
 }
