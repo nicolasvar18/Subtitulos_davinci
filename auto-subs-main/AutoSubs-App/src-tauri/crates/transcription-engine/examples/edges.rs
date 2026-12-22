@@ -11,7 +11,7 @@ fn main() -> eyre::Result<()> {
     for file in &args[1..] {
         let audio = level(&transcription_engine::audio::read_wav(file)?);
         let raw: Vec<Span> =
-            detect_speech(&args[0], &audio, &VadSettings::default())?.into_iter().map(|(a, b)| Span::new(a, b)).collect();
+            detect_speech(&args[0], &audio, &VadSettings::default())?.into_iter().map(|v| Span::new(v.start, v.end)).collect();
         let sharp = sharpen(&raw, &Envelope::new(&audio));
         let list: Vec<_> = raw.iter().zip(&sharp).map(|(r, s)| [r.start, s.start, r.end, s.end]).collect();
         all.insert(file.clone(), serde_json::json!(list));

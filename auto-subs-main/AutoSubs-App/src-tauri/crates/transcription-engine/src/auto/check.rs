@@ -171,6 +171,12 @@ fn scripts(language: &str) -> Option<&'static [Script]> {
     })
 }
 
+/// Languages whose alphabet Whisper spells almost byte by byte. It writes at
+/// most 220 pieces in one go: some 15 s of Hindi, over half a minute of Arabic.
+pub fn is_spelled_out(language: &str) -> bool {
+    matches!(scripts(language), Some([Script::Devanagari | Script::Thai | Script::Other]))
+}
+
 /// Names and brands keep their own alphabet, so part of the text may differ:
 /// up to half in Latin letters inside another alphabet, one letter in eight the
 /// other way round.
@@ -295,6 +301,12 @@ mod tests {
     }
     fn problems(text: &str, secs: f64, language: &str) -> Vec<Problem> {
         judge(&words(text, 0.9), secs, language).problems
+    }
+
+    #[test]
+    fn some_alphabets_take_whisper_more_room() {
+        assert!(["hi", "th", "ta", "ka"].iter().all(|l| is_spelled_out(l)));
+        assert!(["es", "ar", "ja", "zh", "ko", "he", "tr"].iter().all(|l| !is_spelled_out(l)));
     }
 
     #[test]

@@ -19,13 +19,13 @@ mod sections;
 mod speakers;
 
 use crate::types::{Segment, SegmentAsr, WordTimestamp};
-use crate::vad::VadSettings;
+use crate::vad::{VadSettings, Voice};
 use asr::{languages, AsrEngine, Cancelled, LanguageListener, ParakeetAsr, WhisperAsr, PARAKEET_LANGUAGES};
 use check::Problem;
 use eyre::{bail, eyre, Result};
 use language::{Decision, Evidence, Window};
 use router::{Audio, Phrase, Router};
-use sections::{chunks, seam, Chunk, MAX_CHUNK_SECS};
+use sections::{chunks, max_chunk_secs, seam, Chunk};
 use std::path::PathBuf;
 
 pub use check::REVIEW_CONFIDENCE;
@@ -149,18 +149,21 @@ pub fn transcribe(samples: &[i16], models: &AutoModels, options: &AutoOptions, h
 
     hooks.progress(Stage::Speech, 0.0);
     let audio = level(samples);
-    let speech: Vec<Span> =
-        crate::vad::detect_speech(&models.vad.to_string_lossy(), &audio, &options.vad)?
-            .into_iter()
-            .map(|(start, end)| Span::new(start, end))
-            .collect();
+    let mut voices = crate::vad::detect_speech(&models.vad.to_string_lossy(), &audio, &options.vad)?;
+    if options.range.is_some() {
+        // Whoever asks about a section has heard somebody in it.
+        voices.iter_mut().for_each(|v| v.sure = true);
+    }
+    voices.retain(Voice::may_be_a_person);
     hooks.progress(Stage::Speech, 1.0);
     hooks.check()?;
-    if speech.is_empty() {
+    if voices.is_empty() {
         tracing::info!("nobody speaks in {:.1} s of audio", samples.len() as f64 / SAMPLE_RATE as f64);
         return Ok(AutoOutput::default());
     }
+    let speech: Vec<Span> = voices.iter().map(|v| Span::new(v.start, v.end)).collect();
     let all = boundaries::sharpen(&speech, &boundaries::Envelope::new(&audio));
+    let sure: Vec<Span> = all.iter().zip(&voices).filter(|(_, v)| v.sure).map(|(s, _)| *s).collect();
     let end = audio.len() as f64 / SAMPLE_RATE as f64;
     let range = options.range.unwrap_or(Span::new(0.0, end));
     let speech: Vec<Span> = all
@@ -219,6 +222,7 @@ pub fn transcribe(samples: &[i16], models: &AutoModels, options: &AutoOptions, h
         whisper: &mut whisper,
         languages: &known,
         forced: options.forced,
+        sure: &sure,
     };
     let mut phrases = recognise(&mut router, &audio, &speech, &spoken, &known, range, options, hooks)?;
     if fixed.is_some() {
@@ -308,7 +312,10 @@ fn recognise(
     let end = audio.len() as f64 / SAMPLE_RATE as f64;
     let work: Vec<(Chunk, Decision)> = spoken
         .iter()
-        .flat_map(|(spans, decision)| chunks(audio, spans, MAX_CHUNK_SECS).into_iter().map(|c| (c, *decision)))
+        .flat_map(|(spans, decision)| {
+            let longest = max_chunk_secs(known[decision.language]);
+            chunks(audio, spans, longest).into_iter().map(|c| (c, *decision))
+        })
         .collect();
     let total: f64 = work.iter().map(|(c, _)| c.speech_secs()).sum();
     let source = Audio {

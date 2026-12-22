@@ -41,6 +41,9 @@ pub fn get_segments(
     let raw: Vec<(f64, f64)> = segs
         .map(|s| ((s.start as f64) / 100.0, (s.end as f64) / 100.0))
         .filter(|(st, en)| en > st)
+        .map(|(start, end)| Voice { start, end, sure: is_sure(vad.probabilities(), start, end, settings.sure()) })
+        .filter(Voice::may_be_a_person)
+        .map(|v| (v.start, v.end))
         .collect();
 
     Ok(build_segments(&raw, int_samples, settings))
@@ -75,11 +78,45 @@ impl VadSettings {
             threshold: if self.threshold.is_finite() { self.threshold.clamp(0.05, 0.95) } else { 0.5 },
         }
     }
+
+    /// Probability that leaves no doubt about a voice: 0.95 unless the threshold
+    /// was moved. Instruments and noises that pass for speech reach 0.94, people
+    /// 0.97 even when the music is as loud as they are.
+    fn sure(&self) -> f32 {
+        (self.threshold + 0.45).min(0.97)
+    }
 }
 
-/// Start and end of every stretch of speech, in seconds and without padding.
-/// `samples` are 16 kHz mono.
-pub fn detect_speech(vad_model: &str, samples: &[f32], settings: &VadSettings) -> Result<Vec<(f64, f64)>> {
+/// A stretch where somebody may be speaking, in seconds and without padding.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Voice {
+    pub start: f64,
+    pub end: f64,
+    /// Whether some moment of it is a voice beyond doubt.
+    pub sure: bool,
+}
+
+impl Voice {
+    /// Whoever speaks for this long sounds like a person at some point. Only
+    /// short words may never do.
+    pub fn may_be_a_person(&self) -> bool {
+        const LONG_SECS: f64 = 1.5;
+        self.sure || self.end - self.start < LONG_SECS
+    }
+}
+
+/// Whether 128 ms in a row between `start` and `end` reach `needed` on average.
+fn is_sure(probabilities: &[f32], start: f64, end: f64, needed: f32) -> bool {
+    const WINDOW_SECS: f64 = 512.0 / 16_000.0;
+    const IN_A_ROW: usize = 4;
+    let from = ((start / WINDOW_SECS) as usize).min(probabilities.len());
+    let to = ((end / WINDOW_SECS).ceil() as usize).clamp(from, probabilities.len());
+    let count = (to - from).clamp(1, IN_A_ROW);
+    probabilities[from..to].windows(count).any(|w| w.iter().sum::<f32>() / count as f32 >= needed)
+}
+
+/// Every stretch that sounds like speech. `samples` are 16 kHz mono.
+pub fn detect_speech(vad_model: &str, samples: &[f32], settings: &VadSettings) -> Result<Vec<Voice>> {
     /// Long enough for a "sí" or a "no", too long for a click.
     const MIN_SPEECH_MS: i32 = 100;
     if samples.is_empty() {
@@ -94,12 +131,12 @@ pub fn detect_speech(vad_model: &str, samples: &[f32], settings: &VadSettings) -
     params.set_min_speech_duration(MIN_SPEECH_MS);
     params.set_speech_pad(0);
     let total = samples.len() as f64 / 16_000.0;
-    let mut out: Vec<(f64, f64)> = Vec::new();
+    let mut out: Vec<Voice> = Vec::new();
     for segment in vad.segments_from_samples(params, samples)? {
-        let start = (segment.start as f64 / 100.0).clamp(out.last().map_or(0.0, |s| s.1), total);
+        let start = (segment.start as f64 / 100.0).clamp(out.last().map_or(0.0, |v| v.end), total);
         let end = (segment.end as f64 / 100.0).min(total);
         if end > start {
-            out.push((start, end));
+            out.push(Voice { start, end, sure: is_sure(vad.probabilities(), start, end, settings.sure()) });
         }
     }
     Ok(out)
@@ -172,6 +209,30 @@ mod tests {
             VadSettings { start_pad_ms: 2_000, end_pad_ms: 200, min_silence_ms: 200, threshold: 0.95 }
         );
         assert_eq!(VadSettings::default().limited(), VadSettings::default());
+    }
+
+    #[test]
+    fn a_voice_has_to_be_certain_for_a_moment() {
+        let mut probabilities = vec![0.8f32; 100]; // 3.2 s that never convince
+        assert!(!is_sure(&probabilities, 0.0, 3.2, 0.95));
+        probabilities[50..53].fill(1.0); // too short to count
+        assert!(!is_sure(&probabilities, 0.0, 3.2, 0.96));
+        probabilities[50..54].fill(1.0);
+        assert!(is_sure(&probabilities, 0.0, 3.2, 0.96));
+        assert!(!is_sure(&probabilities, 0.0, 1.5, 0.96), "the moment is outside");
+        // Shorter than the moment itself, and past the end of the audio.
+        assert!(is_sure(&[0.98, 0.97], 0.0, 0.05, 0.95));
+        assert!(!is_sure(&probabilities, 9.0, 9.5, 0.5));
+    }
+
+    #[test]
+    fn only_a_short_word_may_leave_doubts() {
+        let voice = |end, sure| Voice { start: 1.0, end, sure };
+        assert!(voice(1.4, false).may_be_a_person());
+        assert!(!voice(3.0, false).may_be_a_person());
+        assert!(voice(3.0, true).may_be_a_person());
+        assert!((VadSettings::default().sure() - 0.95).abs() < 1e-6);
+        assert!(VadSettings { threshold: 0.95, ..Default::default() }.sure() < 1.0);
     }
 
     fn assert_close(actual: f64, expected: f64) {

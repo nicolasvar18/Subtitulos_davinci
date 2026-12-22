@@ -84,7 +84,7 @@ pub async fn transcribe_gigaam(
         .as_ref()
         .and_then(|a| a.keywords.clone())
         .unwrap_or_default();
-    let engine = crate::engines::onnx::load_with_directml_fallback(use_gpu, || {
+    let engine = crate::engines::onnx::load_on_device(use_gpu, || {
         GigaamEngine::load_with_keywords(model_path, &keywords)
     })?;
     if let Some(cb) = progress_callback {

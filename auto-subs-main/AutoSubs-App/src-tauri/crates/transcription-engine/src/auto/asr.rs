@@ -2,7 +2,7 @@
 
 use super::check::is_unspaced;
 use super::SAMPLE_RATE;
-use crate::engines::onnx::{load_with_directml_fallback, OnnxEngine};
+use crate::engines::onnx::{load_on_device, OnnxEngine};
 use crate::engines::parakeet::ParakeetEngine;
 use crate::engines::whisper::{create_context, get_token_timestamps};
 use crate::types::WordTimestamp;
@@ -22,6 +22,11 @@ pub trait AsrEngine {
     /// that starts after a space keeps the space in front, as the rest of the
     /// app expects. Engines that cannot be told the language ignore it.
     fn transcribe(&mut self, samples: &[f32], language: &str) -> Result<Vec<WordTimestamp>>;
+
+    /// Another reading of audio whose text came out wrong.
+    fn transcribe_again(&mut self, samples: &[f32], language: &str) -> Result<Vec<WordTimestamp>> {
+        self.transcribe(samples, language)
+    }
 }
 
 /// Something that can tell languages apart by ear.
@@ -45,7 +50,7 @@ pub struct ParakeetAsr(ParakeetEngine);
 
 impl ParakeetAsr {
     pub fn load(model: &Path, keywords: &[String], use_gpu: bool, cancelled: Option<Cancelled>) -> Result<Self> {
-        load_with_directml_fallback(Some(use_gpu), || {
+        load_on_device(Some(use_gpu), || {
             ParakeetEngine::load_with_keywords(model, keywords, cancelled.clone())
         })
         .map(Self)
@@ -85,30 +90,19 @@ impl WhisperAsr {
             }
             other => other?,
         };
-        // Whisper's worker threads wait for each other, so the slower
-        // efficiency cores of a laptop would hold the rest back.
+        // Whisper's threads wait for each other without resting. More than four
+        // gain nothing, and on a busy computer the slowest one stops the rest.
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-        Ok(Self { state, threads: (cores * 3 / 4).clamp(1, 8), prompt, cancelled })
-    }
-}
-
-impl LanguageListener for WhisperAsr {
-    fn probabilities(&mut self, samples: &[f32]) -> Result<Vec<f32>> {
-        self.state.pcm_to_mel(samples, self.threads).map_err(|e| eyre!("Language detection failed: {e}"))?;
-        let (_, probabilities) =
-            self.state.lang_detect(0, self.threads).map_err(|e| eyre!("Language detection failed: {e}"))?;
-        Ok(probabilities)
-    }
-}
-
-impl AsrEngine for WhisperAsr {
-    fn name(&self) -> &'static str {
-        "whisper-base"
+        Ok(Self { state, threads: (cores * 3 / 4).clamp(1, 4), prompt, cancelled })
     }
 
-    fn transcribe(&mut self, samples: &[f32], language: &str) -> Result<Vec<WordTimestamp>> {
+    fn read(&mut self, samples: &[f32], language: &str, sampling: SamplingStrategy, temperature: f32) -> Result<Vec<WordTimestamp>> {
         const MIN_SECS: f64 = 1.2;
-        let mut params = FullParams::new(SamplingStrategy::BeamSearch { beam_size: 5, patience: -1.0 });
+        let mut params = FullParams::new(sampling);
+        params.set_temperature(temperature);
+        // The router decides what is worth a second reading. Left alone,
+        // whisper.cpp reads doubtful speech up to six times and keeps the last.
+        params.set_temperature_inc(0.0);
         params.set_language(Some(language));
         params.set_translate(false);
         // Text from the previous section would leak into this one.
@@ -151,11 +145,40 @@ impl AsrEngine for WhisperAsr {
     }
 }
 
-/// Whisper writes Chinese in simplified or traditional characters as it pleases,
-/// even within one video. This sentence in simplified characters settles it; a
-/// prompt from the user in traditional ones does the same the other way round.
+impl LanguageListener for WhisperAsr {
+    fn probabilities(&mut self, samples: &[f32]) -> Result<Vec<f32>> {
+        self.state.pcm_to_mel(samples, self.threads).map_err(|e| eyre!("Language detection failed: {e}"))?;
+        let (_, probabilities) =
+            self.state.lang_detect(0, self.threads).map_err(|e| eyre!("Language detection failed: {e}"))?;
+        Ok(probabilities)
+    }
+}
+
+impl AsrEngine for WhisperAsr {
+    fn name(&self) -> &'static str {
+        "whisper-base"
+    }
+
+    fn transcribe(&mut self, samples: &[f32], language: &str) -> Result<Vec<WordTimestamp>> {
+        self.read(samples, language, SamplingStrategy::BeamSearch { beam_size: 5, patience: -1.0 }, 0.0)
+    }
+
+    /// With some chance in it, which gets Whisper out of a loop.
+    fn transcribe_again(&mut self, samples: &[f32], language: &str) -> Result<Vec<WordTimestamp>> {
+        self.read(samples, language, SamplingStrategy::Greedy { best_of: 5 }, 0.4)
+    }
+}
+
+/// Some words that settle the alphabet. Whisper writes Chinese in simplified or
+/// traditional characters as it pleases, even within one video, and Hindi in
+/// Latin or Arabic letters. A prompt from the user takes their place, so one in
+/// traditional characters asks for those.
 fn default_prompt(language: &str) -> Option<&'static str> {
-    (language == "zh").then_some("以下是普通话的句子。")
+    match language {
+        "zh" => Some("以下是普通话的句子。"),
+        "hi" => Some("और, लेकिन, क्योंकि।"),
+        _ => None,
+    }
 }
 
 /// Join word pieces. Languages without spaces keep one entry per piece, which

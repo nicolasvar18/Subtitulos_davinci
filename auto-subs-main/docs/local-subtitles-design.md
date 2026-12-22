@@ -30,6 +30,16 @@ Options, camelCase in the Tauri command:
 | `allowedLanguages` | list of codes; empty means all |
 | `vad` | optional `{ startPadMs, endPadMs, minSilenceMs, threshold }` |
 
+### What it decides, in order
+
+1. **Voice or not.** Silero VAD finds the speech. A stretch counts as a voice when its probability reaches 0.95 for 128 ms in a row: people always get there, even with music as loud as they are, and instruments and noises stay below. A stretch of 1.5 s or more that never does is left out. A shorter one, such as a "no" in a pause, is transcribed, but its text only stays when the recogniser is sure of it.
+2. **Language**, from the audio, with the probabilities Whisper base gives to every language. One language takes a vote weighted by duration; several languages are decided in windows of about 10 s and smoothed with a cost for each change (Viterbi). Less than 3 s of speech never decides: it takes the language around it.
+3. **Recogniser**: Parakeet for its 25 languages, Whisper base with the language forced for the rest.
+4. **Second chance** for a phrase whose text does not fit (alphabet, language, confidence, speed, repetition, voice without text): Parakeet again with up to 8 s more on each side, then Whisper; or, in Whisper's languages, Whisper again with the phrase alone. The best one stays. Where Parakeet heard no words, Whisper needs a confidence of 0.75: it tends to fill silence with sentences such as "Thank you for watching!".
+5. **Times**: the start and end of each word come from the recogniser and are then moved to where the sound starts and ends.
+
+Whisper runs on four threads at most and the ONNX models on six, without spinning, so a busy computer (Resolve rendering) does not stop them. On a Mac the ONNX models always run on the processor: with CoreML, Parakeet was five times slower and took 5.5 GB instead of 1.7.
+
 ### Per segment metadata
 
 Every segment and cue may carry `asr` (absent for transcripts made by other models or older versions):

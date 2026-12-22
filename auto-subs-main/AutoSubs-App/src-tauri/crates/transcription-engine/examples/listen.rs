@@ -35,8 +35,8 @@ fn main() -> Result<()> {
     for file in args {
         let audio = level(&transcription_engine::audio::read_wav(&file)?);
         let mut pieces: Vec<Span> = Vec::new();
-        for (start, end) in detect_speech(&vad.to_string_lossy(), &audio, &VadSettings::default())? {
-            let mut start = start;
+        for voice in detect_speech(&vad.to_string_lossy(), &audio, &VadSettings::default())? {
+            let (mut start, end) = (voice.start, voice.end);
             loop {
                 let have: f64 = pieces.iter().map(Span::secs).sum();
                 let stop = end.min(start + secs - have);
