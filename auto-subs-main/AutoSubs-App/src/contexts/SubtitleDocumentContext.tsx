@@ -1,10 +1,10 @@
-import React, { createContext, useContext, useState, useCallback, useRef } from 'react';
-import { Subtitle, Speaker, Settings } from '@/types';
+import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
+import type { DetectedLanguage, ReviewSpan, Subtitle, Speaker, Settings, TranscriptionRunInfo } from '@/types';
 import { useResolve } from '@/contexts/ResolveContext';
 import { useAdobe } from '@/contexts/AdobeContext';
 import { useIntegration, type Integration } from '@/contexts/IntegrationContext';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
+import { exists, readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
 import { downloadDir, basename } from '@tauri-apps/api/path';
 import { toast } from "@ui-sdk/react/toast";
 import i18n from '@/i18n';
@@ -14,6 +14,7 @@ import {
   readSubtitleDocument,
   saveSubtitleDocument,
   updateSubtitleDocument,
+  type SubtitleDocumentPatch,
   type TranscriptSourceType,
 } from '@/lib/file-utils';
 import { reformatSubtitles as rustReformatSubtitles } from '@/api/formatting-api';
@@ -32,6 +33,10 @@ import {
 } from '@/lib/subtitle-export';
 import { loadFontForLanguage } from '@/lib/font-loader';
 import { preserveSubtitleEdits } from '@/lib/subtitle-edits';
+import { carryReviewed } from '@/lib/asr-review';
+import { emptyHistory, recordEdit, redoEdit, undoEdit } from '@/lib/edit-history';
+import { languagesOf, replaceSection, type SectionRange } from '@/lib/section-update';
+import type { RetranscribeResult } from '@/api/local-api';
 import {
   pickFormatSettings,
   readStoredFormatSettings,
@@ -60,7 +65,6 @@ function getTranscriptSourceType(
 export interface SubtitleDocumentContextType {
   subtitles: Subtitle[];
   speakers: Speaker[];
-  markIn: number;
   currentSubtitleDocumentFilename: string | null;
   /**
    * Human-meaningful name of what was transcribed — the source audio filename
@@ -70,14 +74,36 @@ export interface SubtitleDocumentContextType {
   currentSubtitleDocumentSourceName: string | null;
   /** Language stored with the open transcript, as passed to reformatting. */
   subtitleLanguage: string | undefined;
-  setSubtitles: (subtitles: Subtitle[]) => void;
-  setSpeakers: (speakers: Speaker[]) => void;
-  setCurrentSubtitleDocumentFilename: (filename: string | null) => void;
+  /** Languages heard, most speech first. Empty when the model doesn't report them. */
+  detectedLanguages: DetectedLanguage[];
+  /** Speech without text. */
+  reviewSpans: ReviewSpan[];
+  /** Codes of what the run had to do differently. */
+  warnings: string[];
+  /** What the open transcript was made with, or null when it isn't known. */
+  runInfo: TranscriptionRunInfo | null;
+  /** Audio to play a caption from, or null once it is gone. */
+  playbackAudio: PlaybackAudio | null;
   updateSpeakers: (newSpeakers: Speaker[]) => Promise<void>;
-  updateSubtitles: (newSubtitles: Subtitle[], filename?: string) => Promise<void>;
-  flushPendingSubtitleSave: () => Promise<void>;
-  processTranscriptionResults: (transcript: any, settings: Settings, fileInput: string | null, timelineId: string) => Promise<string>;
-  saveTranscriptionResult: (transcript: any, settings: Settings, fileInput: string | null, timelineId: string) => Promise<SavedTranscription>;
+  /** Change the captions in one step that Undo takes back. */
+  updateSubtitles: (newSubtitles: Subtitle[], edit?: DocumentEdit) => void;
+  /** The same for any part of the transcript that a person can edit. */
+  editDocument: (change: Partial<EditableDocument>, edit?: DocumentEdit) => void;
+  /** The captions as of the last edit, before the screen shows it. */
+  latestSubtitles: () => Subtitle[];
+  /** Put a section that was transcribed again in its place. Returns its first caption. */
+  applyRetranscription: (range: SectionRange, result: RetranscribeResult) => Promise<number>;
+  canUndo: boolean;
+  canRedo: boolean;
+  /** Take back the last edit. Returns the caption it was about, or null when there was nothing to undo. */
+  undo: (focus?: number | null) => { focus: number | null } | null;
+  redo: (focus?: number | null) => { focus: number | null } | null;
+  /** The last edits could not be written to disk. They are still on screen. */
+  saveFailed: boolean;
+  /** Write waiting edits now. False when they could not be written. */
+  flushPendingSubtitleSave: () => Promise<boolean>;
+  processTranscriptionResults: (transcript: any, settings: Settings, fileInput: string | null, timelineId: string, run?: TranscriptionRunInfo) => Promise<string>;
+  saveTranscriptionResult: (transcript: any, settings: Settings, fileInput: string | null, timelineId: string, run?: TranscriptionRunInfo) => Promise<SavedTranscription>;
   /**
    * The Format settings the open transcript was made with, or null when it
    * predates them being stored (or was imported from an SRT).
@@ -100,6 +126,32 @@ export interface SubtitleDocumentContextType {
   closeDeletedSubtitleDocument: (filename: string) => void;
 }
 
+/** What a person can change in a transcript, and what Undo puts back. */
+export interface EditableDocument {
+  subtitles: Subtitle[];
+  speakers: Speaker[];
+  reviewSpans: ReviewSpan[];
+  detectedLanguages: DetectedLanguage[];
+  /**
+   * The recognised text a reformat starts from, when it differs from what the
+   * engine wrote. Only steps that change it carry it.
+   */
+  source?: Subtitle[] | null;
+}
+
+export interface DocumentEdit {
+  /** Edits that follow each other with the same key undo together, like typing in one caption. */
+  key?: string;
+  /** The caption the edit is about, selected again when it is undone. */
+  focus?: number | null;
+}
+
+export interface PlaybackAudio {
+  path: string;
+  /** Seconds between the start of the audio and the transcript's times. */
+  offset: number;
+}
+
 export interface SavedTranscription {
   filename: string;
   sourceName: string | null;
@@ -118,146 +170,240 @@ export interface SubtitleDocumentSnapshot {
 /** Exported for the dev gallery, which feeds the subtitle list sample data. */
 export const SubtitleDocumentContext = createContext<SubtitleDocumentContextType | null>(null);
 
+const NOTHING: EditableDocument = { subtitles: [], speakers: [], reviewSpans: [], detectedLanguages: [] };
+const SAVE_DELAY_MS = 500;
+const SAVE_TOAST = "subtitle-save";
+
 export function SubtitleDocumentProvider({ children }: { children: React.ReactNode }) {
-  const [subtitles, setSubtitles] = useState<Subtitle[]>([]);
-  const [speakers, setSpeakers] = useState<Speaker[]>([]);
-  const [markIn, setMarkIn] = useState(0);
+  const [content, setContent] = useState<EditableDocument>(NOTHING);
+  const { subtitles, speakers, reviewSpans, detectedLanguages } = content;
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const [runInfo, setRunInfo] = useState<TranscriptionRunInfo | null>(null);
+  const [playbackAudio, setPlaybackAudio] = useState<PlaybackAudio | null>(null);
   const [currentSubtitleDocumentFilename, setCurrentSubtitleDocumentFilename] = useState<string | null>(null);
   const [currentSubtitleDocumentSourceName, setCurrentSubtitleDocumentSourceName] = useState<string | null>(null);
   const [subtitleLanguage, setSubtitleLanguage] = useState<string | undefined>(undefined);
   const [documentFormatSettings, setDocumentFormatSettings] = useState<FormatSettings | null>(null);
   const [reformatGeneration, setReformatGeneration] = useState(0);
   const [editGeneration, setEditGeneration] = useState(0);
+  const [saveFailed, setSaveFailed] = useState(false);
 
-  // Prefer the source audio file's name, else the timeline it came from.
-  // Deliberately excludes `displayName`, which falls back to the generated
-  // document filename and would surface an id like `example__tr_2026…`.
   const documentFilenameRef = useRef(currentSubtitleDocumentFilename);
-  documentFilenameRef.current = currentSubtitleDocumentFilename;
+
+  // The transcript as of the last edit. Edits can follow each other faster
+  // than React renders, and an export reads it after its save dialog closes.
+  const contentRef = useRef(content);
+  const historyRef = useRef(emptyHistory<EditableDocument>());
+  const [historySize, setHistorySize] = useState({ past: 0, future: 0 });
+  // What is stored as the edited source, for the undo steps that change it.
+  const editedSourceRef = useRef<Subtitle[] | null>(null);
 
   // Debounce subtitle file writes to prevent concurrent read-parse-stringify-write
   // cycles from accumulating in the V8 heap when the user types quickly.
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingSaveRef = useRef<{ subtitles: Subtitle[]; filename: string } | null>(null);
-  // Export reads these after the save dialog closes. They are used only when
-  // the same document is still open, so a different transcript cannot mix in.
-  const subtitlesRef = useRef(subtitles);
-  const speakersRef = useRef(speakers);
-  subtitlesRef.current = subtitles;
-  speakersRef.current = speakers;
+  const pendingSaveRef = useRef<{ filename: string; patch: SubtitleDocumentPatch } | null>(null);
   const { timelineInfo: resolveTimeline } = useResolve();
   const { timelineInfo: adobeTimeline } = useAdobe();
   const { selectedIntegration } = useIntegration();
   const isAdobeActive = selectedIntegration === "premiere" || selectedIntegration === "aftereffects";
   const timelineInfo = isAdobeActive ? adobeTimeline : resolveTimeline;
 
+  const show = useCallback((next: EditableDocument) => {
+    contentRef.current = next;
+    setContent(next);
+  }, []);
+
+  const setHistory = useCallback((next: typeof historyRef.current) => {
+    historyRef.current = next;
+    setHistorySize({ past: next.past.length, future: next.future.length });
+  }, []);
+
+  /** Show this transcript, or nothing. Everything about the one before it goes. */
+  const openDocument = useCallback((
+    filename: string | null,
+    transcript: any,
+    // The source audio's name, else the timeline it came from. Never the
+    // stored `displayName`, which falls back to the generated file name.
+    sourceName: string | null = subtitleDocumentSourceName(transcript),
+  ) => {
+    const run: TranscriptionRunInfo | null = transcript?.run ?? null;
+    documentFilenameRef.current = filename;
+    setCurrentSubtitleDocumentFilename(filename);
+    setCurrentSubtitleDocumentSourceName(filename ? sourceName : null);
+    setSubtitleLanguage(transcript?.language);
+    show({
+      subtitles: transcript?.segments ?? [],
+      speakers: transcript?.speakers ?? [],
+      reviewSpans: transcript?.reviewSpans ?? [],
+      detectedLanguages: transcript?.detectedLanguages ?? [],
+    });
+    setWarnings(transcript?.warnings ?? []);
+    setRunInfo(run);
+    setDocumentFormatSettings(readStoredFormatSettings(transcript?.formatSettings));
+    editedSourceRef.current = transcript?.editedSegments ?? null;
+    setHistory(emptyHistory());
+    if (transcript) void loadFontForLanguage(transcript.language);
+
+    // The session's audio goes when the app closes; a file is still where it was.
+    const sources: PlaybackAudio[] = [];
+    if (run?.audioPath) sources.push({ path: run.audioPath, offset: run.offset });
+    const sourceFile = transcript?.metadata?.sourceFilePath ?? transcript?.sourceFilePath;
+    if (sourceFile) sources.push({ path: sourceFile, offset: 0 });
+    setPlaybackAudio(null);
+    void (async () => {
+      for (const source of sources) {
+        const there = await exists(source.path).catch(() => false);
+        if (documentFilenameRef.current !== filename) return;
+        if (there) {
+          setPlaybackAudio(source);
+          return;
+        }
+      }
+    })();
+  }, [setHistory, show]);
+
   // Load subtitles when timelineId or fileInput changes
   const loadSubtitles = useCallback(async (audioInputMode: "file" | "timeline", fileInput: string | null, timelineId: string) => {
     const filename = await resolveSubtitleDocumentFilename(audioInputMode === "file", fileInput, timelineId);
-    if (filename && filename.length > 0) {
-      console.log("Loading subtitles:", filename);
-      const transcript = await readSubtitleDocument(filename);
-      if (transcript) {
-        console.log("Transcript loaded:", transcript);
-        setCurrentSubtitleDocumentFilename(filename);
-        setCurrentSubtitleDocumentSourceName(subtitleDocumentSourceName(transcript));
-        setSubtitleLanguage(transcript.language);
-        setMarkIn(transcript.mark_in);
-        setSubtitles(transcript.segments || []);
-        setSpeakers(transcript.speakers || []);
-        setDocumentFormatSettings(readStoredFormatSettings(transcript.formatSettings));
-        loadFontForLanguage(transcript.language);
-      } else {
-        console.warn("No transcript found for:", filename);
-        setCurrentSubtitleDocumentFilename(null);
-        setCurrentSubtitleDocumentSourceName(null);
-        setSubtitleLanguage(undefined);
-        setSubtitles([]);
-        setSpeakers([]);
-        setDocumentFormatSettings(null);
-      }
-    } else {
-      console.log("No matching transcript found");
-      setCurrentSubtitleDocumentFilename(null);
-      setCurrentSubtitleDocumentSourceName(null);
-      setSubtitleLanguage(undefined);
-      setSubtitles([]);
-      setSpeakers([]);
-      setDocumentFormatSettings(null);
-    }
-  }, []);
+    const transcript = filename ? await readSubtitleDocument(filename) : null;
+    openDocument(transcript ? filename : null, transcript);
+  }, [openDocument]);
 
-  async function updateSpeakers(newSpeakers: Speaker[]) {
-    console.log("Updating speakers:", newSpeakers);
-    setSpeakers(newSpeakers);
-    setEditGeneration((n) => n + 1);
-
-    try {
-      if (currentSubtitleDocumentFilename) {
-        await updateSubtitleDocument(currentSubtitleDocumentFilename, {
-          speakers: newSpeakers
-        });
-        console.log('Speakers updated in both UI and file');
-      }
-    } catch (error) {
-      console.error('Failed to update speakers in file:', error);
-    }
-  }
-
-  // Flush any pending debounced subtitle save immediately. Call before any
-  // operation that requires the on-disk file to be current (add to timeline,
-  // reformat, export).
-  const flushPendingSubtitleSave = useCallback(async () => {
+  // Write waiting edits immediately. Call before any operation that requires
+  // the on-disk file to be current (add to timeline, reformat, export).
+  const flushPendingSubtitleSave = useCallback(async (): Promise<boolean> => {
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
     const pending = pendingSaveRef.current;
-    if (!pending) return;
+    if (!pending) return true;
     pendingSaveRef.current = null;
     try {
-      await updateSubtitleDocument(pending.filename, { subtitles: pending.subtitles });
+      await updateSubtitleDocument(pending.filename, pending.patch);
+      setSaveFailed(false);
+      toast.dismiss(SAVE_TOAST);
+      return true;
     } catch (error) {
-      console.error('Failed to flush pending subtitle save:', error);
+      console.error('Failed to save the transcript:', error);
+      // Keep it for the next try, under any edit made meanwhile.
+      const newer = pendingSaveRef.current as typeof pending | null;
+      if (!newer || newer.filename === pending.filename) {
+        pendingSaveRef.current = { filename: pending.filename, patch: { ...pending.patch, ...newer?.patch } };
+      }
+      setSaveFailed(true);
+      toast.error(i18n.t("subtitles.saveFailed.title"), {
+        id: SAVE_TOAST,
+        description: i18n.t("subtitles.saveFailed.message"),
+        duration: Infinity,
+        action: { label: i18n.t("common.tryAgain"), onAction: () => void flushRef.current() },
+      });
+      return false;
     }
   }, []);
-
-  // Function to update a specific subtitle
-  const updateSubtitles = useCallback(async (newSubtitles: Subtitle[], filename?: string) => {
-    // Update the local subtitles state immediately for responsive UI.
-    setSubtitles(newSubtitles);
-    setEditGeneration((n) => n + 1);
-
-    const targetFilename = filename ?? currentSubtitleDocumentFilename;
-    if (!targetFilename) return;
-
-    // Debounce the file write. Each updateSubtitleDocument call reads the full
-    // document (including originalSegments + word timing data), parses it, and
-    // re-serialises it. On a large transcript this can be several MB of JSON.
-    // Calling it on every keystroke without debouncing causes many concurrent
-    // read-parse-write cycles to pile up in the V8 heap, which can trigger an
-    // Out of Memory crash in WebView2.
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current);
-    }
-    pendingSaveRef.current = { subtitles: newSubtitles, filename: targetFilename };
-    saveTimerRef.current = setTimeout(async () => {
-      saveTimerRef.current = null;
-      const pending = pendingSaveRef.current;
-      if (!pending) return;
-      pendingSaveRef.current = null;
-      try {
-        await updateSubtitleDocument(pending.filename, { subtitles: pending.subtitles });
-        console.log('Subtitle saved to file (debounced)');
-      } catch (error) {
-        console.error('Failed to update subtitle in file:', error);
-      }
-    }, 500);
-  }, [currentSubtitleDocumentFilename]);
+  const flushRef = useRef(flushPendingSubtitleSave);
 
   /**
-   * Processes transcription results
+   * Save this soon. Each write reads the full document (including
+   * originalSegments and word timing data), parses it and re-serialises it, so
+   * one per keystroke would pile up in memory on a large transcript.
    */
+  const scheduleSave = useCallback((patch: SubtitleDocumentPatch) => {
+    const filename = documentFilenameRef.current;
+    if (!filename) return;
+    if (pendingSaveRef.current && pendingSaveRef.current.filename !== filename) void flushPendingSubtitleSave();
+    pendingSaveRef.current = { filename, patch: { ...pendingSaveRef.current?.patch, ...patch } };
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => void flushPendingSubtitleSave(), SAVE_DELAY_MS);
+  }, [flushPendingSubtitleSave]);
+
+  // Leaving the window is the last sure moment to save before it closes.
+  useEffect(() => {
+    const save = () => void flushPendingSubtitleSave();
+    window.addEventListener("blur", save);
+    window.addEventListener("pagehide", save);
+    return () => {
+      window.removeEventListener("blur", save);
+      window.removeEventListener("pagehide", save);
+    };
+  }, [flushPendingSubtitleSave]);
+
+  /** Show and save a change, without an undo step of its own. */
+  const applyChange = useCallback((change: Partial<EditableDocument>) => {
+    const { source, ...rest } = change;
+    show({ ...contentRef.current, ...rest });
+    if (source !== undefined) editedSourceRef.current = source;
+    setEditGeneration((n) => n + 1);
+    scheduleSave({ ...rest, ...(source !== undefined ? { editedSegments: source } : {}) });
+  }, [scheduleSave, show]);
+
+  const editDocument = useCallback((change: Partial<EditableDocument>, { key, focus = null }: DocumentEdit = {}) => {
+    const before: EditableDocument = {
+      ...contentRef.current,
+      ...(change.source !== undefined ? { source: editedSourceRef.current } : {}),
+    };
+    setHistory(recordEdit(historyRef.current, before, { key, focus, now: Date.now() }));
+    applyChange(change);
+  }, [applyChange, setHistory]);
+
+  const updateSubtitles = useCallback(
+    (next: Subtitle[], edit?: DocumentEdit) => editDocument({ subtitles: next }, edit),
+    [editDocument],
+  );
+
+  const latestSubtitles = useCallback(() => contentRef.current.subtitles, []);
+
+  const step = useCallback((direction: "undo" | "redo", focus: number | null) => {
+    const history = historyRef.current;
+    const target = direction === "undo" ? history.past[history.past.length - 1] : history.future[0];
+    if (!target) return null;
+    const current: EditableDocument = {
+      ...contentRef.current,
+      ...(target.state.source !== undefined ? { source: editedSourceRef.current } : {}),
+    };
+    const result = (direction === "undo" ? undoEdit : redoEdit)(history, { state: current, focus });
+    if (!result) return null;
+    setHistory(result.history);
+    applyChange(result.step.state);
+    return { focus: result.step.focus };
+  }, [applyChange, setHistory]);
+  const undo = useCallback((focus: number | null = null) => step("undo", focus), [step]);
+  const redo = useCallback((focus: number | null = null) => step("redo", focus), [step]);
+
+  const updateSpeakers = useCallback(async (newSpeakers: Speaker[]) => {
+    editDocument({ speakers: newSpeakers }, { key: "speakers" });
+    await flushPendingSubtitleSave();
+  }, [editDocument, flushPendingSubtitleSave]);
+
+  const applyRetranscription = useCallback(async (range: SectionRange, result: RetranscribeResult): Promise<number> => {
+    const filename = documentFilenameRef.current;
+    if (!filename) throw new Error("No transcript is open");
+    const stored = await readSubtitleDocument(filename);
+    if (documentFilenameRef.current !== filename) throw new Error("Another transcript was opened");
+    const current = contentRef.current;
+    const { subtitles, source, reviewSpans, firstIndex } = replaceSection(
+      {
+        subtitles: current.subtitles,
+        source: editedSourceRef.current ?? stored?.originalSegments ?? stored?.segments ?? current.subtitles,
+        reviewSpans: current.reviewSpans,
+      },
+      range,
+      result,
+      stored?.formatSettings?.minCueGap ?? 0,
+    );
+    const languages = languagesOf(source);
+    editDocument(
+      { subtitles, reviewSpans, source, detectedLanguages: languages.length ? languages : current.detectedLanguages },
+      { focus: firstIndex },
+    );
+    if (result.warnings.length) {
+      const all = [...new Set([...(stored?.warnings ?? []), ...result.warnings])];
+      setWarnings(all);
+      scheduleSave({ warnings: all });
+    }
+    return firstIndex;
+  }, [editDocument, scheduleSave]);
+
   /**
    * Save a finished transcription as a transcript, without opening it. A batch
    * saves each file this way, so a file finishing doesn't take over the screen.
@@ -267,6 +413,7 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
     settings: Settings,
     fileInput: string | null,
     timelineId: string,
+    run?: TranscriptionRunInfo,
   ): Promise<SavedTranscription> => {
     const isFile = settings.audioInputMode === "file";
     const filename = generateSubtitleDocumentFilename(
@@ -283,6 +430,7 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
     const formatSettings = pickFormatSettings(settings);
     const { segments, speakers } = await saveSubtitleDocument(transcript, filename, {
       formatSettings,
+      run,
       metadata: {
         sourceType: getTranscriptSourceType(settings.audioInputMode, selectedIntegration),
         displayName: isFile
@@ -309,21 +457,23 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
     transcript: any,
     settings: Settings,
     fileInput: string | null,
-    timelineId: string
+    timelineId: string,
+    run?: TranscriptionRunInfo,
   ): Promise<string> => {
-    const saved = await saveTranscriptionResult(transcript, settings, fileInput, timelineId);
-    setCurrentSubtitleDocumentFilename(saved.filename);
-    setCurrentSubtitleDocumentSourceName(saved.sourceName);
-    setSpeakers(saved.speakers);
-    setSubtitles(saved.segments);
-    setSubtitleLanguage(transcript?.language);
-    setDocumentFormatSettings(saved.formatSettings);
+    const saved = await saveTranscriptionResult(transcript, settings, fileInput, timelineId, run);
+    openDocument(
+      saved.filename,
+      {
+        ...transcript,
+        segments: saved.segments,
+        speakers: saved.speakers,
+        formatSettings: saved.formatSettings,
+        run,
+        sourceFilePath: settings.audioInputMode === "file" ? fileInput : undefined,
+      },
+      saved.sourceName,
+    );
     console.log("Subtitle list updated with", saved.segments.length, "subtitles");
-
-    // Ensure the font for the detected transcription language is registered
-    // (important when settings.language === "auto").
-    loadFontForLanguage(transcript?.language);
-
     return saved.filename;
   };
 
@@ -368,9 +518,14 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
     // stored language (the detected / output language at transcription time) so
     // Rust's language-aware profile selection (CPL, function words, kinsoku, etc.)
     // stays consistent. If missing, Rust falls back to the Latin default.
-    const segments = await rustReformatSubtitles(
-      editedSource.segments,
-      toFormattingOptions(format, { language: transcript.language, mediaEnd: transcript.mediaEnd }),
+    // The source still carries every review code, so clear the ones the user
+    // had already dealt with.
+    const segments = carryReviewed(
+      transcript.segments ?? [],
+      await rustReformatSubtitles(
+        editedSource.segments,
+        toFormattingOptions(format, { language: transcript.language, mediaEnd: transcript.mediaEnd }),
+      ),
     );
 
     // A newer request, or a switch to another transcript, supersedes this one.
@@ -385,8 +540,10 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
     });
     if (documentFilenameRef.current !== filename) return;
     console.log("Subtitle list updated with", segments.length, "subtitles");
-    setSpeakers(transcript.speakers || []);
-    setSubtitles(segments);
+    // Format changes have their own Undo, which puts the settings back too.
+    if (editedSource.changed) editedSourceRef.current = editedSource.segments;
+    setHistory(emptyHistory());
+    show({ ...contentRef.current, subtitles: segments, speakers: transcript.speakers || [] });
     setSubtitleLanguage(transcript.language);
     setDocumentFormatSettings(format);
     setReformatGeneration((n) => n + 1);
@@ -416,7 +573,9 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
       ...(snapshot.formatSettings ? { formatSettings: snapshot.formatSettings } : {}),
     });
     if (documentFilenameRef.current !== snapshot.filename) return;
-    setSubtitles(snapshot.segments);
+    editedSourceRef.current = snapshot.editedSegments;
+    setHistory(emptyHistory());
+    show({ ...contentRef.current, subtitles: snapshot.segments });
     setDocumentFormatSettings(snapshot.formatSettings);
     setReformatGeneration((n) => n + 1);
   };
@@ -466,15 +625,17 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
         const outcome = await writeJsonTranscriptExport({
           chosenPath: filePath,
           hasSavedDocument: Boolean(startedFilename),
-          flush: flushPendingSubtitleSave,
+          flush: async () => {
+            await flushPendingSubtitleSave();
+          },
           readDocument: () => readSubtitleDocument(startedFilename as string),
           write: writeTextFile,
           startedFilename,
           currentFilename: () => documentFilenameRef.current,
           startedSubtitles,
           startedSpeakers,
-          liveSubtitles: () => subtitlesRef.current,
-          liveSpeakers: () => speakersRef.current,
+          liveSubtitles: () => contentRef.current.subtitles,
+          liveSpeakers: () => contentRef.current.speakers,
         });
         if (outcome === 'written') {
           console.log('JSON transcript file saved successfully to', filePath);
@@ -483,8 +644,8 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
       }
 
       const sameDocument = documentFilenameRef.current === startedFilename;
-      const exportSubtitles = sameDocument ? subtitlesRef.current : startedSubtitles;
-      const exportSpeakers = sameDocument ? speakersRef.current : startedSpeakers;
+      const exportSubtitles = sameDocument ? contentRef.current.subtitles : startedSubtitles;
+      const exportSpeakers = sameDocument ? contentRef.current.speakers : startedSpeakers;
 
       const content = buildSubtitleExportContent(format, exportSubtitles, exportSpeakers);
       if (!content || content.trim() === '') {
@@ -547,16 +708,14 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
             : undefined,
         }
       });
-      setCurrentSubtitleDocumentFilename(filename)
-      setCurrentSubtitleDocumentSourceName(
+      // SRTs carry no word timings to reformat from, no language and no format to record.
+      openDocument(
+        filename,
+        { segments },
         settings.audioInputMode === "file"
           ? fileInput?.split(/[/\\]/).pop() || null
           : timelineInfo?.name || null,
-      )
-      setSubtitleLanguage(undefined)
-      setSubtitles(segments)
-      // SRTs carry no word timings to reformat from, and no format to record.
-      setDocumentFormatSettings(null)
+      );
     } catch (error) {
       console.error('Failed to open file', error);
       // Error handling should be done by caller
@@ -564,18 +723,7 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
     }
   }
 
-  const openStoredSubtitleDocument = (filename: string, transcript: any) => {
-    setSubtitles(transcript?.segments || []);
-    setSpeakers(transcript?.speakers || []);
-    setCurrentSubtitleDocumentFilename(filename);
-    setCurrentSubtitleDocumentSourceName(subtitleDocumentSourceName(transcript));
-    setSubtitleLanguage(transcript?.language);
-    setDocumentFormatSettings(readStoredFormatSettings(transcript?.formatSettings));
-    if (typeof transcript?.mark_in === "number") {
-      setMarkIn(transcript.mark_in);
-    }
-    loadFontForLanguage(transcript?.language);
-  };
+  const openStoredSubtitleDocument = (filename: string, transcript: any) => openDocument(filename, transcript);
 
   const closeDeletedSubtitleDocument = (filename: string) => {
     if (pendingSaveRef.current?.filename === filename) {
@@ -585,29 +733,31 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
       }
       pendingSaveRef.current = null;
     }
-    if (documentFilenameRef.current !== filename) return;
-    setSubtitles([]);
-    setSpeakers([]);
-    setCurrentSubtitleDocumentFilename(null);
-    setCurrentSubtitleDocumentSourceName(null);
-    setSubtitleLanguage(undefined);
-    setDocumentFormatSettings(null);
-    setMarkIn(0);
+    if (documentFilenameRef.current === filename) openDocument(null, null);
   };
 
   return (
     <SubtitleDocumentContext.Provider value={{
       subtitles,
       speakers,
-      markIn,
       currentSubtitleDocumentFilename,
       currentSubtitleDocumentSourceName,
       subtitleLanguage,
-      setSubtitles,
-      setSpeakers,
-      setCurrentSubtitleDocumentFilename,
+      detectedLanguages,
+      reviewSpans,
+      warnings,
+      runInfo,
+      playbackAudio,
       updateSpeakers,
       updateSubtitles,
+      editDocument,
+      latestSubtitles,
+      applyRetranscription,
+      canUndo: historySize.past > 0,
+      canRedo: historySize.future > 0,
+      undo,
+      redo,
+      saveFailed,
       flushPendingSubtitleSave,
       processTranscriptionResults,
       reformatSubtitles,

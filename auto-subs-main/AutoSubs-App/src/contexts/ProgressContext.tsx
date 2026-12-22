@@ -24,6 +24,7 @@ const STEP_ORDER = [
   'prepare.diarize',
   'prepare.aligner',
   'analyze.vad',
+  'analyze.language',
   'analyze.diarize',
   'analyze.loading',
   'transcribe',
@@ -42,6 +43,7 @@ function predictedSteps(settings: ProgressSettings): string[] {
   const steps: string[] = [];
   if (settings.audioInputMode === 'timeline') steps.push('prepare.export');
   steps.push('prepare.normalize', 'analyze.vad');
+  if (settings.detectsLanguage) steps.push('analyze.language');
   if (settings.enableDiarize) steps.push('analyze.diarize');
   steps.push('analyze.loading', 'transcribe');
   if (settings.enableForcedAlignment) steps.push('refine');
@@ -65,6 +67,8 @@ interface ProgressSettings {
   language: string;
   enableForcedAlignment: boolean;
   enableDiarize: boolean;
+  /** The language is found from the audio in a step of its own. */
+  detectsLanguage: boolean;
   audioInputMode: 'file' | 'timeline';
 }
 
@@ -97,6 +101,7 @@ function defaultSettings(): ProgressSettings {
     language: 'auto',
     enableForcedAlignment: false,
     enableDiarize: false,
+    detectsLanguage: false,
     audioInputMode: 'file',
   };
 }

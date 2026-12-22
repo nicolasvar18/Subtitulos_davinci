@@ -6,6 +6,7 @@ import { Divider, IconButton, PillButton, Segmented, Select, Slab, Stepper, Swit
 import { getCaptionStyles, getDensityCharLimits, reformatSubtitles } from "@/api/formatting-api";
 import { getActiveCensorWords } from "@/censor/merge";
 import { toFormattingOptions } from "@/lib/format-options";
+import { customFromStyle, isCustomFormat, orderedStyles, pickCustomFormat } from "@/lib/custom-format";
 import {
   CAPTION_STYLE_IDS,
   CAPTION_STYLE_REFERENCES,
@@ -13,12 +14,15 @@ import {
   type CaptionStyleId,
   type CaptionStyles,
 } from "@/lib/format-presets";
+import { toLanguageOptions } from "@/lib/language-options";
+import { isAutoModel, withImportedModels } from "@/lib/models";
 import { buildSampleTranscript } from "@/lib/sample-transcript";
+import { willTranslate } from "@/lib/translation";
 import { cn } from "@/lib/utils";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { useOptionalSubtitleDocument } from "@/contexts/SubtitleDocumentContext";
-import type { Settings, Subtitle } from "@/types";
+import type { CustomFormat, Settings, Subtitle } from "@/types";
 import { CensorEditor } from "@/components/panes/setup/censor-editor";
 import { TimingEditor } from "@/components/panes/setup/timing-editor";
 import { ExpandableRow, SettingRow } from "@/components/panes/setup/setting-rows";
@@ -55,14 +59,27 @@ const TIMING_ROW = "timing";
 /** Lets other parts of the app bring the user to the Format controls. */
 export const FORMAT_SECTION_ID = "format-section";
 
-/** The language the subtitles come out in, which decides how lines break. */
-function useOutputLanguage(): string {
+/**
+ * The language the subtitles come out in, which decides how lines break. On
+ * Auto it is only a guess from the interface language until speech is heard.
+ */
+function useOutputLanguage(): { language: string; guessed: boolean } {
   const { i18n } = useTranslation();
-  const language = useSettingsStore((s) => s.language);
-  const targetLanguage = useSettingsStore((s) => s.targetLanguage);
-  const translate = useSettingsStore((s) => s.translate);
-  const spoken = language === "auto" ? i18n.language : language;
-  return translate ? targetLanguage : spoken;
+  const settings = useSettingsStore(
+    useShallow((s) => ({
+      language: s.language,
+      languageMode: s.languageMode,
+      allowedLanguages: s.allowedLanguages,
+      targetLanguage: s.targetLanguage,
+      translate: s.translate,
+    })),
+  );
+  const index = useSettingsStore((s) => s.model);
+  const importedModels = useSettingsStore((s) => s.importedModels);
+  const model = withImportedModels(importedModels)[index];
+  if (willTranslate(settings, model)) return { language: settings.targetLanguage, guessed: false };
+  const { lang } = toLanguageOptions(settings, isAutoModel(model));
+  return lang === "auto" ? { language: i18n.language, guessed: true } : { language: lang, guessed: false };
 }
 
 /** Resolved characters per line for the density presets, in the output language. */
@@ -89,12 +106,10 @@ function useDensityLimits(outputLanguage: string): DensityLimits {
 // Enough of a transcript's text for the formatter to tell its script.
 const SCRIPT_SAMPLE_CHARS = 1000;
 
-// An open transcript uses its own language or text; otherwise the output language,
-// which on Auto is only a guess from the interface language until speech is heard.
-function useStyleSource(outputLanguage: string): { lang: string | undefined; text?: string; guessed: boolean } {
+// An open transcript uses its own language or text; otherwise the output language.
+function useStyleSource(output: { language: string; guessed: boolean }): { lang: string | undefined; text?: string; guessed: boolean } {
   const document = useOptionalSubtitleDocument();
   const isReviewing = useWorkspaceStore((s) => s.rightView === "document");
-  const spokenAuto = useSettingsStore((s) => s.language === "auto" && !s.translate);
   const open = Boolean(document && isReviewing && document.currentSubtitleDocumentFilename);
   const subtitles = document?.subtitles;
   const text = React.useMemo(() => {
@@ -108,7 +123,7 @@ function useStyleSource(outputLanguage: string): { lang: string | undefined; tex
   }, [open, subtitles]);
 
   if (open) return { lang: document?.subtitleLanguage, text, guessed: false };
-  return { lang: outputLanguage, guessed: spokenAuto };
+  return { lang: output.language, guessed: output.guessed };
 }
 
 // What each caption style means for the language or transcript, from the formatter.
@@ -214,9 +229,10 @@ function useFormattedSample(text: string, outputLanguage: string): Subtitle[] | 
 
 // The setup pane owns the async preview data so changing pages doesn't reload it.
 export function useFormatPreview() {
-  const outputLanguage = useOutputLanguage();
+  const output = useOutputLanguage();
+  const outputLanguage = output.language;
   const limits = useDensityLimits(outputLanguage);
-  const styleSource = useStyleSource(outputLanguage);
+  const styleSource = useStyleSource(output);
   const styles = useCaptionStyles(styleSource.lang, styleSource.text);
   const sample = useSampleText(outputLanguage);
   const cues = useFormattedSample(sample.text, outputLanguage);
@@ -259,8 +275,13 @@ export function FormatSection({ outputLanguage, limits, styles, stylesGuessed, s
     })),
   );
   const applyFormatStyle = useSettingsStore((s) => s.applyFormatStyle);
+  const editFormat = useSettingsStore((s) => s.editFormat);
+  const applyCustomFormat = useSettingsStore((s) => s.applyCustomFormat);
+  const savedCustom = useSettingsStore((s) => s.customFormat);
+  const layout = useSettingsStore(useShallow(pickCustomFormat));
   const updateSetting = useSettingsStore((s) => s.updateSetting);
-  const customTiming = useSettingsStore((s) => s.customTiming);
+  const { customTiming } = layout;
+  const edit = (patch: Partial<CustomFormat>) => editFormat(patch, styles);
 
   // Keep an unusual saved line count selectable rather than silently changing it.
   const lineCounts = LINE_COUNTS.includes(maxLinesPerSubtitle)
@@ -300,15 +321,10 @@ export function FormatSection({ outputLanguage, limits, styles, stylesGuessed, s
         : t("actionBar.density.charsShort", { count: styleValues.amount })
       : t("actionBar.common.auto");
   const commitCustomLength = (unit: LengthUnit, amount: number) => {
-    updateSetting("customDensityUnit", unit);
-    if (unit === "words") {
-      const words = clampWords(amount);
-      if (words === 1) return updateSetting("textDensity", "single");
-      updateSetting("customMaxWordsPerLine", words);
-    } else {
-      updateSetting("customMaxCharsPerLine", clampChars(amount));
-    }
-    updateSetting("textDensity", "custom");
+    const words = clampWords(amount);
+    if (unit === "chars") edit({ customDensityUnit: unit, textDensity: "custom", customMaxCharsPerLine: clampChars(amount) });
+    else if (words === 1) edit({ customDensityUnit: unit, textDensity: "single" });
+    else edit({ customDensityUnit: unit, textDensity: "custom", customMaxWordsPerLine: words });
   };
   // Each unit keeps its own last value, so switching back and forth loses nothing.
   const savedAmount = (unit: LengthUnit) => (unit === "words" ? customMaxWordsPerLine : customMaxCharsPerLine);
@@ -317,12 +333,17 @@ export function FormatSection({ outputLanguage, limits, styles, stylesGuessed, s
     const unit = styleValues?.customDensityUnit ?? customUnit;
     commitCustomLength(unit, styleValues?.amount ?? savedAmount(unit));
   };
-  // Changing a style's settings by hand makes the format Custom, the dropdown's placeholder.
-  const captionStyle = formatStyle === "custom" ? null : formatStyle;
+  // Changing a style's settings by hand makes the format Custom.
+  const picked = style && !isCustomFormat(layout, styles) ? style : "custom";
   // A style picked while its values load gets its line count once they arrive, unless the user set one since.
   const pendingStyle = React.useRef<{ id: CaptionStyleId; lines: number } | null>(null);
-  const applyCaptionStyle = (id: CaptionStyleId | null) => {
+  const applyCaptionStyle = (id: CaptionStyleId | "custom" | null) => {
     if (!id) return;
+    if (id === "custom") {
+      pendingStyle.current = null;
+      applyCustomFormat(savedCustom ?? customFromStyle(layout, styleValues));
+      return;
+    }
     applyFormatStyle(id, styles?.[id]);
     pendingStyle.current = styles ? null : { id, lines: maxLinesPerSubtitle };
   };
@@ -359,17 +380,19 @@ export function FormatSection({ outputLanguage, limits, styles, stylesGuessed, s
       <SamplePreview
         key={outputLanguage}
         title={
-          <Select<CaptionStyleId>
+          <Select<CaptionStyleId | "custom">
             aria-label={t("format.style.label")}
             size="sm"
-            value={captionStyle}
+            value={picked}
             onValueChange={applyCaptionStyle}
-            placeholder={t("format.style.custom")}
-            options={CAPTION_STYLE_IDS.map((id) => ({
-              value: id,
-              label: t(`format.style.${id}`),
-              description: styleDescription(id),
-            }))}
+            options={[
+              ...orderedStyles(CAPTION_STYLE_IDS).map((id) => ({
+                value: id,
+                label: t(`format.style.${id}`),
+                description: styleDescription(id),
+              })),
+              { value: "custom", label: t("format.style.custom"), description: t("format.style.customDescription") },
+            ]}
           />
         }
         footer={
@@ -379,7 +402,7 @@ export function FormatSection({ outputLanguage, limits, styles, stylesGuessed, s
               aria-label={t("actionBar.format.lineCountTitle")}
               size="sm"
               value={String(maxLinesPerSubtitle)}
-              onValueChange={(value) => updateSetting("maxLinesPerSubtitle", Number(value))}
+              onValueChange={(value) => edit({ maxLinesPerSubtitle: Number(value) })}
               options={lineCounts.map((count) => ({
                 value: String(count),
                 label: t("actionBar.format.linesShort", { count }),
@@ -416,7 +439,7 @@ export function FormatSection({ outputLanguage, limits, styles, stylesGuessed, s
                       label={t("format.lineLimit.clear")}
                       variant="bare"
                       size="sm"
-                      onClick={() => updateSetting("textDensity", "auto")}
+                      onClick={() => edit({ textDensity: "auto" })}
                     >
                       <RotateCcw size={14} aria-hidden="true" />
                     </IconButton>
@@ -500,7 +523,7 @@ export function FormatSection({ outputLanguage, limits, styles, stylesGuessed, s
                   : t("format.style.custom")
             }
           >
-            <TimingEditor styleTiming={styleValues ? styleTiming(styleValues) : null} />
+            <TimingEditor styleTiming={styleValues ? styleTiming(styleValues) : null} onEdit={edit} />
           </ExpandableRow>
         </div>
       </div>

@@ -24,6 +24,13 @@ export interface Track {
     label: string;
 }
 
+/** A rational frame rate, like 24000/1001. */
+export interface FrameRate {
+    num: number;
+    den: number;
+    dropFrame: boolean;
+}
+
 export interface TimelineInfo {
     name: string;
     timelineId: string;
@@ -32,6 +39,16 @@ export interface TimelineInfo {
     projectName: string;
     /** Resolve's unique project id. Empty on hosts that do not report one. */
     projectId?: string;
+    /** Exact rate, like 24000/1001. Only the Resolve script reports the fields below. */
+    frameRate?: FrameRate;
+    startFrame?: number;
+    endFrame?: number;
+    startTimecode?: string;
+    markIn?: number;
+    markOut?: number;
+    subtitleTracks?: number;
+    resolveVersion?: string;
+    isStudio?: boolean;
 }
 
 // Subtitle Interfaces
@@ -66,6 +83,32 @@ export interface SegmentAsr {
     confidence?: number;
     reason: string;
     review?: string[];
+}
+
+/** A language heard in the audio, how sure the detection is, and for how long. */
+export interface DetectedLanguage {
+    language: string;
+    confidence: number;
+    seconds: number;
+}
+
+/** Speech that no engine could write. The app shows it, never fills it in. */
+export interface ReviewSpan {
+    start: number;
+    end: number;
+    reason: string;
+}
+
+/** What a transcription used, stored with its transcript. */
+export interface TranscriptionRunInfo {
+    /** 16 kHz mono WAV of what was transcribed. It is deleted when the session ends. */
+    audioPath?: string;
+    /** Seconds between the start of that audio and the transcript's times. */
+    offset: number;
+    model: string;
+    language: string;
+    languageMode?: "single" | "multi";
+    allowedLanguages?: string[];
 }
 
 /**
@@ -157,6 +200,24 @@ export interface ImportedModel {
 
 // Settings Interface
 export type CensorStyle = "middle" | "whole";
+export type AutoLanguageMode = "single" | "multi" | "list";
+export type InsertMode = "textplus" | "native";
+
+/** The layout and timing behind the Custom preset. */
+export type CustomFormat = Pick<
+    Settings,
+    | "formatStyle"
+    | "textDensity"
+    | "maxLinesPerSubtitle"
+    | "customMaxCharsPerLine"
+    | "customMaxWordsPerLine"
+    | "customDensityUnit"
+    | "customTiming"
+    | "readingSpeed"
+    | "minCueDuration"
+    | "maxCueDuration"
+    | "minCueGap"
+>;
 
 export interface Settings {
     // Mode
@@ -167,17 +228,8 @@ export interface Settings {
     // UI settings
     uiLanguage: SupportedUiLanguage;
     onboardingCompleted: boolean;
-    lastSeenVersion: string;
     showEnglishOnlyModels: boolean;
     subtitlePanelWidth: number;
-
-    // Survey notification settings
-    timesDismissedSurvey: number;
-    lastSurveyDate: string;
-
-    // Milestone tracking
-    transcriptionsCompleted: number;
-    subSlateMilestoneShown: boolean;
 
     // Processing settings
     // Index into the built-in models followed by importedModels. Loading
@@ -186,6 +238,10 @@ export interface Settings {
     importedModels: ImportedModel[];
     importedModelsBase: number;
     language: string,
+    // What the automatic model does while language is "auto": one language for
+    // the whole audio, one per section, or only the allowed ones.
+    languageMode: AutoLanguageMode,
+    allowedLanguages: string[],
     translate: boolean,
     targetLanguage: string,
     enableDiarize: boolean,
@@ -224,12 +280,17 @@ export interface Settings {
     // user's. "custom" (no style) is only in formats stored before styles.
     formatStyle: FormatStyleId | "custom",
     customTiming: boolean,
+    // The user's own preset: saved when they adjust one, and applied again by
+    // picking Custom.
+    customFormat: CustomFormat | null,
     // Caption preview text the user typed, per transcription language.
     sampleTexts: Record<string, string>,
 
     // Adobe integrations
     selectedInputTracksByApp: Record<Integration, string[]>;
-    selectedOutputTrack: string;
+
+    // How captions go into Resolve: a Text+ title each, or one subtitle track.
+    insertMode: InsertMode;
 
     // Caption style: which of the two kinds of caption to send, and which one.
     captionStyle: CaptionStyle;
@@ -283,6 +344,9 @@ export interface TranscriptionOptions {
     offset: number,
     model: string,
     lang: string,
+    // Only the automatic model reads these two.
+    languageMode?: "single" | "multi",
+    allowedLanguages?: string[],
     translate: boolean,
     targetLanguage: string,
     enableDtw: boolean,
@@ -329,6 +393,8 @@ export interface EnsureModelsRequest {
     diarizeBackend: DiarizeBackend,
     // An imported model's file, used in place of a download.
     asrModelPath?: string,
+    // Only after the user agreed to it. Without it, a missing model is an error.
+    allowDownload?: boolean,
 }
 
 /** "sortformer" is the default speaker model; "pyannote" the lighter one. */
@@ -344,7 +410,7 @@ export interface EnsureModelsResponse {
 }
 
 // A caption style the formatter knows; see `src/lib/format-presets.ts`.
-export type FormatStyleId = "youtube" | "social" | "broadcast" | "film";
+export type FormatStyleId = "standard" | "youtube" | "social" | "broadcast" | "film";
 
 // Display timing the formatter schedules subtitles with. Seconds, except reading speed in characters per second (0 = off).
 export interface CueTimingOptions {
@@ -383,4 +449,5 @@ export interface BackendSegment {
         end: number,
         probability?: number,
     }>,
+    asr?: SegmentAsr,
 }

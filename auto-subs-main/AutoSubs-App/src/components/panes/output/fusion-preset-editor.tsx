@@ -11,6 +11,7 @@ import {
 } from "@/api/resolve-api";
 import { usePresets } from "@/contexts/PresetsContext";
 import { useSettingsStore } from "@/stores/settings-store";
+import { errorLine } from "@/lib/explain-error";
 import { storePresetPreview } from "@/lib/caption-previews";
 import type { CaptionPreset } from "@/types";
 
@@ -142,8 +143,8 @@ export function FusionPresetEditor({ preset, onDone }: FusionPresetEditorProps) 
 
             updateSetting("captionStyle", { source: "autosubs", presetId: id });
             onDone();
-        } catch (err: any) {
-            setError(err?.message ?? "Failed to save preset");
+        } catch (err) {
+            setError(errorLine(err, t, t("captions.preset.errors.saveFailed")));
             setPhase("editing");
         }
     }

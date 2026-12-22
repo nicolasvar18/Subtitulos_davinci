@@ -34,6 +34,7 @@
         --accent-foreground: 0 0% 8.6%;
         --destructive: 356.3033 90.5579% 54.3137%;
         --destructive-foreground: 0 0% 100%;
+        --warning: 32 95% 31%;
         --border: 60 3.8% 84.5%;
         --ring: 217.2 91.2% 59.8%;
         --font-sans:
@@ -101,6 +102,7 @@
         --accent-foreground: 0 0% 94.9%;
         --destructive: 356.3033 90.5579% 54.3137%;
         --destructive-foreground: 0 0% 100%;
+        --warning: 38 92% 62%;
         --border: 240 3.3% 17.8%;
         --ring: 217.2 91.2% 59.8%;
         --font-sans:

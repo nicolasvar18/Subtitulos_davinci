@@ -1,10 +1,11 @@
-import { ArrowUpDown, Check, Download, ExternalLink, FileDown, Lightbulb, ListFilter, Pencil, Search, Trash2, Zap } from "lucide-react"
+import { ArrowUpDown, Check, Download, ExternalLink, FileDown, FolderInput, Lightbulb, ListFilter, Pencil, Search, Trash2, X, Zap } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { IconButton, Input, Label, PillButton, Readout, Slab, TickMeter, Progress, Menu, MenuContent, MenuItem, MenuRadioGroup, MenuRadioItem, MenuTrigger, Tooltip } from "@/components/kit"
 import { Model } from "@/types"
 import { compareModels, modelLabel, modelSupportsLanguage, type ModelSort } from "@/lib/models"
 import { fileNameOf, resolveImportedModelName } from "@/lib/imported-models"
 import { ImportModelDialog, pickWhisperModelFile, type PendingImport } from "@/components/dialogs/import-model-dialog"
+import { FolderImportProgress } from "@/components/shared/folder-import-progress"
 import { cn } from "@/lib/utils"
 import { useSettingsStore } from "@/stores/settings-store"
 import * as React from "react"
@@ -34,8 +35,15 @@ interface ModelListProps {
   onDeleteModel: (model: Model) => void
   /** Forget an imported model; its file stays where it is. */
   onRemoveImported: (model: Model) => void
+  /** Stops the download. What arrived is kept for the next try. */
+  onCancelDownload: () => void
   downloadingModel: string | null
   downloadProgress: number
+  /** Install models from a folder, for computers without internet. */
+  onImportFolder: () => void
+  onCancelImport: () => void
+  /** Percent of a folder import, or null while there is none. */
+  importProgress: number | null
 }
 
 export function ModelList({
@@ -50,8 +58,12 @@ export function ModelList({
   onDownloadModel,
   onDeleteModel,
   onRemoveImported,
+  onCancelDownload,
   downloadingModel,
   downloadProgress,
+  onImportFolder,
+  onCancelImport,
+  importProgress,
 }: ModelListProps) {
   const { t } = useTranslation()
   const [searchQuery, setSearchQuery] = React.useState("")
@@ -267,11 +279,22 @@ export function ModelList({
         )}
         <span className="grid w-20 shrink-0 items-center justify-items-end">
           {isDownloading ? (
-            <span className="flex w-full flex-col gap-1">
-              <Progress value={downloadProgress} aria-label={downloadLabel} />
-              <span className="text-right font-mono text-[11px] text-muted-foreground">
-                {t("modelStatus.downloadProgress", { progress: downloadProgress })}
+            <span className="flex w-full items-center gap-1.5">
+              <span className="flex min-w-0 flex-1 flex-col gap-1">
+                <Progress value={downloadProgress} aria-label={downloadLabel} />
+                <span className="text-right font-mono text-[11px] text-muted-foreground">
+                  {t("modelStatus.downloadProgress", { progress: downloadProgress })}
+                </span>
               </span>
+              <IconButton
+                label={t("models.manage.cancelDownload")}
+                variant="bare"
+                size="xs"
+                className="relative z-[2] shrink-0"
+                onClick={onCancelDownload}
+              >
+                <X size={13} aria-hidden="true" />
+              </IconButton>
             </span>
           ) : have && (!isSelected || activeFilter === "device") ? (
             <CachedModelActions
@@ -395,15 +418,29 @@ export function ModelList({
               ))}
             </MenuContent>
           </Menu>
-          <IconButton
-            label={t("models.imported.importButton")}
-            variant="bare"
-            size="sm"
-            onClick={() => void handleImportClick()}
-          >
-            <FileDown size={13} aria-hidden="true" />
-          </IconButton>
+          <Menu>
+            <MenuTrigger render={<IconButton
+                label={t("models.imported.confirm")}
+                variant="bare"
+                size="sm"
+              >
+                <FileDown size={13} aria-hidden="true" />
+              </IconButton>} />
+            <MenuContent align="end">
+              <MenuItem onSelect={() => void handleImportClick()}>
+                <FileDown size={14} aria-hidden="true" />
+                {t("models.imported.importButton")}
+              </MenuItem>
+              <MenuItem disabled={importProgress !== null} onSelect={onImportFolder}>
+                <FolderInput size={14} aria-hidden="true" />
+                {t("models.folder.import")}
+              </MenuItem>
+            </MenuContent>
+          </Menu>
         </div>
+        {importProgress !== null && (
+          <FolderImportProgress percent={importProgress} onCancel={onCancelImport} className="mx-3 mt-2" />
+        )}
         <div ref={listRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1.5 py-1.5">
           {filteredImported.length > 0 && (
             <>

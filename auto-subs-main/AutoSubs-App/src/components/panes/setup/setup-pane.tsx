@@ -3,11 +3,9 @@ import { FileAudio, Files, RotateCcw, Undo2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useLiveReformat } from "@/hooks/use-live-reformat";
 import { PaneHeader } from "@/components/shared/pane-header";
-import { TitlebarUpdateStatus } from "@/components/panes/setup/update-status";
 import { FormatSection, useFormatPreview } from "@/components/panes/setup/format-section";
 import { useModels } from "@/contexts/ModelsContext";
 import { useTranscriptionRun } from "@/contexts/TranscriptionRunContext";
-import { languages } from "@/lib/languages";
 import { modelLabel } from "@/lib/models";
 import { cn } from "@/lib/utils";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -20,6 +18,7 @@ import type { ModelFilter } from "@/components/panes/setup/model-list";
 import { useOutputPanelStore } from "@/stores/output-panel-store";
 import { useBatchStore } from "@/stores/batch-store";
 import { useBatchReformat } from "@/hooks/use-batch-reformat";
+import { useLanguageSummary } from "@/hooks/use-language-summary";
 import { BatchSpeakersSection } from "@/components/panes/setup/batch-speakers-section";
 import { readSubtitleDocument } from "@/lib/file-utils";
 import { ProcessingStepsList } from "@/components/panes/setup/processing-steps-list";
@@ -147,7 +146,6 @@ export function SetupPane() {
       <PaneHeader
         side="left"
         region="setup-header"
-        title={<TitlebarUpdateStatus />}
         actions={<SettingsActions />}
         scrolled={scrolled}
       />
@@ -304,15 +302,10 @@ function TranscriptionSummary() {
   const { t } = useTranslation();
   const { modelsState } = useModels();
   const model = useSettingsStore((s) => s.model);
-  const language = useSettingsStore((s) => s.language);
   const showSource = useWorkspaceStore((s) => s.showSource);
-
-  const languageLabel =
-    language === "auto"
-      ? t("actionBar.common.auto")
-      : languages.find((l) => l.value === language)?.label ?? language;
+  const { source } = useLanguageSummary();
   const selectedModel = modelsState[model];
-  const parts = [languageLabel, selectedModel ? modelLabel(selectedModel, t) : null].filter(Boolean);
+  const parts = [source, selectedModel ? modelLabel(selectedModel, t) : null].filter(Boolean);
 
   return (
     <section className="flex shrink-0 flex-col gap-2">

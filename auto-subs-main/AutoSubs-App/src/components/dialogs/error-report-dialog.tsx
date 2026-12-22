@@ -1,13 +1,16 @@
 import * as React from "react"
 import { invoke } from "@tauri-apps/api/core"
+import { getVersion } from "@tauri-apps/api/app"
 import { writeText } from "@tauri-apps/plugin-clipboard-manager"
-import { openUrl } from "@tauri-apps/plugin-opener"
-import { platform } from "@tauri-apps/plugin-os"
-import { getVersion as getAppVersion } from "@tauri-apps/api/app"
-import { AlertCircle, ExternalLink, Terminal } from "lucide-react"
+import { arch, platform, version } from "@tauri-apps/plugin-os"
+import { AlertCircle, Check, Copy, FolderOpen } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
-import { PillButton, AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, DialogActions, DialogHeader, AlertDialogTitle } from "@/components/kit"
+import { PillButton, AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, DialogActions, DialogHeader, AlertDialogTitle } from "@/components/kit"
+import { buildDiagnostic } from "@/lib/diagnostic"
+import { withImportedModels } from "@/lib/models"
+import { useConnectionStore } from "@/stores/connection-store"
+import { useSettingsStore } from "@/stores/settings-store"
 
 interface ErrorReportDialogProps {
   open: boolean
@@ -15,34 +18,44 @@ interface ErrorReportDialogProps {
   title: string
   message: string
   detail?: string
+  code?: string | null
   reportable?: boolean
 }
 
-const GITHUB_ISSUE_BASE = "https://github.com/tmoroney/auto-subs/issues/new"
+function resolveFact(): string | undefined {
+  const { resolve, resolveVersion, isStudio } = useConnectionStore.getState()
+  const edition = isStudio === null ? "" : isStudio ? "Studio" : "Free"
+  return [resolveVersion, edition, `(${resolve})`].filter(Boolean).join(" ")
+}
 
-/**
- * Map Tauri's platform() name to the `os` dropdown values defined in
- * `.github/ISSUE_TEMPLATE/bug_report.yml`.
- */
-function mapOsForIssue(p: string | undefined): string {
-  switch (p) {
-    case "macos":
-      return "macOS"
-    case "windows":
-      return "Windows"
-    case "linux":
-      return "Linux"
-    default:
-      return ""
-  }
+function selectedModelId(): string | undefined {
+  const { importedModels, model } = useSettingsStore.getState()
+  const selected = withImportedModels(importedModels)[model]
+  // The name of an imported model is the user's own.
+  return selected?.importedPath ? "imported" : selected?.value
+}
+
+/** Everything that helps to find a problem, without file paths. */
+async function collectDiagnostic(error: { title: string; message: string; detail?: string; code?: string | null }) {
+  const [appVersion, logs] = await Promise.all([
+    getVersion().catch(() => undefined),
+    invoke<string>("get_backend_logs").catch((reason) => `Could not read the log: ${reason}`),
+  ])
+  return buildDiagnostic({
+    ...error,
+    appVersion,
+    os: `${platform()} ${version()} ${arch()}`,
+    resolve: resolveFact(),
+    model: selectedModelId(),
+    logs,
+    time: new Date().toISOString(),
+  })
 }
 
 /**
- * Simplified error dialog shown when an operation fails.
- * Provides two options:
- *  - Close the dialog
- *  - Copy logs to clipboard and open a pre-filled GitHub issue
- * Non-reportable errors (user-fixable input problems) show only Close.
+ * Says what happened and what to do about it. The technical text is folded
+ * away, and the diagnostic is copied for the user to paste where they ask for
+ * help: nothing is sent anywhere.
  */
 export function ErrorReportDialog({
   open,
@@ -50,128 +63,87 @@ export function ErrorReportDialog({
   title,
   message,
   detail,
+  code,
   reportable = true,
 }: ErrorReportDialogProps) {
   const { t } = useTranslation()
-  const [appVersion, setAppVersion] = React.useState<string>("")
-  const [osName, setOsName] = React.useState<string>("")
-  const [copied, setCopied] = React.useState(false)
+  const [copied, setCopied] = React.useState<"no" | "yes" | "failed">("no")
+  const [logsFailed, setLogsFailed] = React.useState(false)
   const [prevOpen, setPrevOpen] = React.useState(open)
   if (open !== prevOpen) {
     setPrevOpen(open)
-    if (!open) setCopied(false)
+    if (open) {
+      setCopied("no")
+      setLogsFailed(false)
+    }
   }
 
-  // Load diagnostics lazily the first time the dialog opens
-  const loadedRef = React.useRef(false)
-  React.useEffect(() => {
-    if (!open || loadedRef.current) return
-    loadedRef.current = true
-    let cancelled = false
-      ; (async () => {
-        try {
-          const [version, plat] = await Promise.all([
-            getAppVersion().catch(() => ""),
-            Promise.resolve(platform()).catch(() => "" as string),
-          ])
-          if (cancelled) return
-          setAppVersion(version || "")
-          setOsName(mapOsForIssue(plat))
-        } catch (err) {
-          console.warn("[ErrorReportDialog] failed to load diagnostics:", err)
-        }
-      })()
-    return () => {
-      cancelled = true
-    }
-  }, [open])
-
-  const handleCopyAndReport = React.useCallback(async (e: React.MouseEvent) => {
-    e.preventDefault()
-
+  const copyDiagnostic = async () => {
     try {
-      // Get log contents from the backend (avoids permission issues)
-      const logContents = await invoke<string>("get_backend_logs")
-
-      // Copy logs to clipboard
-      await writeText(logContents)
-      setCopied(true)
-
-      // Build GitHub issue URL with pre-filled fields
-      const params = new URLSearchParams()
-      params.set("template", "bug_report.yml")
-      params.set("title", `[Bug]: ${message || title}`.slice(0, 200))
-
-      const descriptionParts: string[] = []
-      if (message) descriptionParts.push(message)
-      if (detail && detail !== message) {
-        descriptionParts.push("", "Details:", "```", detail, "```")
-      }
-      if (descriptionParts.length > 0) {
-        params.set("description", descriptionParts.join("\n"))
-      }
-
-      if (osName) params.set("os", osName)
-      if (appVersion) params.set("autosubs-version", appVersion)
-
-      const issueUrl = `${GITHUB_ISSUE_BASE}?${params.toString()}`
-
-      // Open the issue
-      await openUrl(issueUrl)
-    } catch (err) {
-      console.error("[ErrorReportDialog] copy and report failed:", err)
+      await writeText(await collectDiagnostic({ title, message, detail, code }))
+      setCopied("yes")
+    } catch (error) {
+      console.error("Copying the diagnostic failed:", error)
+      setCopied("failed")
     }
-  }, [title, message, detail, osName, appVersion])
+  }
 
-  const handleOpenLogsFolder = React.useCallback(async () => {
+  const openLogs = async () => {
     try {
       await invoke("open_log_dir")
-    } catch (err) {
-      console.error("[ErrorReportDialog] failed to open logs folder:", err)
+    } catch (error) {
+      console.error("Opening the logs folder failed:", error)
+      setLogsFailed(true)
     }
-  }, [])
+  }
+
+  const status = logsFailed
+    ? t("errorDialog.logsFailed")
+    : copied === "yes"
+      ? t("errorDialog.copiedHint")
+      : copied === "failed"
+        ? t("errorDialog.copyFailed")
+        : ""
 
   return (
     <AlertDialog open={open} onOpenChange={(o) => !o && onClose()}>
       <AlertDialogContent className="error-report-dialog">
         <DialogHeader>
           <AlertDialogTitle className="flex items-center gap-2">
-            <AlertCircle className="size-6 text-red-500" />
+            <AlertCircle className="size-6 shrink-0 text-red-500" aria-hidden="true" />
             {title}
           </AlertDialogTitle>
           <AlertDialogDescription className="error-report-dialog__message">
-            <code>{message}</code>
+            {message}
+            {reportable && !code && <span>{t("errorDialog.unknownHint")}</span>}
           </AlertDialogDescription>
         </DialogHeader>
 
-        <DialogActions className="pt-3">
-          {reportable ? (
+        {detail && (
+          <details className="error-report-dialog__details">
+            <summary>{t("errorDialog.details")}</summary>
+            <code tabIndex={0}>{detail}</code>
+          </details>
+        )}
+
+        {reportable && (
+          <p role="status" className="min-h-4 text-xs text-muted-foreground">{status}</p>
+        )}
+
+        <DialogActions>
+          {reportable && (
             <>
-              <PillButton
-                variant="outline"
-                onClick={handleOpenLogsFolder}
-              >
-                <Terminal className="size-4" />
-                logs/
+              <PillButton variant="outline" onClick={() => void openLogs()} className="me-auto">
+                <FolderOpen className="size-4" aria-hidden="true" />
+                {t("errorDialog.openLogs")}
               </PillButton>
-              <div className="flex-1" />
-              <AlertDialogCancel>{t("common.close", "Close")}</AlertDialogCancel>
-              <AlertDialogAction
-                onClick={handleCopyAndReport}
-              >
-                {copied ? (
-                  t("errorDialog.copied", "Copied to Clipboard!")
-                ) : (
-                  <>
-                    <ExternalLink className="size-4" />
-                    {t("errorDialog.copyLogsAndReport", "Copy Logs & Report")}
-                  </>
-                )}
-              </AlertDialogAction>
+              <PillButton variant="outline" onClick={() => void copyDiagnostic()}>
+                {copied === "yes" ? <Check className="size-4" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
+                {copied === "yes" ? t("errorDialog.copied") : t("errorDialog.copyDiagnostic")}
+              </PillButton>
             </>
-          ) : (
-            <AlertDialogAction>{t("common.close", "Close")}</AlertDialogAction>
           )}
+          <AlertDialogAction>{t("common.close")}</AlertDialogAction>
         </DialogActions>
       </AlertDialogContent>
     </AlertDialog>

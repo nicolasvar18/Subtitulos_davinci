@@ -1,8 +1,11 @@
 import React, { createContext, useContext, useState, useRef, useEffect, useCallback } from 'react';
 import { toast } from "@ui-sdk/react/toast";
 import { Template, TimelineInfo } from '@/types';
-import { getTimelineInfo, getTemplates, cancelExport, addSubtitlesToTimeline, ResolveApiError } from '@/api/resolve-api';
+import { getTimelineInfo, getTemplates, cancelExport, ResolveApiError } from '@/api/resolve-api';
+import { insertTextPlus, type InsertReport } from '@/api/insert-api';
 import i18n from '@/i18n';
+import { errorCodeOf, isNothingOpen, isOffline } from '@/lib/error-codes';
+import { useConnectionStore } from '@/stores/connection-store';
 import { useIntegration } from '@/contexts/IntegrationContext';
 import { useSettingsStore } from '@/stores/settings-store';
 import { validateExportedAudioFile } from '@/lib/file-utils';
@@ -12,14 +15,14 @@ interface ResolveContextType {
   templates: Template[];
   templatesLoading: boolean;
   templatesLoaded: boolean;
-  markIn: number;
   isExporting: boolean;
   exportProgress: number;
   cancelRequestedRef: React.MutableRefObject<boolean>;
   refresh: () => Promise<void>;
   /** Loads the project's Fusion title templates; `force` bypasses the cache. */
   refreshTemplates: (options?: { force?: boolean }) => Promise<Template[]>;
-  pushToTimeline: (filename?: string, selectedTemplate?: string, selectedOutputTrack?: string, presetSettings?: Record<string, unknown>) => Promise<void>;
+  /** Add one Text+ title per caption on a new video track. */
+  pushToTimeline: (filename: string, selectedTemplate: string, presetSettings?: Record<string, unknown>) => Promise<InsertReport>;
   getSourceAudio: (audioInputMode: "file" | "timeline", fileInput: string | null, inputTracks: string[]) => Promise<{ path: string, offset: number } | null>;
   setIsExporting: (isExporting: boolean) => void;
   setExportProgress: (progress: number) => void;
@@ -61,32 +64,37 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
   const [templatesLoading, setTemplatesLoading] = useState(false);
   /** Project the cached `templates` were read from, or null when unloaded. */
   const [templatesKey, setTemplatesKey] = useState<string | null>(null);
-  const [markIn] = useState(0);
-  
+
   // Export state
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [exportProgress, setExportProgress] = useState<number>(0);
   const cancelRequestedRef = useRef<boolean>(false);
 
+  const setConnection = useConnectionStore((s) => s.setResolve);
+
+  const showTimeline = useCallback((info: TimelineInfo) => {
+    setTimelineInfo(info);
+    setConnection("connected", { version: info.resolveVersion, isStudio: info.isStudio });
+  }, [setConnection]);
+  const showNoTimeline = useCallback((connection: "offline" | "nothing_open", error?: unknown) => {
+    setTimelineInfo(EMPTY_TIMELINE_INFO);
+    // Resolve being closed or its script not running is what the connect card
+    // explains anyway. Anything else is worth naming.
+    setConnection(connection, { problem: error && !isOffline(error) ? errorCodeOf(error) : null });
+  }, [setConnection]);
+
   const refresh = useCallback(async () => {
     try {
-      const newTimelineInfo = await getTimelineInfo();
-      setTimelineInfo(newTimelineInfo);
+      showTimeline(await getTimelineInfo());
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      // Resolve offline — fail silently during background polling. Matches both
-      // raw reqwest strings and the friendly message from resolve_bridge.
-      if (
-        errorMessage.includes('Connection refused') ||
-        errorMessage.includes('tcp connect error') ||
-        errorMessage.includes('DaVinci Resolve is not running') ||
-        errorMessage.includes('AutoSubs bridge is unavailable')
-      ) {
-        return;
-      }
-      throw error;
+      if (isNothingOpen(error)) showNoTimeline("nothing_open");
+      // While connected, one missed answer can be Resolve being busy; the
+      // poll below decides when it is gone.
+      else if (isOffline(error)) {
+        if (useConnectionStore.getState().resolve !== "connected") showNoTimeline("offline");
+      } else throw error;
     }
-  }, []);
+  }, [showTimeline, showNoTimeline]);
 
   const currentTemplatesKey = templatesCacheKey(timelineInfo);
   const templatesLoaded = templatesKey !== null && templatesKey === currentTemplatesKey;
@@ -127,6 +135,7 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
       setTemplatesKey(null);
       return;
     }
+    setConnection("checking");
 
     let inFlight = false;
     let pollTimer: number | null = null;
@@ -157,25 +166,18 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
         const info = await getTimelineInfo();
         if (!cancelled) {
           offlineStrikes = 0;
-          setTimelineInfo(info);
+          showTimeline(info);
         }
       } catch (error) {
         if (cancelled) return;
-        const errorMessage = error instanceof Error ? error.message : String(error);
-        if (errorMessage.includes('No timeline detected')) {
+        if (isNothingOpen(error)) {
           // The bridge answered; Resolve just has no timeline open.
           offlineStrikes = 0;
-          setTimelineInfo(EMPTY_TIMELINE_INFO);
-        } else if (
-          errorMessage.includes('DaVinci Resolve is not running') ||
-          errorMessage.includes('AutoSubs bridge is unavailable') ||
-          errorMessage.includes('Connection refused') ||
-          errorMessage.includes('tcp connect error')
-        ) {
+          showNoTimeline("nothing_open");
+        } else {
+          if (!isOffline(error)) console.error("Reading the timeline failed:", error);
           offlineStrikes++;
-          if (!connectedRef.current || offlineStrikes >= 2) {
-            setTimelineInfo(EMPTY_TIMELINE_INFO);
-          }
+          if (!connectedRef.current || offlineStrikes >= 2) showNoTimeline("offline", error);
         }
       } finally {
         inFlight = false;
@@ -203,57 +205,28 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
       startupTimers.forEach((timer) => window.clearTimeout(timer));
       if (pollTimer !== null) window.clearTimeout(pollTimer);
     };
-  }, [selectedIntegration]);
+  }, [selectedIntegration, setConnection, showNoTimeline, showTimeline]);
 
   async function pushToTimeline(
-    filename?: string,
-    selectedTemplate?: string,
-    selectedOutputTrack?: string,
+    filename: string,
+    selectedTemplate: string,
     presetSettings?: Record<string, unknown>,
-  ) {
-    // If parameters are not provided, use defaults
-    const finalFilename = filename || '';
-    const finalTemplate = selectedTemplate || 'Subtitle';
-    const finalTrack = selectedOutputTrack || '1';
-
-    const response = await addSubtitlesToTimeline(finalFilename, finalTemplate, finalTrack, null, presetSettings);
-
-    // Surface a language-aware font swap (done server-side in the Lua macro
-    // server) so the user knows why their caption font changed.
-    const rawResult = response && typeof response === 'object' ? response.result : undefined;
-    const result = rawResult && typeof rawResult === 'object' ? rawResult : undefined;
-    const fontSwap = result?.fontSwap;
-    // Placement stats come back as structured fields so the toast can be
-    // localized; `detail` stays a raw technical message.
-    const failed = result?.failed ?? 0;
-    const total = result?.total ?? 0;
-    if (failed > 0 && total > 0) {
-      // Bounds-skips and blocked clips can co-occur; explain every cause.
-      const hints = [
-        result?.skipped ? i18n.t("captions.send.skippedHint") : null,
-        result?.noFusionComp ? i18n.t("captions.send.blockedHint") : null,
-      ]
-        .filter((h): h is string => h != null)
-        .join(" ");
-      const hint = hints !== "" ? hints : result?.detail;
-      toast.warning(
-        i18n.t("captions.send.placedPartial", { placed: total - failed, total }),
-        { description: hint },
-      );
+  ): Promise<InsertReport> {
+    const report = await insertTextPlus(filename, selectedTemplate, presetSettings);
+    // The script picks another font when the caption's own can't draw the
+    // language, so say why the captions look different.
+    const { fontSwap } = report;
+    if (fontSwap?.to) {
+      toast.info(i18n.t("captions.font.swapped.title", { font: fontSwap.to }), {
+        description: i18n.t("captions.font.swapped.message"),
+      });
+    } else if (fontSwap?.missing) {
+      toast.warning(i18n.t("captions.font.missing.title"), {
+        description: i18n.t("captions.font.missing.message", { script: fontSwap.script }),
+        duration: Infinity,
+      });
     }
-    if (fontSwap) {
-      if (fontSwap.to) {
-        toast.info(
-          `Using '${fontSwap.to}' for ${fontSwap.language} captions`,
-          { description: `The default caption font doesn't support this language. Change the Font in your preset to override.` },
-        );
-      } else if (fontSwap.missing) {
-        toast.warning(
-          `No installed font found for ${fontSwap.language} captions`,
-          { description: `Install a font that supports ${fontSwap.script} (e.g. a Noto ${fontSwap.script} family) to render captions correctly.` },
-        );
-      }
-    }
+    return report;
   }
 
   // Function to get source audio based on current mode
@@ -342,6 +315,7 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
               progressResult.message || "Export failed",
               progressResult.detail,
               "GetExportProgress",
+              progressResult.code,
             );
           }
 
@@ -389,7 +363,6 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
       templates,
       templatesLoading,
       templatesLoaded,
-      markIn,
       isExporting,
       exportProgress,
       cancelRequestedRef,

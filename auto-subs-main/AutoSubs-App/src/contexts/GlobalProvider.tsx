@@ -1,6 +1,7 @@
 import React from 'react';
 import { SettingsProvider } from './SettingsContext';
 import { ModelsProvider } from './ModelsContext';
+import { ModelDownloadProvider } from './ModelDownloadContext';
 import { ResolveProvider } from './ResolveContext';
 import { SubtitleDocumentProvider } from './SubtitleDocumentContext';
 import { ProgressProvider } from './ProgressContext';
@@ -25,7 +26,8 @@ interface EditorWorkspaceProvidersProps {
  * Root provider nesting order (from outermost to innermost):
  * 1. SettingsProvider - Core settings and persistence (leaf context)
  * 2. ModelsProvider - Model management (depends on settings)
- * 3. IntegrationProvider - Active host app selection
+ * 3. ModelDownloadProvider - Asks before a run downloads models
+ * 4. IntegrationProvider - Active host app selection
  * 
  * Editor-specific providers are mounted by EditorWorkspaceProviders, closer to
  * the UI that actually needs host app state, subtitle document state, and progress.
@@ -38,9 +40,11 @@ export function GlobalProvider({ children }: GlobalProviderProps) {
     <ErrorDialogProvider>
       <SettingsProvider>
         <ModelsProvider>
-          <IntegrationProvider>
-            {children}
-          </IntegrationProvider>
+          <ModelDownloadProvider>
+            <IntegrationProvider>
+              {children}
+            </IntegrationProvider>
+          </ModelDownloadProvider>
         </ModelsProvider>
       </SettingsProvider>
     </ErrorDialogProvider>

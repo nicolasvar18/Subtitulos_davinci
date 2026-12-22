@@ -1,17 +1,7 @@
 import * as React from "react";
-import {
-  FileUp,
-  History,
-  MoreHorizontal,
-  Plus,
-  Repeat2,
-  X,
-  Search,
-  CornerDownRight,
-} from "lucide-react";
+import { FileUp, History, MoreHorizontal, Plus } from "lucide-react";
 import {
   IconButton,
-  Input,
   Menu,
   MenuContent,
   MenuItem,
@@ -19,7 +9,11 @@ import {
   PillButton,
   Tooltip,
 } from "@/components/kit";
-import { SubtitleList } from "@/components/panes/subtitles/subtitle-list";
+import { RetranscribeDialog } from "@/components/dialogs/retranscribe-dialog";
+import { ReviewBar, RunWarnings } from "@/components/panes/subtitles/review-bar";
+import { SubtitleList, type SubtitleListHandle } from "@/components/panes/subtitles/subtitle-list";
+import type { TranscribeAgainTarget } from "@/components/panes/subtitles/subtitle-row";
+import { SubtitleSearch } from "@/components/panes/subtitles/subtitle-search";
 import { type ExportFormat } from "@/components/shared/export-popover";
 import { OutputPane } from "@/components/panes/output/output-pane";
 import { SpeakerFilterBar } from "@/components/panes/subtitles/speaker-filter-bar";
@@ -32,13 +26,17 @@ import { useSettingsStore } from "@/stores/settings-store";
 import { useOutputPanelStore } from "@/stores/output-panel-store";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { useAudioPreview } from "@/contexts/AudioPreviewContext";
-import { useErrorDialog } from "@/contexts/ErrorDialogContext";
-import { describeError } from "@/lib/transcription";
-import { ResolveApiError } from "@/api/resolve-api";
 import { useTranslation } from "react-i18next";
 import { PaneHeader } from "@/components/shared/pane-header";
+import { cn } from "@/lib/utils";
 import { useTranscriptionRun } from "@/contexts/TranscriptionRunContext";
+import { useCaptionEdits } from "@/hooks/use-caption-edits";
+import { useCaptionPlayer } from "@/hooks/use-caption-player";
+import { nextFlagged } from "@/lib/asr-review";
+import { filterCaptions } from "@/lib/caption-filter";
 import { type SubtitleDocumentListItem } from "@/lib/file-utils";
+import type { TextSearchOptions } from "@/lib/text-search";
+import { toast } from "@ui-sdk/react/toast";
 
 interface SubtitlesPaneProps {
   /**
@@ -52,280 +50,6 @@ interface SubtitlesPaneProps {
   onTranscriptDocumentsRefresh: () => Promise<void>;
 }
 
-interface SearchActionButtonProps {
-  button: React.ReactElement;
-  tooltip: string;
-}
-
-function SearchActionButton({ button, tooltip }: SearchActionButtonProps) {
-  return (
-    <Tooltip label={tooltip} side="bottom">
-      {button}
-    </Tooltip>
-  );
-}
-
-interface SearchSectionProps {
-  headerClassName: string;
-  t: (key: string, options?: Record<string, unknown>) => string;
-  searchQuery: string;
-  replaceValue: string;
-  searchCaseSensitive: boolean;
-  searchWholeWord: boolean;
-  showReplace: boolean;
-  canReplace: boolean;
-  searchInputRef: React.RefObject<HTMLInputElement | null>;
-  onSearchQueryChange: (value: string) => void;
-  onReplaceValueChange: (value: string) => void;
-  onToggleCaseSensitive: () => void;
-  onToggleWholeWord: () => void;
-  onToggleReplace: () => void;
-  onReplaceAll: () => void;
-  searchPlaceholder: string;
-  searchAriaLabel: string;
-  /** Subtitles matching the query, shown in the field while searching. */
-  matchCount: number;
-}
-
-function SearchSection({
-  headerClassName,
-  t,
-  searchQuery,
-  replaceValue,
-  searchCaseSensitive,
-  searchWholeWord,
-  showReplace,
-  canReplace,
-  searchInputRef,
-  onSearchQueryChange,
-  onReplaceValueChange,
-  onToggleCaseSensitive,
-  onToggleWholeWord,
-  onToggleReplace,
-  onReplaceAll,
-  searchPlaceholder,
-  searchAriaLabel,
-  matchCount,
-}: SearchSectionProps) {
-  const showClearButton = Boolean(searchQuery);
-  const showQueryModifiers =
-    Boolean(searchQuery.trim()) || searchCaseSensitive || searchWholeWord;
-
-  const clearButton = showClearButton ? (
-    <SearchActionButton
-      button={
-        <IconButton
-          size="sm"
-          type="button"
-          variant="bare"
-          label={t("subtitles.search.clear")}
-          tooltip={false}
-          className="text-muted-foreground hover:text-foreground"
-          onClick={() => onSearchQueryChange("")}
-        >
-          <X className="size-4" />
-        </IconButton>
-      }
-      tooltip={t("subtitles.search.clear")}
-    />
-  ) : null;
-
-  const replaceToggleButton = (
-    <SearchActionButton
-      button={
-        <IconButton
-          size="sm"
-          type="button"
-          variant={showReplace ? "action" : "bare"}
-          label={t("subtitles.search.replaceAll")}
-          tooltip={false}
-          aria-expanded={showReplace}
-          onClick={onToggleReplace}
-        >
-          <Repeat2 className="size-4" />
-        </IconButton>
-      }
-      tooltip={t("subtitles.search.replaceAll")}
-    />
-  );
-
-  const searchOptions = (
-    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1">
-      {searchQuery.trim() ? (
-        <span
-          className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground"
-          aria-live="polite"
-        >
-          {t("subtitles.status.matches", { count: matchCount })}
-        </span>
-      ) : null}
-      <div className="ml-auto flex items-center gap-1">
-        <SearchActionButton
-          button={
-            <IconButton
-              size="sm"
-              type="button"
-              variant={searchCaseSensitive ? "action" : "bare"}
-              label={t("subtitles.search.caseMatch")}
-              tooltip={false}
-              aria-pressed={searchCaseSensitive}
-              className="text-xs"
-              onClick={onToggleCaseSensitive}
-            >
-              Aa
-            </IconButton>
-          }
-          tooltip={t("subtitles.search.caseMatch")}
-        />
-        <SearchActionButton
-          button={
-            <IconButton
-              size="sm"
-              type="button"
-              variant={searchWholeWord ? "action" : "bare"}
-              label={t("subtitles.search.wholeWord")}
-              tooltip={false}
-              aria-pressed={searchWholeWord}
-              className="text-xs"
-              onClick={onToggleWholeWord}
-            >
-              W
-            </IconButton>
-          }
-          tooltip={t("subtitles.search.wholeWord")}
-        />
-      </div>
-    </div>
-  );
-
-  const replaceSection = (
-    <Input
-      size="lg"
-      start={<CornerDownRight className="size-4" />}
-      end={
-        <PillButton
-          variant="ink"
-          disabled={!canReplace}
-          onClick={onReplaceAll}
-          className="px-4"
-        >
-          {t("subtitles.search.replaceAll")}
-        </PillButton>
-      }
-      placeholder={t("subtitles.search.replaceWithPlaceholder")}
-      aria-label={t("subtitles.search.replaceWithPlaceholder")}
-      value={replaceValue}
-      onChange={(e) => onReplaceValueChange(e.target.value)}
-    />
-  );
-
-  return (
-    <div data-region="subtitles-search" className={headerClassName}>
-      <div className="flex flex-col gap-1.5">
-        <Input
-          ref={searchInputRef}
-          size="lg"
-          start={<Search className="size-4" />}
-          end={
-            <>
-              {clearButton}
-              {replaceToggleButton}
-            </>
-          }
-          placeholder={searchPlaceholder}
-          value={searchQuery}
-          onChange={(e) => onSearchQueryChange(e.target.value)}
-          aria-label={searchAriaLabel}
-        />
-        {showQueryModifiers && searchOptions}
-        {showReplace && replaceSection}
-      </div>
-    </div>
-  );
-}
-
-interface SubtitleContentProps {
-  subtitlesLength: number;
-  /** A transcript is open, so an empty list means the run found no speech. */
-  hasDocument: boolean;
-  searchQuery: string;
-  searchCaseSensitive: boolean;
-  searchWholeWord: boolean;
-  selectedIndex: number | null;
-  onSelectedIndexChange: (index: number | null) => void;
-  onJumpToTime: (seconds: number) => Promise<void>;
-  onMatchCountChange: (count: number) => void;
-  t: (key: string) => string;
-  transcriptDocuments: SubtitleDocumentListItem[];
-  isLoadingTranscriptDocuments: boolean;
-  onTranscriptDocumentsRefresh: () => Promise<void>;
-}
-
-function SubtitleContent({
-  subtitlesLength,
-  hasDocument,
-  searchQuery,
-  searchCaseSensitive,
-  searchWholeWord,
-  selectedIndex,
-  onSelectedIndexChange,
-  onJumpToTime,
-  onMatchCountChange,
-  t,
-  transcriptDocuments,
-  isLoadingTranscriptDocuments,
-  onTranscriptDocumentsRefresh,
-}: SubtitleContentProps) {
-  const contentClassName =
-    subtitlesLength > 0
-      ? "flex-1 overflow-y-auto min-h-0 px-0 relative z-0"
-      : "flex-1 overflow-hidden min-h-0 px-0 relative z-0";
-
-  return (
-    <div data-region="subtitles-list" className={contentClassName}>
-      {subtitlesLength > 0 ? (
-        <SubtitleList
-          searchQuery={searchQuery}
-          searchCaseSensitive={searchCaseSensitive}
-          searchWholeWord={searchWholeWord}
-          selectedIndex={selectedIndex}
-          onSelectedIndexChange={onSelectedIndexChange}
-          onJumpToTime={onJumpToTime}
-          onMatchCountChange={onMatchCountChange}
-        />
-      ) : (
-        <div className="flex h-full min-h-0 flex-col items-center justify-center px-8 text-center">
-          <p className="text-sm text-foreground">
-            {hasDocument
-              ? t("completion.noSpeechDetected")
-              : t("subtitles.empty.noSubtitlesAvailable")}
-          </p>
-          <TranscriptHistoryPopover
-            subtitleDocuments={transcriptDocuments}
-            isLoading={isLoadingTranscriptDocuments}
-            onTranscriptOpen={() => {}}
-            onRefresh={onTranscriptDocumentsRefresh}
-            align="center"
-            side="top"
-            trigger={
-              <PillButton
-                type="button"
-                variant="outline"
-                size="sm"
-                className="mt-4"
-                aria-label={t("subtitles.previousSubtitles")}
-              >
-                <History className="size-4" />
-                {t("subtitles.previousSubtitles")}
-              </PillButton>
-            }
-          />
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function SubtitlesPane({
   back,
   transcriptDocuments,
@@ -333,36 +57,44 @@ export function SubtitlesPane({
   onTranscriptDocumentsRefresh,
 }: SubtitlesPaneProps) {
   const [searchQuery, setSearchQuery] = React.useState("");
-  const [searchCaseSensitive, setSearchCaseSensitive] = React.useState(false);
-  const [searchWholeWord, setSearchWholeWord] = React.useState(false);
-  const [showReplace, setShowReplace] = React.useState(false);
-  const [replaceValue, setReplaceValue] = React.useState("");
+  const [searchOptions, setSearchOptions] = React.useState<TextSearchOptions>({});
+  const [isReviewing, setIsReviewing] = React.useState(false);
   const [selectedIndex, setSelectedIndex] = React.useState<number | null>(null);
-  const [matchCount, setMatchCount] = React.useState(0);
-  const [isAddingToTimeline, setIsAddingToTimeline] = React.useState(false);
-  const [justSent, setJustSent] = React.useState(false);
+  const [transcribeAgain, setTranscribeAgain] = React.useState<TranscribeAgainTarget | null>(null);
   const searchInputRef = React.useRef<HTMLInputElement>(null);
+  const listRef = React.useRef<SubtitleListHandle>(null);
 
   const {
     subtitles,
+    latestSubtitles,
+    reviewSpans,
+    runInfo,
+    playbackAudio,
     currentSubtitleDocumentFilename,
     currentSubtitleDocumentSourceName,
-    updateSubtitles,
-    flushPendingSubtitleSave,
     exportSubtitlesAs,
     importSubtitles,
     speakers,
   } = useSubtitleDocument();
+  const edits = useCaptionEdits();
+  const player = useCaptionPlayer();
+
+  // Another transcript has its own captions to choose and to check.
+  const [shownFilename, setShownFilename] = React.useState(currentSubtitleDocumentFilename);
+  if (shownFilename !== currentSubtitleDocumentFilename) {
+    setShownFilename(currentSubtitleDocumentFilename);
+    setSelectedIndex(null);
+    setIsReviewing(false);
+    setTranscribeAgain(null);
+  }
 
   const {
     timelineInfo: resolveTimeline,
-    pushToTimeline: resolvePush,
     jumpToTime: resolveJumpToTime,
   } = useResolve();
 
   const {
     timelineInfo: adobeTimeline,
-    pushToTimeline: adobePush,
     jumpToTime: adobeJumpToTime,
   } = useAdobe();
 
@@ -370,8 +102,6 @@ export function SubtitlesPane({
   const isAdobeActive =
     selectedIntegration === "premiere" ||
     selectedIntegration === "aftereffects";
-
-  const timelineInfo = isAdobeActive ? adobeTimeline : resolveTimeline;
 
   // The store keeps `expanded` true through the sheet's exit animation, but
   // the viewer's chrome — title, document actions, header rule — should revert
@@ -384,19 +114,9 @@ export function SubtitlesPane({
   const requestCloseOutputPanel = useOutputPanelStore((s) => s.requestClose);
   const resetOutputPanel = useOutputPanelStore((s) => s.reset);
 
-  const pushToTimeline = isAdobeActive
-    ? (
-        filename?: string,
-        _selectedTemplate?: string,
-        _selectedOutputTrack?: string,
-        _presetSettings?: Record<string, unknown>,
-      ) => adobePush(filename)
-    : resolvePush;
-
   const jumpToTime = isAdobeActive ? adobeJumpToTime : resolveJumpToTime;
 
   const { seekToTime: seekAudioPreview } = useAudioPreview();
-  const { showError } = useErrorDialog();
 
   // When a timestamp is clicked, jump the connected timeline AND seek the
   // local audio preview (if one is loaded) to the same position.
@@ -420,10 +140,6 @@ export function SubtitlesPane({
   };
   const hasSubtitles = subtitles.length > 0;
 
-  React.useEffect(() => {
-    setJustSent(false);
-  }, [subtitles]);
-
   // Reopening the viewer should always land on the transcript, never on a
   // sheet left expanded from a previous session.
   React.useEffect(() => resetOutputPanel, [resetOutputPanel]);
@@ -442,77 +158,70 @@ export function SubtitlesPane({
     };
   }, [requestCloseOutputPanel]);
 
-  
+  const speakerFilter = useWorkspaceStore((s) => s.speakerFilter);
+  const shownSpeaker = speakerFilter !== null && speakers[speakerFilter] ? speakerFilter : null;
+  const search = React.useMemo(
+    () => (searchQuery.trim() ? { query: searchQuery, options: searchOptions } : null),
+    [searchOptions, searchQuery],
+  );
+  const matching = React.useMemo(
+    () =>
+      filterCaptions(subtitles, speakers, {
+        query: searchQuery,
+        search: searchOptions,
+        speaker: shownSpeaker,
+        review: isReviewing,
+      }),
+    [isReviewing, searchOptions, searchQuery, shownSpeaker, speakers, subtitles],
+  );
+  // Speech without text has no words to find and nobody to filter it by.
+  const showGaps = (isReviewing || !hasSubtitles) && !search && shownSpeaker === null;
+  const gaps = React.useMemo(
+    () => (showGaps ? [...reviewSpans].sort((a, b) => a.start - b.start) : undefined),
+    [reviewSpans, showGaps],
+  );
+  const hasContent = hasSubtitles || reviewSpans.length > 0;
+  // The backend only reads its own copy of the audio, which goes with the session.
+  const canTranscribeAgain = Boolean(runInfo?.audioPath) && playbackAudio?.path === runInfo?.audioPath;
 
-  const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const stepToFlagged = (direction: 1 | -1) => {
+    const index = nextFlagged(latestSubtitles(), selectedIndex, direction);
+    if (index !== null) listRef.current?.reveal(index, { focus: false });
+  };
 
-  const buildFindRegExp = React.useCallback(() => {
-    const q = (searchQuery ?? "").trim();
-    if (!q) return null;
-    const escaped = escapeRegExp(q);
-    const pattern = searchWholeWord ? `\\b${escaped}\\b` : escaped;
-    const flags = searchCaseSensitive ? "g" : "gi";
-    return new RegExp(pattern, flags);
-  }, [searchCaseSensitive, searchQuery, searchWholeWord]);
+  const replaceAll = (replacement: string) => {
+    const count = edits.replaceAll(matching, searchQuery, replacement, searchOptions);
+    toast.success(t("subtitles.search.replaced", { count }));
+  };
 
-  const canReplace = Boolean(searchQuery.trim());
+  // The keys that work anywhere in the pane. The list answers its own first.
+  const keysRef = React.useRef<(event: KeyboardEvent) => void>(() => {});
+  keysRef.current = (event) => {
+    if (event.defaultPrevented || event.isComposing || event.altKey || !(event.metaKey || event.ctrlKey)) return;
+    if (document.querySelector(".k-dialog")) return;
+    const key = event.key.toLowerCase();
+    if (key === "f" && !event.shiftKey && searchInputRef.current) {
+      event.preventDefault();
+      searchInputRef.current.focus();
+      searchInputRef.current.select();
+      return;
+    }
+    // A text field takes back its own typing.
+    if ((event.target as Element | null)?.closest?.("input, textarea, [contenteditable]")) return;
+    if (key === "z" || (key === "y" && event.ctrlKey)) {
+      event.preventDefault();
+      listRef.current?.history(key === "y" || event.shiftKey ? "redo" : "undo");
+    }
+  };
+  React.useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => keysRef.current(event);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
   const isIntegrationConnected = isAdobeActive
     ? Boolean(adobeTimeline?.timelineId)
     : Boolean(resolveTimeline?.timelineId);
-  const shellClassName = "flex h-full min-h-0 flex-col overflow-hidden";
-  const headerClassName = "shrink-0 border-b px-3.5 pb-3 pt-1";
-
-  const handleReplaceAll = () => {
-    const re = buildFindRegExp();
-    if (!re) return;
-    const next = subtitles.map((s) => ({
-      ...s,
-      text: (s.text ?? "").replace(re, replaceValue),
-    }));
-    updateSubtitles(next);
-  };
-
-  const handleAddToTimeline = async (
-    selectedOutputTrack: string,
-    selectedTemplate: string,
-    presetSettings?: Record<string, unknown>,
-  ) => {
-    try {
-      if (!currentSubtitleDocumentFilename) {
-        console.error("No active subtitle document to add to timeline");
-        return;
-      }
-
-      // Flush any debounced subtitle edits to disk before the Lua server reads
-      // the file.
-      await flushPendingSubtitleSave();
-
-      setIsAddingToTimeline(true);
-      await pushToTimeline(
-        currentSubtitleDocumentFilename,
-        selectedTemplate,
-        selectedOutputTrack,
-        presetSettings,
-      );
-      setJustSent(true);
-    } catch (error) {
-      console.error("Failed to add to timeline:", error);
-      const { title, message, detail } = describeError(
-        error,
-        t("errorDialog.addToTimelineFailed", "Couldn't add subtitles to timeline"),
-      );
-      // A Resolve-side code lets us replace the raw English message with a
-      // localized one ("clips_blocked" = every clip was a blocked append).
-      const localized =
-        error instanceof ResolveApiError && error.code === "clips_blocked"
-          ? t("errorDialog.clipsBlocked")
-          : message;
-      showError({ title, message: localized, detail });
-    } finally {
-      setIsAddingToTimeline(false);
-    }
-  };
-
   const handleExport = React.useCallback(
     async (format: ExportFormat) => {
       await exportSubtitlesAs(format, subtitles, speakers);
@@ -521,7 +230,7 @@ export function SubtitlesPane({
   );
 
   return (
-    <div data-region="subtitles-pane" className={shellClassName}>
+    <div data-region="subtitles-pane" className="flex h-full min-h-0 flex-col overflow-hidden">
       <PaneHeader
         side="right"
         region="subtitles-header"
@@ -609,56 +318,92 @@ export function SubtitlesPane({
           overlay it rather than replace it — it stays mounted (keeping scroll
           position) and is already on screen as the sheet animates away. */}
       <OutputPane
-        timelineInfo={timelineInfo}
         isConnected={isIntegrationConnected}
-        onAddToTimeline={handleAddToTimeline}
         onExport={handleExport}
-        isAdding={isAddingToTimeline}
-        justSent={justSent}
       >
         {hasSubtitles && (
-          <SearchSection
-            headerClassName={headerClassName}
-            t={t}
-            searchQuery={searchQuery}
-            replaceValue={replaceValue}
-            searchCaseSensitive={searchCaseSensitive}
-            searchWholeWord={searchWholeWord}
-            showReplace={showReplace}
-            canReplace={canReplace}
-            searchInputRef={searchInputRef}
-            onSearchQueryChange={setSearchQuery}
-            onReplaceValueChange={setReplaceValue}
-            onToggleCaseSensitive={() =>
-              setSearchCaseSensitive((value) => !value)
-            }
-            onToggleWholeWord={() => setSearchWholeWord((value) => !value)}
-            onToggleReplace={() => setShowReplace((value) => !value)}
-            onReplaceAll={handleReplaceAll}
-            searchPlaceholder={t("subtitles.searchPlaceholderCount", { count: subtitles.length })}
-            searchAriaLabel={t("subtitles.searchAria")}
-            matchCount={matchCount}
+          <SubtitleSearch
+            query={searchQuery}
+            onQueryChange={setSearchQuery}
+            options={searchOptions}
+            onOptionsChange={setSearchOptions}
+            total={subtitles.length}
+            matchCount={matching.length}
+            onReplaceAll={replaceAll}
+            inputRef={searchInputRef}
           />
         )}
 
         {hasSubtitles && <SpeakerFilterBar />}
 
-        <SubtitleContent
-          subtitlesLength={subtitles.length}
-          hasDocument={Boolean(currentSubtitleDocumentFilename)}
-          searchQuery={searchQuery}
-          searchCaseSensitive={searchCaseSensitive}
-          searchWholeWord={searchWholeWord}
-          selectedIndex={selectedIndex}
-          onSelectedIndexChange={setSelectedIndex}
-          onJumpToTime={handleJumpToTime}
-          onMatchCountChange={setMatchCount}
-          t={t}
-          transcriptDocuments={transcriptDocuments}
-          isLoadingTranscriptDocuments={isLoadingTranscriptDocuments}
-          onTranscriptDocumentsRefresh={onTranscriptDocumentsRefresh}
-        />
+        {hasContent && <RunWarnings />}
+
+        {hasContent && (
+          <ReviewBar
+            isReviewing={isReviewing}
+            onReviewingChange={setIsReviewing}
+            selectedIndex={selectedIndex}
+            onStep={stepToFlagged}
+            onMarkAllReviewed={edits.markAllReviewed}
+            onHistory={(direction) => listRef.current?.history(direction, false)}
+            onTranscribeAgain={canTranscribeAgain ? (index) => setTranscribeAgain({ index }) : undefined}
+          />
+        )}
+
+        <div
+          data-region="subtitles-list"
+          className={cn("relative z-0 min-h-0 flex-1", hasContent ? "overflow-y-auto" : "overflow-hidden")}
+        >
+          {hasContent ? (
+            <SubtitleList
+              ref={listRef}
+              matching={matching}
+              gaps={gaps}
+              search={search}
+              emptyText={isReviewing && !search ? t("subtitles.review.allDone") : t("subtitles.empty.noMatches")}
+              edits={edits}
+              player={player}
+              selectedIndex={selectedIndex}
+              onSelectedIndexChange={setSelectedIndex}
+              onJumpToTime={(seconds) => void handleJumpToTime(seconds)}
+              onTranscribeAgain={canTranscribeAgain ? setTranscribeAgain : undefined}
+            />
+          ) : (
+            <div className="flex h-full min-h-0 flex-col items-center justify-center px-8 text-center">
+              <p className="text-sm text-foreground">
+                {/* A transcript is open, so an empty one means nobody speaks. */}
+                {currentSubtitleDocumentFilename
+                  ? t("completion.noSpeechDetected")
+                  : t("subtitles.empty.noSubtitlesAvailable")}
+              </p>
+              <TranscriptHistoryPopover
+                subtitleDocuments={transcriptDocuments}
+                isLoading={isLoadingTranscriptDocuments}
+                onTranscriptOpen={() => {}}
+                onRefresh={onTranscriptDocumentsRefresh}
+                align="center"
+                side="top"
+                trigger={
+                  <PillButton size="sm" className="mt-4">
+                    <History className="size-4" />
+                    {t("subtitles.previousSubtitles")}
+                  </PillButton>
+                }
+              />
+            </div>
+          )}
+        </div>
       </OutputPane>
+
+      <RetranscribeDialog
+        target={transcribeAgain}
+        onClose={() => setTranscribeAgain(null)}
+        onDone={(firstIndex) => {
+          setTranscribeAgain(null);
+          listRef.current?.reveal(firstIndex);
+          toast.success(t("subtitles.transcribeAgain.done"));
+        }}
+      />
     </div>
   );
 }

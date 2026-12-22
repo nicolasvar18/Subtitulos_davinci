@@ -8,6 +8,7 @@ import { generateSrt } from '@/lib/srt-utils';
 import { writeTextFile } from '@tauri-apps/plugin-fs';
 import { useSettingsStore } from '@/stores/settings-store';
 import { useIntegration } from '@/contexts/IntegrationContext';
+import i18n from '@/i18n';
 
 interface AdobeContextType {
   timelineInfo: TimelineInfo;
@@ -19,6 +20,7 @@ interface AdobeContextType {
   isExporting: boolean;
   exportProgress: number;
   refresh: () => Promise<void>;
+  /** Import the captions into the active sequence. Rejects with what the editor said when it can't. */
   pushToTimeline: (filename?: string) => Promise<void>;
   getSourceAudio: (audioInputMode: "file" | "timeline", fileInput: string | null, inputTracks: string[]) => Promise<{ path: string, offset: number } | null>;
 
@@ -109,11 +111,11 @@ export function AdobeProvider({ children }: { children: React.ReactNode }) {
 
       const hostName = targetApp === 'aftereffects' ? 'After Effects' : 'Premiere Pro';
       if (isAppConnected) {
-        toast.success(`Connected to ${hostName}`);
+        toast.success(i18n.t("adobe.connected", { app: hostName }));
         // Senior pattern: pass status explicitly instead of relying on async state update
         refreshApp(targetApp, true);
       } else {
-        toast.error(`Disconnected from ${hostName}`);
+        toast.error(i18n.t("adobe.disconnected", { app: hostName }));
         if (targetApp === 'premiere') setPremiereTimeline(emptyTimeline);
         else if (targetApp === 'aftereffects') setAeTimeline(emptyTimeline);
       }
@@ -161,7 +163,7 @@ export function AdobeProvider({ children }: { children: React.ReactNode }) {
       const sessionId = `session_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
       const timeout = setTimeout(() => {
         pendingRequests.current.delete(sessionId);
-        reject(new Error('Request timed out'));
+        reject(new Error(i18n.t("adobe.noAnswer")));
       }, 30000);
       pendingRequests.current.set(sessionId, (val) => {
         clearTimeout(timeout);
@@ -177,26 +179,15 @@ export function AdobeProvider({ children }: { children: React.ReactNode }) {
 
   async function pushToTimeline(filename?: string) {
     if (!filename || !selectedIntegration) return;
-    try {
-      const filePath = await getSubtitleDocumentPath(filename);
-      const subtitles = await loadSubtitleDocumentSubtitles(filename);
-      const srtPath = filePath.replace(/\.json$/, '.srt');
-      const srtData = generateSrt(subtitles);
-      await writeTextFile(srtPath, srtData);
+    const filePath = await getSubtitleDocumentPath(filename);
+    const subtitles = await loadSubtitleDocumentSubtitles(filename);
+    const srtPath = filePath.replace(/\.json$/, '.srt');
+    await writeTextFile(srtPath, generateSrt(subtitles));
 
-      const hostName = selectedIntegration === 'aftereffects' ? 'After Effects' : 'Premiere Pro';
-      toast.info(`Importing subtitles to ${hostName}...`);
-      const result = await sendRequestAndWait((sid) => requestImportSRT(srtPath, sid, selectedIntegration));
-      const data = typeof result === 'string' ? JSON.parse(result) : result;
-
-      if (data && data.success) {
-        toast.success(data.method === 'createCaptionTrack' ? 'Caption track created!' : 'SRT imported successfully!');
-      } else {
-        toast.error(`Failed to import SRT: ${data?.error || 'Unknown error'}`);
-      }
-    } catch (error: any) {
-      toast.error(`Error: ${error.message}`);
-    }
+    const result = await sendRequestAndWait((sid) => requestImportSRT(srtPath, sid, selectedIntegration));
+    const data = typeof result === 'string' ? JSON.parse(result) : result;
+    if (!data?.success) throw new Error(data?.error || i18n.t("adobe.noAnswer"));
+    toast.success(i18n.t(data.method === 'createCaptionTrack' ? "adobe.trackCreated" : "adobe.srtImported"));
   }
 
   async function getSourceAudio(audioInputMode: "file" | "timeline", fileInput: string | null, inputTracks: string[]): Promise<{ path: string, offset: number } | null> {
@@ -214,11 +205,10 @@ export function AdobeProvider({ children }: { children: React.ReactNode }) {
         setIsExporting(false);
         return { path: data.outputPath, offset: data.timeOffsetSeconds || 0 };
       }
-      throw new Error(data?.error || 'Export failed');
-    } catch (error: any) {
+      throw new Error(data?.error || i18n.t("adobe.noAnswer"));
+    } catch (error) {
       setIsExporting(false);
       setExportProgress(0);
-      toast.error(`Audio export failed: ${error.message}`);
       throw error;
     }
   }

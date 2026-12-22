@@ -1,7 +1,10 @@
 import * as React from "react";
 import { ChevronDown, ChevronUp, Check, MonitorIcon, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Slab } from "@/components/kit";
+import { Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PillButton, Slab } from "@/components/kit";
+import { ResolveConnectSteps } from "@/components/shared/resolve-connect-steps";
+import { useConnectionStore, type ResolveConnection } from "@/stores/connection-store";
+import type { ErrorCode } from "@/lib/error-codes";
 import { useResolve } from "@/contexts/ResolveContext";
 import { useAdobe } from "@/contexts/AdobeContext";
 import {
@@ -35,6 +38,7 @@ function useEditors(): Record<Editor, EditorInfo> {
     refresh: refreshAdobe,
   } = useAdobe();
   const isResolveConnected = Boolean(resolveTimeline?.timelineId);
+  const nothingOpen = useConnectionStore((s) => s.resolve === "nothing_open");
 
   return {
     davinci: {
@@ -47,7 +51,11 @@ function useEditors(): Record<Editor, EditorInfo> {
       disconnectedText: t("titlebar.resolve.tooltip.cantConnect"),
       helperText: isResolveConnected
         ? t("titlebar.resolve.tooltip.canGetAudio")
-        : t("titlebar.resolve.tooltip.openResolve"),
+        : nothingOpen
+          ? t("workspace.editor.connect.noTimelineBody")
+          : t("titlebar.resolve.tooltip.openResolve", {
+              path: [t("resolveMenu.workspace"), t("resolveMenu.scripts"), "AutoSubs"].join(" > "),
+            }),
       refresh: refreshResolve,
     },
     premiere: {
@@ -103,19 +111,23 @@ function StatusDot({ connected, className }: { connected: boolean; className?: s
   );
 }
 
-/** Calls the active editor's refresh, and says while it is running. */
+/** Calls the active editor's refresh, and says while it is running and once it has been tried. */
 function useRefresh(active: EditorInfo | null) {
   const [isRefreshing, setIsRefreshing] = React.useState(false);
+  const [hasTried, setHasTried] = React.useState(false);
   const refresh = async () => {
     if (!active || isRefreshing) return;
     setIsRefreshing(true);
     try {
       await active.refresh();
+    } catch (error) {
+      console.error("Checking the editor connection failed:", error);
     } finally {
       setIsRefreshing(false);
+      setHasTried(true);
     }
   };
-  return { isRefreshing, refresh };
+  return { isRefreshing, hasTried, refresh };
 }
 
 interface EditorMenuContentProps {
@@ -189,12 +201,16 @@ function EditorMenuContent({ editors, active, selected, onSelect, onRefresh, sid
  */
 export function EditorConnectCard({ className }: { className?: string }) {
   const { editors, active, selectedIntegration, setSelectedIntegration } = useActiveEditor();
+  const connection = useConnectionStore((s) => s.resolve);
+  const problem = useConnectionStore((s) => s.problem);
   return (
     <EditorConnectCardView
       editors={editors}
       active={active}
       selected={selectedIntegration}
       onSelect={setSelectedIntegration}
+      connection={connection}
+      problem={problem}
       className={className}
     />
   );
@@ -205,35 +221,76 @@ interface EditorConnectCardViewProps {
   active: EditorInfo | null;
   selected: Integration;
   onSelect: (editor: Editor) => void;
+  /** What Resolve answers. The other editors connect on their own. */
+  connection?: ResolveConnection;
+  problem?: ErrorCode | null;
   className?: string;
 }
 
 /** The card itself, fed plain data so the dev gallery can show it. */
-export function EditorConnectCardView({ editors, active, selected, onSelect, className }: EditorConnectCardViewProps) {
+export function EditorConnectCardView({
+  editors,
+  active,
+  selected,
+  onSelect,
+  connection = "offline",
+  problem = null,
+  className,
+}: EditorConnectCardViewProps) {
   const { t } = useTranslation();
-  const { isRefreshing, refresh } = useRefresh(active);
+  const { isRefreshing, hasTried, refresh } = useRefresh(active);
 
   const editor = selected === "standalone" ? null : selected;
-  const status = active?.connected ? active.connectedText : t("workspace.editor.connect.notConnected");
-  const title = editor ? t(`workspace.editor.connect.${editor}Title`) : t("workspace.editor.choose");
-  const body = editor === "davinci"
-    ? t("workspace.editor.connect.davinciBody")
+  const nothingOpen = editor === "davinci" && connection === "nothing_open";
+  const showSteps = editor === "davinci" && !nothingOpen;
+  const status = active?.connected
+    ? active.connectedText
+    : editor === "davinci" && connection === "checking"
+      ? t("workspace.editor.connect.checking")
+      : nothingOpen
+        ? t("workspace.editor.connect.noTimeline")
+        : t("workspace.editor.connect.notConnected");
+  const title = nothingOpen
+    ? t("workspace.editor.connect.noTimelineTitle")
     : editor
+      ? t(`workspace.editor.connect.${editor}Title`)
+      : t("workspace.editor.choose");
+  const body = nothingOpen
+    ? t("workspace.editor.connect.noTimelineBody")
+    : editor && editor !== "davinci"
       ? t("workspace.editor.connect.adobeBody")
       : null;
+  const answer = isRefreshing
+    ? t("workspace.editor.connect.checking")
+    : problem
+      ? `${t(`errors.${problem}.title`)}. ${t(`errors.${problem}.message`)}`
+      : hasTried && !active?.connected
+        ? t(nothingOpen ? "workspace.editor.connect.stillNoTimeline" : "workspace.editor.connect.stillNotConnected")
+        : "";
 
   return (
     <Slab
       tone="flat"
+      data-region="source-connect"
       className={cn("flex min-h-0 flex-1 flex-col gap-5 rounded-[24px] p-5", className)}
     >
       <Label dot={active?.connected ? "signal" : "off"} className="min-w-0 truncate">
         {active ? `${active.productName} · ${status}` : status}
       </Label>
 
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-4 text-center">
+      <div className="flex min-h-0 flex-1 flex-col items-center gap-4 overflow-y-auto px-2 text-center">
+        <span aria-hidden="true" className="flex-1" />
         <h3 className="text-[22px] font-medium tracking-tight">{title}</h3>
         {body && <p className="max-w-[320px] text-[15px] leading-relaxed text-muted-foreground">{body}</p>}
+        {showSteps && <ResolveConnectSteps className="w-full max-w-[340px]" />}
+        {active && (
+          <PillButton onClick={() => void refresh()} disabled={isRefreshing}>
+            <RotateCcw size={14} aria-hidden="true" className={cn(isRefreshing && "animate-spin motion-reduce:animate-none")} />
+            {t("workspace.editor.connect.refresh")}
+          </PillButton>
+        )}
+        <p role="status" className="max-w-[340px] text-xs leading-relaxed text-muted-foreground empty:hidden">{answer}</p>
+        <span aria-hidden="true" className="flex-1" />
       </div>
 
       <Menu>

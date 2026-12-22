@@ -17,11 +17,10 @@ import { OutputSheet } from "@/components/panes/output/output-sheet";
 import { FusionPresetEditor } from "@/components/panes/output/fusion-preset-editor";
 import { useCaptionPresets } from "@/components/panes/output/use-caption-presets";
 import { useResolveTemplates } from "@/components/panes/output/use-resolve-templates";
-import {
-  applyStylesToTimeline,
-  checkTrackConflicts,
-  type ConflictInfo,
-} from "@/api/resolve-api";
+import { InsertResult } from "@/components/panes/output/insert-result";
+import { useInsertCaptions } from "@/components/panes/output/use-insert-captions";
+import { NativeInsertDialog } from "@/components/dialogs/native-insert-dialog";
+import { applyStylesToTimeline } from "@/api/resolve-api";
 import { useIntegration } from "@/contexts/IntegrationContext";
 import { useSubtitleDocument } from "@/contexts/SubtitleDocumentContext";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -35,24 +34,15 @@ import {
   isStyleAvailable,
   resolveCaptionStyle,
 } from "@/lib/caption-style";
-import type { CaptionPreset, Speaker, TimelineInfo } from "@/types";
+import type { CaptionPreset, Speaker } from "@/types";
 import { cn } from "@/lib/utils";
 import { EditorPicker } from "@/components/shared/editor-picker";
 import { createPortal } from "react-dom";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 
 interface OutputPaneProps {
-  timelineInfo?: TimelineInfo;
   isConnected: boolean;
-  onAddToTimeline: (
-    selectedOutputTrack: string,
-    templateName: string,
-    presetSettings?: Record<string, unknown>,
-  ) => Promise<void>;
   onExport: (format: ExportFormat) => Promise<void>;
-  isAdding: boolean;
-  /** True once a send has completed for the current transcript. */
-  justSent: boolean;
   /**
    * The transcript region. It is passed in rather than rendered as a sibling
    * so the sheet can sit on top of it as a real overlay, which keeps the
@@ -70,15 +60,7 @@ interface OutputPaneProps {
  * button will do, so the button can commit immediately instead of opening a
  * confirmation step.
  */
-export function OutputPane({
-  timelineInfo,
-  isConnected,
-  onAddToTimeline,
-  onExport,
-  isAdding,
-  justSent,
-  children,
-}: OutputPaneProps) {
+export function OutputPane({ isConnected, onExport, children }: OutputPaneProps) {
   const { t } = useTranslation();
   const { selectedIntegration } = useIntegration();
 
@@ -97,12 +79,14 @@ export function OutputPane({
   const { subtitles, speakers, updateSpeakers, currentSubtitleDocumentFilename } =
     useSubtitleDocument();
 
-  const { captionStyle, selectedOutputTrack } = useSettingsStore(
+  const { captionStyle, insertMode } = useSettingsStore(
     useShallow((s) => ({
       captionStyle: s.captionStyle,
-      selectedOutputTrack: s.selectedOutputTrack,
+      insertMode: s.insertMode,
     })),
   );
+  const isTextPlus = isResolve && insertMode === "textplus";
+  const insertion = useInsertCaptions();
 
   const {
     expanded,
@@ -132,14 +116,13 @@ export function OutputPane({
   const sheetTarget = isNarrow ? null : leftPortal;
 
   const presets = useCaptionPresets();
-  const templates = useResolveTemplates(expanded && isResolve);
+  const templates = useResolveTemplates(expanded && isTextPlus);
 
   // `null` is a valid value here (create from macro defaults), so the session
   // is a tagged state rather than a nullable preset.
   const [editing, setEditing] = React.useState<
     { preset: CaptionPreset | null } | null
   >(null);
-  const [conflictInfo, setConflictInfo] = React.useState<ConflictInfo | null>(null);
   const [isApplyingStyles, setIsApplyingStyles] = React.useState(false);
 
   // Tear the sheet down only after its exit animation has run. `expanded`
@@ -158,37 +141,8 @@ export function OutputPane({
     if (!expanded || !editorConnected) setEditing(null);
   }, [expanded, editorConnected]);
 
-  // ── Conflict check ──────────────────────────────────────────────────────
-  // Runs whether or not the sheet is open: the warning belongs in the summary
-  // row so it is read *before* the send button is pressed.
-  const shouldCheckConflicts =
-    editorConnected && isResolve && !!currentSubtitleDocumentFilename && !!selectedOutputTrack;
-
-  React.useEffect(() => {
-    if (!shouldCheckConflicts) {
-      setConflictInfo(null);
-      return;
-    }
-    let cancelled = false;
-    checkTrackConflicts(currentSubtitleDocumentFilename!, selectedOutputTrack)
-      .then((info) => {
-        if (!cancelled) setConflictInfo(info);
-      })
-      .catch((err) => {
-        console.warn("Track conflict check failed:", err);
-        if (!cancelled) setConflictInfo(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [shouldCheckConflicts, currentSubtitleDocumentFilename, selectedOutputTrack]);
-
   // ── Derived state ───────────────────────────────────────────────────────
-  const outputTracks = timelineInfo?.outputTracks ?? [];
   const hasSubtitles = subtitles.length > 0;
-
-  const trackLabel =
-    outputTracks.find((track) => track.value === selectedOutputTrack)?.label ?? "";
 
   const styleLabel = describeCaptionStyle(
     captionStyle,
@@ -203,14 +157,7 @@ export function OutputPane({
     templates.loaded,
   );
 
-  // A saved track can disappear when the user switches timeline. Sending blind
-  // in that case would drop subtitles somewhere unexpected.
-  const trackIsValid =
-    outputTracks.length === 0 ||
-    outputTracks.some((track) => track.value === selectedOutputTrack);
-
-  const needsTrackChoice = !trackIsValid;
-  const needsStyleChoice = isResolve && !styleIsAvailable;
+  const needsStyleChoice = isTextPlus && !styleIsAvailable;
 
   const summaryParts: string[] = [];
   if (!isResolve && !isStandalone) {
@@ -218,14 +165,12 @@ export function OutputPane({
       selectedIntegration === "aftereffects" ? "After Effects" : "Premiere Pro",
     );
   } else {
-    summaryParts.push(trackLabel || t("captions.track.none"));
-    summaryParts.push(styleLabel);
+    summaryParts.push(t(`captions.mode.${insertMode}.name`));
+    if (isTextPlus) summaryParts.push(styleLabel);
   }
   if (speakers.length > 1) {
     summaryParts.push(t("captions.speakerCount", { count: speakers.length }));
   }
-
-  const showWarning = Boolean(conflictInfo?.hasConflicts) || needsStyleChoice;
 
   // ── Actions ─────────────────────────────────────────────────────────────
   function handleToggle() {
@@ -233,27 +178,16 @@ export function OutputPane({
     toggle();
   }
 
-  async function handlePrimaryAction() {
-    // The only cases where the button navigates instead of committing: it
-    // cannot do its job until these are resolved, and the label says so.
-    if (needsTrackChoice) {
-      open("track");
-      return;
-    }
+  function handlePrimaryAction() {
+    // The only case where the button navigates instead of committing: it
+    // cannot do its job until this is resolved, and the label says so.
     if (needsStyleChoice) {
       open("style");
       return;
     }
 
-    const { templateName, presetSettings } = resolveCaptionStyle(
-      captionStyle,
-      presets.getPreset,
-    );
-
     requestClose();
-    onAddToTimeline(selectedOutputTrack, templateName, presetSettings).catch((err) => {
-      console.error("Failed to add to timeline:", err);
-    });
+    void insertion.insert(insertMode, resolveCaptionStyle(captionStyle, presets.getPreset));
   }
 
   async function handleApplyStyles() {
@@ -296,10 +230,11 @@ export function OutputPane({
   }
 
   // ── Primary action label ────────────────────────────────────────────────
-  const actionDisabled = isAdding || !hasSubtitles;
+  const { isInserting } = insertion;
+  const actionDisabled = isInserting || !hasSubtitles;
 
   let actionLabel: React.ReactNode;
-  if (isAdding) {
+  if (isInserting) {
     actionLabel = (
       <>
         <Loader className="size-4 animate-spin will-change-transform" />
@@ -308,11 +243,9 @@ export function OutputPane({
     );
   } else if (!hasSubtitles) {
     actionLabel = t("captions.noSubtitles");
-  } else if (needsTrackChoice) {
-    actionLabel = t("captions.chooseTrack");
   } else if (needsStyleChoice) {
     actionLabel = t("captions.chooseStyle");
-  } else if (justSent) {
+  } else if (insertion.inserted) {
     // Sending is cheap to repeat and cheap to undo, so confirm what happened
     // and stay ready rather than locking the button.
     actionLabel = (
@@ -338,13 +271,11 @@ export function OutputPane({
     <OutputSheet
       closing={closing}
       isConnected={editorConnected}
-      showCaptionStyle={isResolve && !isStandalone}
+      isResolve={isResolve}
       focusSection={focusSection}
       onFocusHandled={clearFocusSection}
       // In the left pane, the pane's own header leads back.
       onBack={sheetTarget ? undefined : handleToggle}
-      outputTracks={outputTracks}
-      conflictInfo={conflictInfo}
       speakers={speakers}
       onSpeakerChange={handleSpeakerChange}
       captionStyle={captionStyle}
@@ -371,6 +302,15 @@ export function OutputPane({
           // field, so the list ends at an edge rather than being cut off.
           className="shrink-0 border-t pt-1.5"
         >
+          {insertion.report && (
+            <div className="px-3.5 pt-2">
+              <InsertResult
+                report={insertion.report}
+                frameRate={insertion.frameRate}
+                onDismiss={insertion.dismissReport}
+              />
+            </div>
+          )}
           {/* Without an editor there is nothing to summarise; the row is only
               kept so an expanded sheet still has a way to collapse. */}
           {editorConnected && (!expanded || closing) && (
@@ -381,18 +321,18 @@ export function OutputPane({
                 aria-expanded={expanded}
                 className={cn(
                   "flex w-full items-center gap-2 rounded-full border px-4 py-2.5 text-xs transition-colors",
-                  showWarning
+                  needsStyleChoice
                     ? "border-amber-500/50 bg-amber-500/10 hover:bg-amber-500/15"
                     : "border-border bg-slab hover:bg-accent",
                 )}
               >
-                {showWarning && (
+                {needsStyleChoice && (
                   <AlertTriangle className="size-3.5 shrink-0 text-amber-600 dark:text-amber-500" />
                 )}
                 <span
                   className={cn(
                     "min-w-0 flex-1 truncate text-left",
-                    showWarning
+                    needsStyleChoice
                       ? "text-amber-700 dark:text-amber-400"
                       : "text-muted-foreground",
                   )}
@@ -407,7 +347,7 @@ export function OutputPane({
           )}
 
           <div className="flex flex-wrap justify-end gap-2 px-3.5 pb-3.5 pt-2">
-            {editorConnected && isResolve && expanded && !closing && (
+            {editorConnected && isTextPlus && expanded && !closing && (
               <PillButton
                 variant="outline"
                 size="lg"
@@ -472,6 +412,13 @@ export function OutputPane({
           </div>
         </div>
       )}
+
+      <NativeInsertDialog
+        ticket={insertion.ticket}
+        frameRate={insertion.frameRate}
+        onDone={insertion.finishNative}
+        onCancel={insertion.cancelNative}
+      />
     </>
   );
 }

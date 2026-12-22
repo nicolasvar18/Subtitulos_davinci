@@ -1,8 +1,10 @@
 import { useTranslation } from "react-i18next";
 import { Slab } from "@/components/kit";
 import { useSettingsStore } from "@/stores/settings-store";
-import { languages, translateLanguages } from "@/lib/languages";
+import { useLanguageSummary } from "@/hooks/use-language-summary";
+import { isCustomFormat } from "@/lib/custom-format";
 import { modelLabel } from "@/lib/models";
+import { willTranslate } from "@/lib/translation";
 import type { Model } from "@/types";
 
 interface RunSummaryCardProps {
@@ -31,13 +33,11 @@ function useRunSummary(
 ): string {
   const { t } = useTranslation();
   const audioInputMode = useSettingsStore((s) => s.audioInputMode);
-  const language = useSettingsStore((s) => s.language);
-  const targetLanguage = useSettingsStore((s) => s.targetLanguage);
-  const translate = useSettingsStore((s) => s.translate);
+  const translates = useSettingsStore((s) => willTranslate(s, modelsState[selectedModelIndex]));
+  const { source, target } = useLanguageSummary();
   const enableDiarize = useSettingsStore((s) => s.enableDiarize);
   const maxSpeakers = useSettingsStore((s) => s.maxSpeakers);
-  const textDensity = useSettingsStore((s) => s.textDensity);
-  const formatStyle = useSettingsStore((s) => s.formatStyle);
+  const formatStyle = useSettingsStore((s) => (isCustomFormat(s, null) ? "custom" : s.formatStyle));
   const textCase = useSettingsStore((s) => s.textCase);
   const enableGpu = useSettingsStore((s) => s.enableGpu);
   const enableDTW = useSettingsStore((s) => s.enableDTW);
@@ -52,31 +52,13 @@ function useRunSummary(
   const selectedModel = modelsState[selectedModelIndex];
   const selectedModelLabel = selectedModel ? modelLabel(selectedModel, t) : "";
 
-  const sourceLanguageLabel =
-    language === "auto"
-      ? t("actionBar.common.auto")
-      : languages.find((l) => l.value === language)?.label ??
-        language;
-
-  const targetLanguageLabel =
-    translateLanguages.find((l) => l.value === targetLanguage)
-      ?.label ?? targetLanguage;
-
-  const languageSummary = translate
-    ? `${sourceLanguageLabel} → ${targetLanguageLabel}`
-    : sourceLanguageLabel;
+  const languageSummary = target ? `${source} → ${target}` : source;
 
   const diarizeLabel = enableDiarize
     ? maxSpeakers === null
       ? t("actionBar.common.auto")
       : maxSpeakers
     : t("actionBar.common.off");
-
-  // A caption style sets the line length, so name the style; otherwise the length.
-  const textDensityLabel =
-    formatStyle !== "custom"
-      ? t(`format.style.${formatStyle}`)
-      : t(`actionBar.format.textDensity.${textDensity}`);
 
   const textCaseLabel =
     textCase !== "none"
@@ -85,7 +67,7 @@ function useRunSummary(
 
   // Forced alignment replaces DTW in the engine, so only one of them is ever
   // really in play — don't advertise both.
-  const willUseForcedAlignment = enableForcedAlignment && !translate;
+  const willUseForcedAlignment = enableForcedAlignment && !translates;
   const willUseDtw = enableDTW && !willUseForcedAlignment;
 
   const gpuLabel = enableGpu ? t("settings.gpu.title") : "";
@@ -103,9 +85,7 @@ function useRunSummary(
   if (enableDiarize) {
     summaryParts.push(`${t("actionBar.speakers.title")}: ${diarizeLabel}`);
   }
-  if (formatStyle !== "custom" || textDensity !== "standard") {
-    summaryParts.push(textDensityLabel);
-  }
+  summaryParts.push(t(`format.style.${formatStyle}`));
   if (enableGpu) {
     summaryParts.push(gpuLabel);
   }

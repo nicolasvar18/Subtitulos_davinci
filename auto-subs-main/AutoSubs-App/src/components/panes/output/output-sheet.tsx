@@ -1,29 +1,27 @@
 import * as React from "react";
-import { AlertTriangle, ChevronLeft } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { Label, PillButton, ScrollArea, Select } from "@/components/kit";
+import { Label, PillButton, RadioCards, ScrollArea } from "@/components/kit";
 import { SpeakerChips } from "@/components/panes/output/speaker-chips";
 import { CaptionStyleSection } from "@/components/panes/output/caption-style-section";
 import type { CaptionPresetActions } from "@/components/panes/output/use-caption-presets";
 import type { ResolveTemplatesState } from "@/components/panes/output/use-resolve-templates";
-import type { ConflictInfo } from "@/api/resolve-api";
+import { useSpeakerTracks } from "@/hooks/use-speaker-tracks";
 import { useSettingsStore } from "@/stores/settings-store";
 import type { OutputSection } from "@/stores/output-panel-store";
 import { cn } from "@/lib/utils";
-import type { CaptionPreset, CaptionStyle, Speaker, TimelineInfo } from "@/types";
+import type { CaptionPreset, CaptionStyle, InsertMode, Speaker } from "@/types";
 
 interface OutputSheetProps {
   closing: boolean;
   isConnected: boolean;
-  /** Caption styles are a DaVinci Resolve feature; Adobe hosts get tracks only. */
-  showCaptionStyle: boolean;
+  /** The two ways of adding captions, and their style, are Resolve's. Adobe has one way and no styles. */
+  isResolve: boolean;
   focusSection: OutputSection | null;
   onFocusHandled: () => void;
   /** Omitted where a surrounding header already leads back. */
   onBack?: () => void;
-  outputTracks: TimelineInfo["outputTracks"];
-  conflictInfo: ConflictInfo | null;
   speakers: Speaker[];
   onSpeakerChange: (index: number, speaker: Speaker) => void;
   captionStyle: CaptionStyle;
@@ -40,12 +38,10 @@ interface OutputSheetProps {
 export function OutputSheet({
   closing,
   isConnected,
-  showCaptionStyle,
+  isResolve,
   focusSection,
   onFocusHandled,
   onBack,
-  outputTracks,
-  conflictInfo,
   speakers,
   onSpeakerChange,
   captionStyle,
@@ -54,24 +50,18 @@ export function OutputSheet({
   onEditPreset,
 }: OutputSheetProps) {
   const { t } = useTranslation();
-  const selectedOutputTrack = useSettingsStore((s) => s.selectedOutputTrack);
+  const insertMode = useSettingsStore((s) => s.insertMode);
   const updateSetting = useSettingsStore((s) => s.updateSetting);
+  const offerTrack = useSpeakerTracks();
 
-  const trackRef = React.useRef<HTMLDivElement>(null);
+  const modeRef = React.useRef<HTMLElement>(null);
   const styleRef = React.useRef<HTMLDivElement>(null);
-  const speakersRef = React.useRef<HTMLDivElement>(null);
+  const speakersRef = React.useRef<HTMLElement>(null);
 
   React.useEffect(() => {
     if (!focusSection) return;
-    const target =
-      focusSection === "track"
-        ? trackRef.current
-        : focusSection === "style"
-          ? styleRef.current
-          : focusSection === "speakers"
-            ? speakersRef.current
-            : null;
-    target?.scrollIntoView({ block: "start", behavior: "smooth" });
+    const sections = { mode: modeRef, style: styleRef, speakers: speakersRef };
+    sections[focusSection].current?.scrollIntoView({ block: "start", behavior: "smooth" });
     onFocusHandled();
   }, [focusSection, onFocusHandled]);
 
@@ -106,27 +96,27 @@ export function OutputSheet({
               </p>
             )}
 
-            {outputTracks.length > 0 && (
-              <section ref={trackRef} className="space-y-1.5">
-                <Label className="flex pl-1">{t("captions.track.label")}</Label>
-                <Select
-                  className="w-full"
-                  aria-label={t("captions.track.label")}
-                  placeholder={t("captions.track.placeholder")}
-                  value={selectedOutputTrack || null}
-                  onValueChange={(value) => {
-                    if (value !== null) updateSetting("selectedOutputTrack", value);
-                  }}
-                  options={outputTracks}
+            {isResolve && (
+              <section ref={modeRef} className="space-y-1.5">
+                <Label className="flex pl-1">{t("captions.mode.label")}</Label>
+                <RadioCards<InsertMode>
+                  aria-label={t("captions.mode.label")}
+                  value={insertMode}
+                  onValueChange={(value) => updateSetting("insertMode", value)}
+                  options={[
+                    {
+                      value: "textplus",
+                      label: t("captions.mode.textplus.name"),
+                      description: t("captions.mode.textplus.description"),
+                    },
+                    {
+                      value: "native",
+                      label: t("captions.mode.native.name"),
+                      description: t("captions.mode.native.description"),
+                    },
+                  ]}
                 />
-                {conflictInfo?.hasConflicts && (
-                  <div className="flex items-start gap-1.5 text-xs text-amber-600 dark:text-amber-500">
-                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                    <span className="pl-1">
-                      {t("captions.conflict.hasConflicts")}
-                    </span>
-                  </div>
-                )}
+                <p className="px-1 text-xs text-muted-foreground">{t("captions.mode.newTrack")}</p>
               </section>
             )}
 
@@ -138,14 +128,14 @@ export function OutputSheet({
                 <SpeakerChips
                   speakers={speakers}
                   onSpeakerChange={onSpeakerChange}
-                  tracks={outputTracks}
+                  offerTrack={offerTrack}
                 />
               </section>
             )}
 
             {/* Style last: it is the only section that grows, so it owns the
                 page scroll instead of fighting a nested one. */}
-            {showCaptionStyle && (
+            {isResolve && insertMode === "textplus" && (
               <div ref={styleRef}>
                 <CaptionStyleSection
                   captionStyle={captionStyle}

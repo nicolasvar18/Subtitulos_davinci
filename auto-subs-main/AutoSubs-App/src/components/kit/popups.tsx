@@ -1,5 +1,6 @@
 import * as React from "react"
 import { Check, ChevronDown, X } from "lucide-react"
+import { useTranslation } from "react-i18next"
 import {
   Select as SdkSelect,
   SelectContent,
@@ -220,13 +221,14 @@ type DialogContentProps = React.ComponentProps<typeof SdkDialogContent> & {
 
 /** Dialog content with its backdrop. Put it inside `Dialog`, next to a `DialogTrigger`. */
 function DialogContent({ className, children, closeButton = true, ...props }: DialogContentProps) {
+  const { t } = useTranslation()
   return (
     <>
       <DialogBackdrop className="k-backdrop" />
       <SdkDialogContent className={cn("k-dialog", className as string)} {...props}>
         {children as React.ReactNode}
         {closeButton && (
-          <DialogClose aria-label="Close" data-size="sm" className="k-icon-btn k-dialog-close">
+          <DialogClose aria-label={t("common.close")} data-size="sm" className="k-icon-btn k-dialog-close">
             <X aria-hidden="true" size={14} />
           </DialogClose>
         )}

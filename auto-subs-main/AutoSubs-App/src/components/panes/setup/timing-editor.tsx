@@ -3,6 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import { PillButton, Stepper } from "@/components/kit";
 import type { TimingSettings } from "@/lib/format-presets";
 import { useSettingsStore } from "@/stores/settings-store";
+import type { CustomFormat } from "@/types";
 
 // Limits the inputs allow; the engine rejects values outside its own wider ones.
 const MAX_READING_SPEED = 40;
@@ -28,9 +29,10 @@ function EditorRow({ title, hint, children }: { title: string; hint?: string; ch
 
 // The caption style sets these for the language until the user edits one;
 // Reset to Style goes back to the style's.
-export function TimingEditor({ styleTiming }: {
+export function TimingEditor({ styleTiming, onEdit }: {
   // The style's timing for the language; null without a style or before the formatter gives it.
   styleTiming: TimingSettings | null;
+  onEdit: (patch: Partial<CustomFormat>) => void;
 }) {
   const { t } = useTranslation();
   const saved = useSettingsStore(
@@ -43,19 +45,13 @@ export function TimingEditor({ styleTiming }: {
   );
   const customTiming = useSettingsStore((s) => s.customTiming);
   const hasStyle = useSettingsStore((s) => s.formatStyle !== "custom");
-  const updateSetting = useSettingsStore((s) => s.updateSetting);
   const fromStyle = hasStyle && !customTiming;
   const timing = fromStyle && styleTiming ? styleTiming : saved;
   // An edit copies the style's timing, so wait until the formatter gives it for this language.
   const pending = fromStyle && !styleTiming;
   // The first edit starts from the style's timing, so the other values don't jump.
-  const commit = (key: keyof TimingSettings, value: number) => {
-    if (fromStyle) {
-      for (const [k, v] of Object.entries(timing)) updateSetting(k as keyof TimingSettings, v);
-    }
-    updateSetting(key, value);
-    if (hasStyle) updateSetting("customTiming", true);
-  };
+  const commit = (key: keyof TimingSettings, value: number) =>
+    onEdit({ ...(fromStyle ? timing : {}), [key]: value, ...(hasStyle ? { customTiming: true } : {}) });
   const seconds = t("actionBar.timing.secondsUnit");
 
   const row = (title: string, hint: string, control: React.ReactNode) => (
@@ -144,7 +140,7 @@ export function TimingEditor({ styleTiming }: {
           size="sm"
           variant="ghost"
           disabled={!hasStyle || !customTiming}
-          onClick={() => updateSetting("customTiming", false)}
+          onClick={() => onEdit({ customTiming: false })}
         >
           {t("format.style.reset")}
         </PillButton>
