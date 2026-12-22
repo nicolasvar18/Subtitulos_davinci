@@ -396,12 +396,22 @@ fn spaces_around_marks_follow_the_language() {
 
 #[test]
 fn one_word_mode_shows_phrases_where_there_are_no_spaces() {
-    let mut cfg = PostProcessConfig::for_language("ja");
-    cfg.apply_density(TextDensity::Single);
-    assert_eq!(texts(&process_segments(&[speech("今日はYouTubeを見ました。")], &cfg)), ["今日は", "YouTubeを", "見ました。"]);
-    let mut cfg = PostProcessConfig::for_language("es");
-    cfg.apply_density(TextDensity::Single);
-    assert_eq!(texts(&process_segments(&[speech("Hola a todos.")], &cfg)), ["Hola", "a", "todos."]);
+    let shown = |language: &str, segments: &[Segment]| {
+        let mut cfg = PostProcessConfig::for_language(language);
+        cfg.apply_density(TextDensity::Single);
+        texts(&process_segments(segments, &cfg)).join(" | ")
+    };
+    assert_eq!(shown("es", &[speech("Hola a todos.")]), "Hola | a | todos.");
+    assert_eq!(shown("ja", &[speech("今日はYouTubeを見ました。")]), "今日は | YouTubeを | 見ました。");
+    // A phrase doesn't go on after a pause, nor in another voice.
+    let word = |text: &str, start: f64, speaker: &str| {
+        let words = vec![WordTimestamp { text: text.into(), start, end: start + 0.5, probability: None }];
+        Segment { start, end: start + 0.5, text: text.into(), words: Some(words), speaker_id: Some(speaker.into()), asr: None }
+    };
+    let after = |start: f64, speaker: &str| shown("th", &[word("ดู", 0.0, "1"), word("YouTube", 0.5, "1"), word("YouTube", start, speaker)]);
+    assert_eq!(after(1.0, "1"), "ดูYouTubeYouTube");
+    assert_eq!(after(2.5, "1"), "ดูYouTube | YouTube");
+    assert_eq!(after(1.0, "2"), "ดูYouTube | YouTube");
 }
 
 // --- Other scripts ---

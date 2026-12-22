@@ -922,7 +922,7 @@ fn lay_out(
     let hold_until = following.map_or(media_end, |start| start.min(media_end));
     let on_one_line = |ranges: Vec<Range<usize>>| ranges.into_iter().map(|range| (range.clone(), vec![range.len()])).collect();
     let layout: Vec<(Range<usize>, Vec<usize>)> = if cfg.single_word {
-        on_one_line(one_word_each(&toks))
+        on_one_line(one_word_each(&toks, &cfg))
     } else if !cfg.has_line_limit() {
         on_one_line(whole_stretches(&toks, &cfg, segments))
     } else {
@@ -1420,11 +1420,11 @@ const READING_SPEED_COST: f64 = 20.0;
 
 /// One subtitle per word. Pieces of a word stay together, and without spaces
 /// between words a phrase takes the place of a word.
-fn one_word_each(toks: &[Tok]) -> Vec<Range<usize>> {
+fn one_word_each(toks: &[Tok], cfg: &PostProcessConfig) -> Vec<Range<usize>> {
     let mut words: Vec<Range<usize>> = Vec::new();
     for (index, tok) in toks.iter().enumerate() {
         match words.last_mut() {
-            Some(word) if !tok.starts_unit => word.end = index + 1,
+            Some(word) if !tok.starts_unit && !is_hard_boundary(&toks[index - 1], tok, cfg) => word.end = index + 1,
             _ => words.push(index..index + 1),
         }
     }
