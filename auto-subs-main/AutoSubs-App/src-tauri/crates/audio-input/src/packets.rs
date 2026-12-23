@@ -43,6 +43,8 @@ pub(crate) struct Packets {
     clock: Clock,
     /// The time that counts as zero, in nanoseconds.
     origin: i128,
+    /// The time of the last packet, and where its sound ends, in samples from zero.
+    last: Option<(Timestamp, i64)>,
     info: Info,
     size: u64,
     at: Arc<AtomicU64>,
@@ -119,7 +121,7 @@ pub(crate) fn open(file: File) -> Result<Packets, AudioError> {
         if packet.track_id == track {
             decoder.decode(&packet.as_packet_ref(), &mut mono)?;
             if let Some(format) = decoder.format() {
-                break (nanoseconds(time_base, packet.pts)?, format);
+                break (packet.pts, format);
             }
         }
     };
@@ -133,6 +135,7 @@ pub(crate) fn open(file: File) -> Result<Packets, AudioError> {
         },
         clock: Clock::new(rate),
         origin: origin.max(0),
+        last: None,
         format,
         track,
         time_base,
@@ -178,14 +181,25 @@ impl Packets {
     /// Puts the decoded sound where it belongs. What a packet has too much at its end is
     /// kept: it's a few milliseconds, and in files that were joined or that say
     /// their length wrongly it is real sound.
-    fn place(&mut self, start: i128) -> Result<(), AudioError> {
-        const SECOND: i128 = 1_000_000_000;
-        let samples = (start - self.origin) * i128::from(self.info.rate);
-        let at = i64::try_from((samples + SECOND / 2).div_euclid(SECOND))
-            .map_err(|_| AudioError::damaged("the times in the file are wrong"))?;
+    fn place(&mut self, time: Timestamp) -> Result<(), AudioError> {
+        let at = match self.last {
+            // Matroska can put several packets in a block and give the time of the
+            // first one to all.
+            Some((last, end)) if last == time => end,
+            _ => self.position(time)?,
+        };
         self.clock.place(at, &self.mono)?;
+        self.last = Some((time, at.saturating_add(self.mono.len() as i64)));
         self.mono.clear();
         Ok(())
+    }
+
+    /// Where a time of the file is, in samples from zero.
+    fn position(&self, time: Timestamp) -> Result<i64, AudioError> {
+        const SECOND: i128 = 1_000_000_000;
+        let samples = (nanoseconds(self.time_base, time)? - self.origin) * i128::from(self.info.rate);
+        i64::try_from((samples + SECOND / 2).div_euclid(SECOND))
+            .map_err(|_| AudioError::damaged("the times in the file are wrong"))
     }
 }
 
@@ -213,8 +227,7 @@ impl Source for Packets {
                 continue;
             }
             self.decoder.decode(&packet.as_packet_ref(), &mut self.mono)?;
-            let start = nanoseconds(self.time_base, packet.pts)?;
-            self.place(start)?;
+            self.place(packet.pts)?;
         }
         Ok(true)
     }

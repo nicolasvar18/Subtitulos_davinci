@@ -80,6 +80,60 @@ fn sound_that_starts_after_the_picture_stays_there() {
     }
 }
 
+/// A Matroska file with four packets of 20 ms in each block, and only the block has a
+/// time. ffmpeg doesn't make them; mkvmerge does.
+fn laced(samples: &[i16]) -> Vec<u8> {
+    let element = |id: &[u8], data: &[u8]| {
+        let length = (data.len() as u64 | 1 << 56).to_be_bytes();
+        [id, &length, data].concat()
+    };
+    let sound = [
+        element(&[0xB5], &16_000f64.to_be_bytes()),
+        element(&[0x9F], &[1]),
+        element(&[0x62, 0x64], &[16]),
+    ];
+    let track = [
+        element(&[0xD7], &[1]),
+        element(&[0x73, 0xC5], &[1]),
+        element(&[0x83], &[2]),
+        element(&[0x86], b"A_PCM/INT/LIT"),
+        element(&[0xE1], &sound.concat()),
+    ];
+    let blocks = samples.chunks(4 * 320).enumerate().map(|(index, block)| {
+        assert_eq!(block.len(), 4 * 320);
+        // Track 1, its time in milliseconds, packets of the same size, and three more
+        // after the first.
+        let mut data = vec![0x81, 0, 0, 0x84, 3];
+        data[1..3].copy_from_slice(&(80 * index as i16).to_be_bytes());
+        data.extend(block.iter().flat_map(|sample| sample.to_le_bytes()));
+        element(&[0xA3], &data)
+    });
+    let cluster = [element(&[0xE7], &[0]), blocks.collect::<Vec<_>>().concat()];
+    let about = [
+        element(&[0x2A, 0xD7, 0xB1], &1_000_000u32.to_be_bytes()),
+        element(&[0x4D, 0x80], b"test"),
+        element(&[0x57, 0x41], b"test"),
+    ];
+    let segment = [
+        element(&[0x15, 0x49, 0xA9, 0x66], &about.concat()),
+        element(&[0x16, 0x54, 0xAE, 0x6B], &element(&[0xAE], &track.concat())),
+        element(&[0x1F, 0x43, 0xB6, 0x75], &cluster.concat()),
+    ];
+    let header = [element(&[0x42, 0x82], b"matroska"), element(&[0x42, 0x87], &[4]), element(&[0x42, 0x85], &[2])];
+    [element(&[0x1A, 0x45, 0xDF, 0xA3], &header.concat()), element(&[0x18, 0x53, 0x80, 0x67], &segment.concat())]
+        .concat()
+}
+
+#[test]
+fn packets_that_share_a_time_follow_one_another() {
+    let original: Vec<i16> = signal(0.96, &[0.1, 0.62]).iter().map(|s| (s * 32_767.0) as i16).collect();
+    let mut file = tempfile::Builder::new().suffix(".mkv").tempfile().unwrap();
+    file.write_all(&laced(&original)).unwrap();
+    let (_, samples) = read(file.path()).unwrap();
+    assert_eq!(samples.len(), original.len());
+    assert!(samples.iter().zip(&original).all(|(a, b)| (a * 32_768.0 - f32::from(*b)).abs() < 1.0));
+}
+
 /// Live streams count from when they went on the air.
 #[test]
 fn a_recording_of_a_live_stream_starts_at_zero() {
