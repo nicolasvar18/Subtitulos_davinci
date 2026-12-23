@@ -53,7 +53,8 @@ const PREFS_EVERY: u32 = 10;
 /// A script working on an earlier request leaves ours waiting: that is busy, not
 /// gone. Each sight of it gives the ack this much longer.
 const BUSY_HOLD: Duration = Duration::from_secs(10);
-/// An unanswered request older than this was left by a script that died.
+/// An unanswered request without a sign of life for this long was left by a script that
+/// died. While it adds or restyles captions it gives one about every second.
 const BUSY_MAX_AGE_MS: u64 = 120_000;
 /// A script that dies while it works leaves the same traces as a busy one, so
 /// waiting for it ends at some point.
@@ -78,6 +79,11 @@ const PROGRESS_EVENT: &str = "resolve-progress";
 
 /// Payload fields that hold a path the script or Resolve opens.
 const PATH_FIELDS: [&str; 4] = ["outputDir", "defaultRenderDir", "exportDir", "srtDir"];
+
+/// Requests that change nothing of the user's: it does no harm when the script gets to
+/// one of them after we gave up.
+const HARMLESS: [&str; 6] =
+    ["GetVersion", "GetTimelineInfo", "GetTemplates", "GetExportProgress", "CheckNativeSubtitles", "Ping"];
 
 /// Name of the audio the script exports (`FILE_PREFIX` in audio_export.lua).
 const EXPORTED_AUDIO_PREFIX: &str = "autosubs-exported-audio-";
@@ -488,9 +494,12 @@ impl Mailbox<'_> {
     /// Whether the script is still at work on an earlier request, one we stopped
     /// waiting for.
     fn is_busy(&self, ack: &Ack, id: &str) -> bool {
+        let max_age = Duration::from_millis(BUSY_MAX_AGE_MS);
+        let is_recent = |time: SystemTime| !is_older_than(time, max_age);
+        let made = id_millis(&ack.id).map(|made| UNIX_EPOCH + Duration::from_millis(made));
+        let written = fs::metadata(self.dir.join(ACK_FILE)).and_then(|file| file.modified()).ok();
         ack.id != id
-            && id_millis(&ack.id)
-                .is_some_and(|made| unix_millis().saturating_sub(made) <= BUSY_MAX_AGE_MS)
+            && (made.is_some_and(is_recent) || written.is_some_and(is_recent))
             && self.response(&ack.id, true).is_none()
     }
 }
@@ -664,19 +673,18 @@ async fn exchange(
 
     let result = wait_for_response(mailbox, &id, timeout, |progress| on_progress(&request, progress)).await;
     drop(guard);
+    let gave_up = matches!(&result, Err(e) if e.code == TIMED_OUT || e.code == NOT_RUNNING);
+    if gave_up && !HARMLESS.contains(&request.func.as_str()) {
+        // The script may still get to it, or have just taken it. We report a failure, so
+        // it must not add, say, the captions that the user will send again.
+        if let Err(e) = cancel(mailbox.dir, &id) {
+            tracing::warn!("could not cancel Resolve request {id}: {e}");
+        }
+    } else {
+        delete_file(&mailbox.dir.join(format!("{CANCEL_PREFIX}{id}")));
+    }
     // The sandboxed script can't delete files. A request nobody took goes too.
     delete_file(&request_path);
-    match &result {
-        Err(e) if e.code == TIMED_OUT => {
-            // It may still get to it: then stop, because we report a failure.
-            if let Err(e) = cancel(mailbox.dir, &id) {
-                tracing::warn!("could not cancel Resolve request {id}: {e}");
-            }
-        }
-        _ => {
-            delete_file(&mailbox.dir.join(format!("{CANCEL_PREFIX}{id}")));
-        }
-    }
     result
 }
 

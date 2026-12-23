@@ -155,12 +155,50 @@ async fn a_request_gets_its_answer_and_leaves_nothing() {
     assert!(!dir.path().join(REQUEST_FILE).exists());
 }
 
+/// The id of a request made too long ago to be under way by itself.
+fn old_id() -> String {
+    ((unix_millis() - BUSY_MAX_AGE_MS - 1000) * 1000).to_string()
+}
+
+/// The last sign of life of a script, `age` milliseconds ago.
+fn leave_ack(dir: &Path, id: &str, age: u64) {
+    let path = dir.join(ACK_FILE);
+    fs::write(&path, ack(id, 1)).unwrap();
+    let file = fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(SystemTime::now() - Duration::from_millis(age)).unwrap();
+}
+
+#[tokio::test]
+async fn what_nobody_took_is_not_carried_out_later() {
+    let dir = tempfile::tempdir().unwrap();
+    for (func, cancelled) in [("GetTimelineInfo", 0), ("AddSubtitles", 1)] {
+        let error = ask(dir.path(), json!({ "func": func }), Duration::from_secs(30)).await.unwrap_err();
+        assert_eq!(error.code, NOT_RUNNING);
+        // Asked every few seconds while Resolve is closed, so it leaves no file.
+        assert_eq!(files_named(dir.path(), CANCEL_PREFIX).len(), cancelled, "{func}");
+    }
+}
+
+#[test]
+fn a_script_that_works_for_minutes_is_busy() {
+    let dir = tempfile::tempdir().unwrap();
+    let mailbox = Mailbox { dir: dir.path(), prefs: None };
+    let is_busy = |age| {
+        leave_ack(dir.path(), &old_id(), age);
+        mailbox.is_busy(&mailbox.ack(false).unwrap(), "2")
+    };
+    assert!(is_busy(1500), "it has just said how far it is");
+    assert!(!is_busy(BUSY_MAX_AGE_MS + 1000), "it said nothing for minutes");
+    fs::write(dir.path().join(RESPONSE_FILE), response(&mailbox.ack(false).unwrap().id, true, "{}")).unwrap();
+    leave_ack(dir.path(), &mailbox.ack(false).unwrap().id, 0);
+    assert!(!mailbox.is_busy(&mailbox.ack(false).unwrap(), "2"), "it has answered");
+}
+
 #[tokio::test]
 async fn nobody_there_is_noticed_soon() {
     let dir = tempfile::tempdir().unwrap();
     // A request that was never answered, too long ago to be under way.
-    let old = ((unix_millis() - BUSY_MAX_AGE_MS - 1000) * 1000).to_string();
-    fs::write(dir.path().join(ACK_FILE), ack(&old, 1)).unwrap();
+    leave_ack(dir.path(), &old_id(), BUSY_MAX_AGE_MS + 1000);
     let started = Instant::now();
     let error = ask(dir.path(), json!({ "func": "Ping" }), Duration::from_secs(30)).await.unwrap_err();
     assert_eq!(error.code, NOT_RUNNING);
