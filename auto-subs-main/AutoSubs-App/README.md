@@ -120,7 +120,7 @@ What the pretend backend can't tell (the window, files, the engine, Resolve) nee
 
 | | macOS | Windows | Linux |
 |---|---|---|---|
-| Models | `~/Library/Caches/com.autosubs/models` | `%LOCALAPPDATA%\com.autosubs\models` | `~/.cache/com.autosubs/models` |
+| Models | `~/Library/Application Support/com.autosubs/models` | `%LOCALAPPDATA%\com.autosubs\models` | `~/.local/share/com.autosubs/models` |
 | Transcripts | `~/Library/Application Support/com.autosubs/Transcripts` | `%LOCALAPPDATA%\com.autosubs\Transcripts` | `~/.local/share/com.autosubs/Transcripts` |
 | Settings | `~/Library/Application Support/com.autosubs` | `%APPDATA%\com.autosubs` | `~/.local/share/com.autosubs` |
 | Logs | `~/Library/Logs/com.autosubs` | `%LOCALAPPDATA%\com.autosubs\logs` | `~/.local/share/com.autosubs/logs` |

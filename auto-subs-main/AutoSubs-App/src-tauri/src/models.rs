@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 use serde::Deserialize;
 use tauri::{AppHandle, Manager, Runtime};
@@ -13,17 +14,33 @@ use transcription_engine::model_manager::{DeleteReport, ImportReport, MissingMod
 use transcription_engine::{DiarizeBackend, EngineConfig, ModelManager, TranscribeOptions};
 
 /// The folder the models are kept in, created if needed.
-pub fn get_cache_dir<R: Runtime>(app: AppHandle<R>) -> Result<PathBuf, String> {
-    let model_dir = app
-        .path()
-        .app_cache_dir()
-        .map_err(|_| "Failed to get cache directory".to_string())?
-        .join("models");
+pub fn models_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    let known = |folder: tauri::Result<PathBuf>| folder.map_err(|e| format!("No folder for the models: {e}"));
+    let folder = known(app.path().app_local_data_dir())?.join("models");
+    let before = known(app.path().app_cache_dir())?.join("models");
+    settle(folder, before).map_err(|e| format!("The folder for the models could not be created: {e}"))
+}
 
-    std::fs::create_dir_all(&model_dir)
-        .map_err(|e| format!("Failed to create model cache directory: {}", e))?;
-
-    Ok(model_dir)
+/// The models of AutoSubs 3 are in the folder for caches, which cleaning programs empty,
+/// and a computer without internet can't get them again. They are moved to `folder`, or
+/// used where they are if that can't be done, as between two disks.
+fn settle(folder: PathBuf, before: PathBuf) -> std::io::Result<PathBuf> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    if !folder.exists() && before.is_dir() {
+        if let Some(parent) = folder.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        if let Err(e) = std::fs::rename(&before, &folder) {
+            // Unless another copy of the app has just moved them.
+            if !folder.exists() {
+                tracing::warn!("the models stay in {}: {e}", before.display());
+                return Ok(before);
+            }
+        }
+    }
+    std::fs::create_dir_all(&folder)?;
+    Ok(folder)
 }
 
 /// Runs work that reads and hashes model files, which can take seconds, away
@@ -61,7 +78,7 @@ impl IntoMessage for eyre::Report {
 /// Ids of the models that are ready to use.
 #[tauri::command]
 pub async fn get_downloaded_models<R: Runtime>(app: AppHandle<R>) -> Result<Vec<String>, String> {
-    let manager = ModelManager::new(get_cache_dir(app)?);
+    let manager = ModelManager::new(models_dir(&app)?);
     on_disk(move || manager.list_cached_models()).await
 }
 
@@ -69,7 +86,7 @@ pub async fn get_downloaded_models<R: Runtime>(app: AppHandle<R>) -> Result<Vec<
 /// has on their own; the report says which.
 #[tauri::command]
 pub async fn delete_model<R: Runtime>(model: String, app: AppHandle<R>) -> Result<DeleteReport, String> {
-    let manager = ModelManager::new(get_cache_dir(app)?);
+    let manager = ModelManager::new(models_dir(&app)?);
     on_disk(move || manager.delete_model(&model)).await
 }
 
@@ -95,7 +112,7 @@ pub async fn missing_models<R: Runtime>(
     app: AppHandle<R>,
     options: ModelNeeds,
 ) -> Result<Vec<MissingModel>, String> {
-    let cache_dir = get_cache_dir(app)?;
+    let cache_dir = models_dir(&app)?;
     on_disk(move || missing_in(cache_dir, options)).await
 }
 
@@ -130,7 +147,7 @@ pub async fn import_models_folder<R: Runtime>(
 ) -> Result<ImportReport, String> {
     let _import = IMPORT.try_lock().map_err(|_| "busy: Models are already being imported.".to_string())?;
     IMPORT_CANCELLED.store(false, Ordering::SeqCst);
-    let manager = ModelManager::new(get_cache_dir(app)?);
+    let manager = ModelManager::new(models_dir(&app)?);
     on_disk(move || {
         let report = move |percent: i32| {
             let _ = progress.send(percent);
@@ -191,6 +208,48 @@ mod tests {
         let cache = tempfile::tempdir().unwrap();
         let missing = missing_in(cache.path().to_path_buf(), needs(options)).unwrap();
         missing.into_iter().map(|m| m.id).collect()
+    }
+
+    #[test]
+    fn models_of_the_version_before_are_moved_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, before) = (dir.path().join("data/models"), dir.path().join("cache/models"));
+        std::fs::create_dir_all(&before).unwrap();
+        std::fs::write(before.join("ggml-base.bin"), b"old").unwrap();
+
+        assert_eq!(settle(folder.clone(), before.clone()).unwrap(), folder);
+        assert_eq!(std::fs::read(folder.join("ggml-base.bin")).unwrap(), b"old");
+        assert!(!before.exists());
+
+        // The version before was opened again and left its own.
+        std::fs::create_dir_all(&before).unwrap();
+        std::fs::write(before.join("ggml-base.bin"), b"again").unwrap();
+        assert_eq!(settle(folder.clone(), before.clone()).unwrap(), folder);
+        assert_eq!(std::fs::read(folder.join("ggml-base.bin")).unwrap(), b"old");
+        assert!(before.join("ggml-base.bin").exists());
+    }
+
+    #[test]
+    fn without_older_models_the_folder_is_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("data/models");
+        assert_eq!(settle(folder.clone(), dir.path().join("cache/models")).unwrap(), folder);
+        assert!(folder.is_dir());
+        // On Windows both are the same.
+        assert_eq!(settle(folder.clone(), folder.clone()).unwrap(), folder);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn models_that_cannot_be_moved_stay_in_use() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (data, before) = (dir.path().join("data"), dir.path().join("cache/models"));
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&before).unwrap();
+        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o555)).unwrap();
+        assert_eq!(settle(data.join("models"), before.clone()).unwrap(), before);
+        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     #[test]

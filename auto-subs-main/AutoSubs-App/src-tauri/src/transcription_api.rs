@@ -1,5 +1,5 @@
 use crate::audio_preprocess as audio;
-use crate::models::get_cache_dir;
+use crate::models::models_dir;
 use crate::session_audio;
 use crate::transcript_types::{
     ColorModifier, Sample, SectionTranscript, Segment, Speaker, Transcript, WordTimestamp,
@@ -402,7 +402,7 @@ pub async fn download_model<R: Runtime>(
 ) -> Result<(), String> {
     // The model cache downloader allows only one active download.
     let _job = begin_transcription_job(&ACTIVE_TRANSCRIPTION, &SHOULD_CANCEL)?;
-    let manager = ModelManager::new(get_cache_dir(app)?).with_downloads(true);
+    let manager = ModelManager::new(models_dir(&app)?).with_downloads(true);
     let report = move |percent, _: ProgressType, _: &str| {
         let _ = progress.send(percent);
     };
@@ -417,7 +417,7 @@ pub async fn ensure_models<R: Runtime>(
 ) -> Result<EnsureModelsResponse, String> {
     let _job = begin_transcription_job(&ACTIVE_TRANSCRIPTION, &SHOULD_CANCEL)?;
     let engine = Engine::new(EngineConfig {
-        cache_dir: get_cache_dir(app.clone())?,
+        cache_dir: models_dir(&app)?,
         allow_download: request.allow_download,
         asr_model_path: request.asr_model_path,
         ..Default::default()
@@ -644,7 +644,7 @@ async fn transcribe_to_transcript<R: Runtime>(
     report_progress(100, ProgressType::Prepare, "progressSteps.prepare.normalize");
 
     let output = run_engine(
-        options.engine_config(get_cache_dir(app.clone())?),
+        options.engine_config(models_dir(&app)?),
         samples,
         options.engine_options(),
         captions,
@@ -709,7 +709,7 @@ pub async fn retranscribe_range<R: Runtime>(
     if samples.is_empty() {
         return Err("bad_range: That section is outside the audio.".to_string());
     }
-    let mut config = options.engine_config(get_cache_dir(app.clone())?);
+    let mut config = options.engine_config(models_dir(&app)?);
     let mut engine_options = options.engine_options();
     engine_options.offset = Some(offset + section.from);
     if section.automatic {

@@ -25,6 +25,7 @@
 - Improved editing: every change is saved, also the last one before you close the app.
 - Improved importing SRT files: it takes the ones of other programs, whatever their encoding.
 - Improved downloads: the app asks first, carries on where it was and checks every file.
+- Improved where the models are kept: with the rest of the app's files, which cleaning programs leave alone. The ones you have are moved there.
 - Improved error messages: what happened, what to do, and a button that copies the details without your files' names.
 
 ## Removed
@@ -63,6 +64,7 @@
 - Cada cambio que haces en los subtítulos se guarda, también el último antes de cerrar la app.
 - Se pueden importar los SRT de otros programas, sea cual sea su codificación.
 - Las descargas piden permiso, siguen donde iban y se comprueban.
+- Los modelos se guardan con los demás archivos de la app, donde los programas de limpieza no los borran. Los que ya tenías se mueven ahí.
 - Los errores dicen qué pasó y qué hacer, con un botón que copia los detalles sin los nombres de tus archivos.
 
 **Lo que se quitó**

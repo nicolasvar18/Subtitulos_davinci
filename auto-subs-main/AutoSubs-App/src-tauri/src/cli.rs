@@ -112,7 +112,7 @@ pub async fn run<R: Runtime>(app: AppHandle<R>) -> ! {
 
     // `--import-models <folder>`: for computers without an internet connection.
     if let Some(folder) = arg_str(&matches, "import-models") {
-        let cache_dir = crate::models::get_cache_dir(app).unwrap_or_else(|e| fail(&e));
+        let cache_dir = crate::models::models_dir(&app).unwrap_or_else(|e| fail(&e));
         match ModelManager::new(cache_dir).import_folder(std::path::Path::new(&folder), None, None) {
             Ok(report) => println!("{}", json!(report)),
             Err(e) => fail(&e.ipc_message()),
