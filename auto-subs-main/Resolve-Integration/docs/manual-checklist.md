@@ -65,7 +65,7 @@ seleccionados en… > Línea de tiempo con código de tiempo**.
 | B3 | From the Deliver page, transcribe **Entire Timeline** with tracks 1 and 3 | The same as B2, and track 3 is off again |
 | B4 | Cancel an export of the whole timeline halfway | Within some 10 seconds everything is as before |
 | B5 | Start a render of your own and transcribe | The app says that Resolve is rendering. Your render goes on |
-| B6 | Look at the folder of exported audio in the settings after closing the app | The audio of this session is gone, unless you chose to keep it |
+| B6 | Look at the folder `Audio` of the app’s data (on Linux, `~/Videos/AutoSubs`) while it transcribes and after closing it | The file `autosubs-exported-audio-…` goes when the transcription starts, and nothing is left after closing |
 | B7 | Cancel within a second of pressing **Generate** | No export goes on in Resolve, and everything is as before |
 | B8 | With the app open, open another timeline in Resolve and press **Generate** at once | The app says that another timeline is open. Nothing is exported |
 
