@@ -49,8 +49,24 @@ builds it, which ends with an error on an older one.
 rejects the result: "RoundingModeRTE execution mode must not be specified multiple times".
 The shaders come out the same as before.
 
+## 5. No GPU programs for a computer that doesn't use the GPU
+
+whisper.cpp starts every device it was built with, also with `use_gpu = false`, and
+starting the Metal device compiled its library of programs. macOS keeps the result, but
+the first transcription after installing the app waited 9 to 11 seconds for it (M1 Pro),
+and every later one 0.2 to 0.4. In `whisper.cpp/ggml/src/ggml-metal/ggml-metal-device.m`
+the library is now made by `ggml_metal_device_get_library`, which is only called when
+something is going to run on the GPU.
+
+## 6. A change in whisper.cpp is built
+
+`build.rs` only ran again when `wrapper.h` changed, and it kept the copy of whisper.cpp of
+the first build. A patch to its files was left out of every folder that had been built
+before, without a word. It now runs when anything in `whisper.cpp` changes and brings the
+files that are different.
+
 ## Removal
 
 Delete this directory and the `[patch.crates-io] whisper-rs-sys` entry in
 `AutoSubs-App/src-tauri/Cargo.toml` once whisper-rs-sys ships a whisper.cpp
-that guards the median filter, unless patches 2 to 4 are still needed.
+that guards the median filter, unless patches 2 to 6 are still needed.

@@ -790,10 +790,7 @@ ggml_metal_device_t ggml_metal_device_init(void) {
 
             strncpy(dev->props.name, [[dev->mtl_device name] UTF8String], sizeof(dev->props.name) - 1);
 
-            dev->library = ggml_metal_library_init(dev);
-            if (!dev->library) {
-                GGML_LOG_ERROR("%s: error: failed to create library\n", __func__);
-            }
+            // AutoSubs patch 5: the library is made when it is asked for.
 
             if (dev->props.use_residency_sets) {
                 dev->rsets = ggml_metal_rsets_init();
@@ -878,8 +875,21 @@ void * ggml_metal_device_get_queue(ggml_metal_device_t dev) {
     return dev->mtl_queue;
 }
 
+// AutoSubs patch 5: whisper.cpp starts this device even when nothing will run on the
+// GPU, and compiling the library took 9 to 11 seconds the first time.
 ggml_metal_library_t ggml_metal_device_get_library(ggml_metal_device_t dev) {
-    return dev->library;
+    if (!dev->mtl_device) {
+        return NULL;
+    }
+    @synchronized (dev->mtl_device) {
+        if (!dev->library) {
+            dev->library = ggml_metal_library_init(dev);
+            if (!dev->library) {
+                GGML_LOG_ERROR("%s: error: failed to create library\n", __func__);
+            }
+        }
+        return dev->library;
+    }
 }
 
 void ggml_metal_device_rsets_add(ggml_metal_device_t dev, ggml_metal_rset_t rset) {

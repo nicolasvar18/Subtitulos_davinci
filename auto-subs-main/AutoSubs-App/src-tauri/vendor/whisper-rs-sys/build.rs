@@ -101,20 +101,19 @@ fn main() {
     }
 
     println!("cargo:rerun-if-changed=wrapper.h");
+    // AutoSubs patch 6
+    println!("cargo:rerun-if-changed=whisper.cpp");
 
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let whisper_root = out.join("whisper.cpp");
 
-    if !whisper_root.exists() {
-        std::fs::create_dir_all(&whisper_root).unwrap();
-        fs_extra::dir::copy("./whisper.cpp", &out, &Default::default()).unwrap_or_else(|e| {
-            panic!(
-                "Failed to copy whisper sources into {}: {}",
-                whisper_root.display(),
-                e
-            )
-        });
-    }
+    copy_changed(std::path::Path::new("whisper.cpp"), &whisper_root).unwrap_or_else(|e| {
+        panic!(
+            "Failed to copy whisper sources into {}: {}",
+            whisper_root.display(),
+            e
+        )
+    });
 
     if env::var("WHISPER_DONT_GENERATE_BINDINGS").is_ok() {
         let _: u64 = std::fs::copy("src/bindings.rs", out.join("bindings.rs"))
@@ -372,6 +371,27 @@ fn get_cpp_link_stdlib(target: &str) -> Option<&'static str> {
     } else {
         Some("stdc++")
     }
+}
+
+// AutoSubs patch 6: brings the files that are new or different, and leaves the date of the
+// others alone, so that cmake builds what changed and nothing else.
+fn copy_changed(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let (source, copy) = (entry.path(), to.join(entry.file_name()));
+        if entry.file_type()?.is_dir() {
+            copy_changed(&source, &copy)?;
+        } else if !copy.exists() {
+            std::fs::copy(&source, &copy)?;
+        } else {
+            let contents = std::fs::read(&source)?;
+            if std::fs::read(&copy)? != contents {
+                std::fs::write(&copy, contents)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn add_link_search_path(dir: &std::path::Path) -> std::io::Result<()> {
