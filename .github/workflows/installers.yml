@@ -1,0 +1,220 @@
+name: Installers
+
+# By hand, with Run workflow in the Actions tab, or for a tag like v4.0.0, which also
+# makes a draft of the release with every installer in it.
+on:
+  workflow_dispatch:
+    inputs:
+      linux:
+        description: Linux (deb, rpm, AppImage)
+        type: boolean
+        default: true
+      windows:
+        description: Windows (exe)
+        type: boolean
+        default: true
+      macos:
+        description: macOS (dmg for Apple Silicon and Intel); in a private repository its minutes count tenfold
+        type: boolean
+        default: true
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: auto-subs-main/AutoSubs-App
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: always
+
+jobs:
+  models:
+    name: Models to test with
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: models
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: &models-cache
+          path: models
+          key: models-${{ hashFiles('auto-subs-main/AutoSubs-App/models.json') }}
+          enableCrossOsArchive: true
+          lookup-only: true
+      - if: steps.models.outputs.cache-hit != 'true'
+        run: node scripts/fetch-models.mjs "$GITHUB_WORKSPACE/models"
+
+  linux:
+    name: Build for Linux
+    if: github.event_name == 'push' || inputs.linux
+    # The oldest system with the WebKitGTK that the app needs: a package only works on
+    # systems at least as new as the one it was built on.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: ./.github/actions/build-tools
+      - run: npm ci && npm ci --prefix ../Adobe-Extension
+      - run: npm run installers
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installers-linux
+          path: auto-subs-main/AutoSubs-App/installers/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  linux-check:
+    name: ${{ matrix.package }} on ${{ matrix.image }}
+    needs: [models, linux]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: 'ubuntu:22.04', package: deb }
+          - { image: 'ubuntu:24.04', package: deb }
+          - { image: 'ubuntu:26.04', package: deb }
+          - { image: 'debian:12', package: deb }
+          - { image: 'debian:13', package: deb }
+          - { image: 'fedora:43', package: rpm }
+          - { image: 'rockylinux/rockylinux:10', package: rpm }
+          # Blackmagic supports DaVinci Resolve on Rocky Linux 8.6. Neither 8 nor 9 has
+          # the WebKitGTK that the packages need; the AppImage brings its own.
+          - { image: 'rockylinux/rockylinux:8.6', package: AppImage }
+          - { image: 'rockylinux/rockylinux:9', package: AppImage }
+          - { image: 'archlinux:latest', package: AppImage }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installers-linux
+          path: installers
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: &models-restore
+          path: models
+          key: models-${{ hashFiles('auto-subs-main/AutoSubs-App/models.json') }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb imagemagick
+      - name: Install, transcribe, open, remove
+        run: |
+          package=$(ls "$GITHUB_WORKSPACE"/installers/*.${{ matrix.package }})
+          bash scripts/check-linux-package.sh ${{ matrix.image }} "$package" "$GITHUB_WORKSPACE/models" "$GITHUB_WORKSPACE/out"
+      - id: name
+        if: always()
+        run: echo "name=check-$(tr -c 'a-zA-Z0-9.\n' - <<<'${{ matrix.image }}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ${{ steps.name.outputs.name }}
+          path: out
+          retention-days: 7
+
+  windows:
+    name: Windows
+    needs: models
+    if: github.event_name == 'push' || inputs.windows
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: ./.github/actions/build-tools
+      - run: npm ci && npm ci --prefix ../Adobe-Extension
+      - run: npm run installers
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installers-windows
+          path: auto-subs-main/AutoSubs-App/installers/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *models-restore
+      - name: Install, transcribe, open, uninstall
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem installers\*.exe
+          scripts\check-windows-installer.ps1 $installer "$env:GITHUB_WORKSPACE\models" "$env:GITHUB_WORKSPACE\out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: check-windows
+          path: out
+          retention-days: 7
+
+  macos:
+    name: macOS ${{ matrix.label }}
+    needs: models
+    if: github.event_name == 'push' || inputs.macos
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: arm64, target: aarch64-apple-darwin }
+          - { label: Intel, target: x86_64-apple-darwin }
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: ./.github/actions/build-tools
+      - run: npm ci && npm ci --prefix ../Adobe-Extension
+      - run: rustup target add ${{ matrix.target }} && npm run installers -- --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installers-macos-${{ matrix.label }}
+          path: auto-subs-main/AutoSubs-App/installers/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *models-restore
+      - name: Open the image and transcribe
+        run: |
+          arch -x86_64 /usr/bin/true || softwareupdate --install-rosetta --agree-to-license
+          bash scripts/check-mac-image.sh installers/*.dmg "$GITHUB_WORKSPACE/models" "$GITHUB_WORKSPACE/out"
+
+  release:
+    name: Draft of the release
+    needs: [linux-check, windows, macos]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: installers-*
+          path: installers
+          merge-multiple: true
+      - name: Create it
+        working-directory: installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat -- *.sha256 > SHA256SUMS.txt
+          rm -- *.sha256
+          sha256sum -c SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "AutoSubs ${GITHUB_REF_NAME#v}" --generate-notes -- *
