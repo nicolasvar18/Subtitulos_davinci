@@ -1297,5 +1297,27 @@
       "title": "AutoSubs를 응용 프로그램으로 옮기세요",
       "message": "앱을 닫고 응용 프로그램 폴더로 드래그한 다음 거기에서 여세요. 그 전에는 Resolve에서 열 수 없습니다."
     }
+  },
+  "menuBar": {
+    "about": "{{app}}에 관하여",
+    "services": "서비스",
+    "hide": "{{app}} 가리기",
+    "hideOthers": "기타 가리기",
+    "quit": "{{app}} 종료",
+    "file": "파일",
+    "closeWindow": "윈도우 닫기",
+    "edit": "편집",
+    "undo": "실행 취소",
+    "redo": "실행 복귀",
+    "cut": "오려두기",
+    "copy": "복사하기",
+    "paste": "붙여넣기",
+    "selectAll": "전체 선택",
+    "view": "보기",
+    "fullscreen": "전체 화면",
+    "window": "윈도우",
+    "minimize": "최소화",
+    "zoom": "확대/축소",
+    "help": "도움말"
   }
 }

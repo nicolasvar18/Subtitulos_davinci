@@ -1317,5 +1317,27 @@
       "title": "Déplacez AutoSubs dans Applications",
       "message": "Fermez l'application, faites-la glisser dans le dossier Applications et ouvrez-la depuis là. D'ici là, Resolve ne peut pas l'ouvrir."
     }
+  },
+  "menuBar": {
+    "about": "À propos de {{app}}",
+    "services": "Services",
+    "hide": "Masquer {{app}}",
+    "hideOthers": "Masquer les autres",
+    "quit": "Quitter {{app}}",
+    "file": "Fichier",
+    "closeWindow": "Fermer la fenêtre",
+    "edit": "Édition",
+    "undo": "Annuler",
+    "redo": "Rétablir",
+    "cut": "Couper",
+    "copy": "Copier",
+    "paste": "Coller",
+    "selectAll": "Tout sélectionner",
+    "view": "Présentation",
+    "fullscreen": "Plein écran",
+    "window": "Fenêtre",
+    "minimize": "Placer dans le Dock",
+    "zoom": "Réduire/agrandir",
+    "help": "Aide"
   }
 }

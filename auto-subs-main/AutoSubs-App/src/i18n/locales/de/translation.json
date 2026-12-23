@@ -1317,5 +1317,27 @@
       "title": "AutoSubs in „Programme“ bewegen",
       "message": "Schließe die App, ziehe sie in den Ordner „Programme“ und öffne sie dort. Vorher kann Resolve sie nicht öffnen."
     }
+  },
+  "menuBar": {
+    "about": "Über {{app}}",
+    "services": "Dienste",
+    "hide": "{{app}} ausblenden",
+    "hideOthers": "Andere ausblenden",
+    "quit": "{{app}} beenden",
+    "file": "Ablage",
+    "closeWindow": "Fenster schließen",
+    "edit": "Bearbeiten",
+    "undo": "Widerrufen",
+    "redo": "Wiederholen",
+    "cut": "Ausschneiden",
+    "copy": "Kopieren",
+    "paste": "Einsetzen",
+    "selectAll": "Alles auswählen",
+    "view": "Darstellung",
+    "fullscreen": "Vollbildmodus",
+    "window": "Fenster",
+    "minimize": "Im Dock ablegen",
+    "zoom": "Zoomen",
+    "help": "Hilfe"
   }
 }

@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Settings } from "@/types";
-import { initI18n } from "@/i18n";
+import { initI18n, normalizeUiLanguage } from "@/i18n";
 import { loadFontForLanguage } from "@/lib/font-loader";
+import { showMenuBar } from "@/lib/menu-bar";
 import {
   useSettingsStore,
   hydrateSettingsStore,
@@ -88,7 +89,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const uiLanguage = useSettingsStore((s) => s.uiLanguage);
   useEffect(() => {
     if (!isHydrated) return;
-    initI18n(uiLanguage);
+    const language = normalizeUiLanguage(uiLanguage);
+    initI18n(language);
+    showMenuBar(language).catch((error) => console.warn("The menu bar stays as it was:", error));
   }, [uiLanguage, isHydrated]);
 
   // Lazy-load the appropriate font for the currently selected languages so

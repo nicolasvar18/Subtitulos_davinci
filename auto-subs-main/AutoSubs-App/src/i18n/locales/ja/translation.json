@@ -1297,5 +1297,27 @@
       "title": "AutoSubsを「アプリケーション」に移動",
       "message": "いったん閉じて「アプリケーション」フォルダにドラッグし、そこから開いてください。それまではResolveから開けません。"
     }
+  },
+  "menuBar": {
+    "about": "{{app}}について",
+    "services": "サービス",
+    "hide": "{{app}}を隠す",
+    "hideOthers": "ほかを隠す",
+    "quit": "{{app}}を終了",
+    "file": "ファイル",
+    "closeWindow": "ウインドウを閉じる",
+    "edit": "編集",
+    "undo": "取り消す",
+    "redo": "やり直す",
+    "cut": "カット",
+    "copy": "コピー",
+    "paste": "ペースト",
+    "selectAll": "すべてを選択",
+    "view": "表示",
+    "fullscreen": "フルスクリーン",
+    "window": "ウインドウ",
+    "minimize": "しまう",
+    "zoom": "拡大/縮小",
+    "help": "ヘルプ"
   }
 }

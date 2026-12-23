@@ -422,7 +422,8 @@ const failures = new Map(query.getAll("fail").map((entry) => entry.split(":") as
 async function answer(command: string, args: Args, headers: Record<string, string>): Promise<unknown> {
   if (command.startsWith("plugin:")) {
     const name = command.slice("plugin:".length);
-    if (/^(window|webview|resources)\|/.test(name)) return null;
+    if (name === "menu|new") return [1, "menu"];
+    if (/^(window|webview|resources|menu)\|/.test(name)) return null;
     if (!plugins[name]) throw new Error(`[mock] nothing answers ${command}`);
     return (await plugins[name](args, headers)) ?? null;
   }
