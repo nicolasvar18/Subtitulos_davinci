@@ -4,7 +4,7 @@
 //! its own.
 
 use super::asr::{AsrEngine, LanguageListener, PARAKEET_LANGUAGES};
-use super::check::{judge, without_loops, Problem, Verdict};
+use super::check::{judge, without_loops, without_made_up, Problem, Verdict};
 use super::sections::{same_word, Chunk, Span};
 use super::SAMPLE_RATE;
 use crate::types::WordTimestamp;
@@ -26,8 +26,10 @@ const LISTEN_SECS: f64 = super::language::MIN_DECIDE_SECS;
 const LISTEN_CONFIDENCE: f32 = 0.6;
 /// Confidence a text needs when nothing else says that somebody spoke: the
 /// voice is not certain, or Parakeet heard no words in it. Whisper writes
-/// "Thank you for watching!" over music with 0.5, and up to 0.7.
+/// "Thank you for watching!" over music with 0.5, and up to 0.7. Parakeet
+/// writes "Mmm." over a sound effect with 0.63: a word or two say little.
 const PARAKEET_ALONE: f32 = 0.6;
+const FEW_WORDS_ALONE: f32 = 0.75;
 const WHISPER_ALONE: f32 = 0.75;
 /// The same for voice that was skipped, which may be somebody else in the room.
 const SKIPPED_CONFIDENCE: f32 = 0.75;
@@ -142,6 +144,13 @@ fn stands_alone(verdict: &Verdict, needed: f32) -> bool {
     verdict.problems.iter().all(|p| *p == Problem::LowConfidence) && verdict.confidence.is_some_and(|c| c >= needed)
 }
 
+/// What Parakeet wrote, without what it made up. When that is all there is, it
+/// stays, so that the phrase gets its second chance.
+fn believable(words: Vec<WordTimestamp>) -> Vec<WordTimestamp> {
+    let sure = without_made_up(&words);
+    if sure.is_empty() { words } else { sure }
+}
+
 /// The voice in `phrase` during which nothing was written, one entry for each pause
 /// or word that interrupts it.
 fn skipped(words: &[WordTimestamp], speech: &[Span], phrase: Span) -> Vec<Span> {
@@ -238,6 +247,7 @@ impl Router<'_> {
         let mut out = Vec::new();
         for (span, own, secs) in phrases(chunk, Span::new(f64::NEG_INFINITY, f64::INFINITY)) {
             let words = inside(&words, own);
+            let words = if use_parakeet { believable(words) } else { words };
             // The next tries hear more audio, also what the neighbours write.
             let own = within(own, room);
             let verdict = judge(&words, secs, language);
@@ -252,7 +262,12 @@ impl Router<'_> {
             };
             if !self.sure.iter().any(|s| s.start < span.end && span.start < s.end) {
                 // Most likely an instrument or a noise.
-                if stands_alone(&phrase.verdict, if use_parakeet { PARAKEET_ALONE } else { WHISPER_ALONE }) {
+                let needed = match phrase.words.len() {
+                    _ if !use_parakeet => WHISPER_ALONE,
+                    ..=2 => FEW_WORDS_ALONE,
+                    _ => PARAKEET_ALONE,
+                };
+                if stands_alone(&phrase.verdict, needed) {
                     out.push(phrase);
                 }
                 continue;
@@ -332,6 +347,7 @@ impl Router<'_> {
                 _ => continue,
             };
             let words = run(engine, audio.samples, span, &phrase.language)?;
+            let words = if whisper { words } else { believable(words) };
             let verdict = judge(&words, hole.secs(), &phrase.language);
             if stands_alone(&verdict, SKIPPED_CONFIDENCE) {
                 let engine = engine.name();
@@ -395,7 +411,7 @@ impl Router<'_> {
         let around = Span::new((best.span.start - CONTEXT_SECS).max(0.0), (best.span.end + CONTEXT_SECS).min(audio.secs()));
         if around.secs() <= MAX_CONTEXT_SECS {
             if let Some(parakeet) = self.parakeet.as_deref_mut() {
-                let words = inside(&run(parakeet, audio.samples, around, &language)?, own);
+                let words = believable(inside(&run(parakeet, audio.samples, around, &language)?, own));
                 let verdict = judge(&words, secs, &language);
                 if verdict.score() > best.verdict.score() {
                     best = Phrase { words, verdict, ..best };
@@ -423,7 +439,7 @@ mod tests {
     use std::collections::VecDeque;
 
     /// Answers each call with the next text, spread over the audio. "_" is a word that
-    /// is left out.
+    /// is left out, and "vida~0.1" one with a confidence of its own.
     struct Fake {
         name: &'static str,
         answers: VecDeque<(&'static str, f32)>,
@@ -449,11 +465,14 @@ mod tests {
                 .iter()
                 .enumerate()
                 .filter(|(_, w)| **w != "_")
-                .map(|(i, w)| WordTimestamp {
-                    text: format!(" {w}"),
-                    start: i as f64 * step,
-                    end: (i as f64 + 0.9) * step,
-                    probability: Some(p),
+                .map(|(i, w)| {
+                    let (word, p) = w.split_once('~').map_or((*w, p), |(word, own)| (word, own.parse().unwrap()));
+                    WordTimestamp {
+                        text: format!(" {word}"),
+                        start: i as f64 * step,
+                        end: (i as f64 + 0.9) * step,
+                        probability: Some(p),
+                    }
                 })
                 .collect())
         }
@@ -613,13 +632,30 @@ mod tests {
         let mut w = Fake::new("whisper-base", &[]);
         let out = recognise_unsure(Some(&mut Fake::new("parakeet", &[("hola a todos", 0.66)])), &mut w, "es");
         assert_eq!(text(&out[0]), "hola a todos");
-        for guess in [("uh yeah", 0.45), ("", 0.0), ("Поуту Кава", 0.9)] {
+        let out = recognise_unsure(Some(&mut Fake::new("parakeet", &[("¡Ja, ja!", 0.79)])), &mut w, "es");
+        assert_eq!(text(&out[0]), "¡Ja, ja!");
+        for guess in [("uh yeah", 0.45), ("Mmm.", 0.63), ("", 0.0), ("Поуту Кава", 0.9)] {
             assert!(recognise_unsure(Some(&mut Fake::new("parakeet", &[guess])), &mut w, "es").is_empty(), "{guess:?}");
         }
         assert!(w.calls.is_empty(), "nobody is asked again");
 
         let mut w = Fake::new("whisper-base", &[("ご視聴ありがとうございました", 0.7)]);
         assert!(recognise_unsure(None, &mut w, "ja").is_empty());
+    }
+
+    #[test]
+    fn a_sentence_that_breaks_off_is_not_finished() {
+        let (mut p, mut w) =
+            (Fake::new("parakeet", &[("hola a todos los de~0.4 la~0.2 vida.~0.1", 0.95)]), Fake::new("whisper-base", &[]));
+        let out = recognise(Some(&mut p), &mut w, None, &TWO_SECS, "es");
+        assert_eq!((text(&out[0]).as_str(), out[0].reason), ("hola a todos los", Reason::Supported));
+        assert!(out[0].verdict.is_fine() && w.calls.is_empty());
+
+        // With nothing better than a guess, the phrase gets its second chance.
+        let mut p = Fake::new("parakeet", &[("la vida", 0.2), ("la vida", 0.2)]);
+        let mut w = Fake::new("whisper-base", &[("buenos días", 0.9)]);
+        let out = recognise(Some(&mut p), &mut w, None, &TWO_SECS, "es");
+        assert_eq!((text(&out[0]).as_str(), out[0].reason), ("buenos días", Reason::ParakeetFailed));
     }
 
     #[test]

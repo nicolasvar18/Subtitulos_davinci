@@ -12,7 +12,8 @@
 
 ## Improvements
 - Improved when subtitles start and end: they follow the voice, at the exact frame of the timeline at any frame rate, for hours.
-- Improved how text is split: whole phrases, balanced lines, and rules of their own for Chinese, Japanese, Korean and Thai.
+- Improved how text is split: whole phrases, a new sentence in a new subtitle, balanced lines, and rules of their own for Chinese, Japanese, Korean and Thai.
+- Improved videos with quick cuts: when a sentence is cut short, the app doesn't make up how it ends.
 - Improved the work with Resolve: captions always go on a new track, your tracks, marks, page and render settings are put back, and stopping halfway removes only what the app added.
 - Improved long captions, which are made smaller so they stay inside the frame, and captions in alphabets that the default font doesn't have.
 - Improved captions of vertical videos: they go higher, clear of the description and the buttons of TikTok, Reels and Shorts.
@@ -49,7 +50,8 @@
 
 **Mejoras**
 - Los subtítulos empiezan y acaban con la voz, en el fotograma exacto a cualquier velocidad, durante horas.
-- El texto se parte en frases enteras y líneas parejas, con reglas propias para chino, japonés, coreano y tailandés.
+- El texto se parte en frases enteras, con cada oración en su subtítulo y líneas parejas, y con reglas propias para chino, japonés, coreano y tailandés.
+- En los videos con cortes rápidos, cuando una frase queda a medias la app no se inventa el final.
 - Los subtítulos van siempre a una pista nueva; tus pistas, marcas, página y ajustes de exportación vuelven a su sitio, y si lo detienes a medias se quita solo lo que añadió la app.
 - Los subtítulos largos se achican para caber en el cuadro, y los alfabetos que la fuente no tiene se escriben con otra que sí.
 - En los videos verticales los subtítulos van más arriba, para que no los tapen la descripción y los botones de TikTok, Reels y Shorts.

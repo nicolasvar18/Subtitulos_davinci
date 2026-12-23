@@ -153,10 +153,11 @@ fn parts(text: &str) -> Vec<(&str, &str, &str)> {
 }
 
 /// The term as the person wrote it, in the time and with the confidence of the words
-/// that were there.
+/// that were there. At least one half: it sounds like something the person expects to
+/// hear, so it is no guess, and what looks like a guess is not written.
 fn written(swap: &Swap, run: &[Heard]) -> Vec<Token> {
     let spoken: Vec<f64> = run.iter().flat_map(|w| w.tokens).filter(|t| is_spoken(t)).map(|t| t.logp).collect();
-    let logp = spoken.iter().sum::<f64>() / spoken.len().max(1) as f64;
+    let logp = (spoken.iter().sum::<f64>() / spoken.len().max(1) as f64).max(0.5f64.ln());
     let (start, end) = (run[0].start, run[run.len() - 1].end);
     let names: Vec<&str> = swap.term.split_whitespace().collect();
     let total: usize = names.iter().map(|n| n.chars().count()).sum();
@@ -311,6 +312,16 @@ mod tests {
         assert_eq!(text(&out), "un DaVinci Resolve");
         assert_eq!((out[1].t_start, out[1].t_end), (0.5, 0.7));
         assert_eq!((out[2].t_start, out[2].t_end), (0.7, 0.9));
+    }
+
+    #[test]
+    fn a_term_is_not_a_guess() {
+        let unsure = |text: &str| -> Vec<Token> { heard(text).into_iter().map(|t| Token { logp: -3.0, ..t }).collect() };
+        for name in ["goti", "GOTY"] {
+            let out = apply(unsure(&format!("gana el {name}")), &["GOTY".to_string()], || Ok::<_, &str>(unsure("gana el GOTY"))).unwrap();
+            assert_eq!(text(&out), "gana el GOTY");
+            assert_eq!((out[1].logp, out[2].logp), (-3.0, 0.5f64.ln()));
+        }
     }
 
     #[test]
