@@ -50,11 +50,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # The system the Linux packages are built on.
-          - { system: Linux, runner: ubuntu-22.04, preset: linux }
-          - { system: Windows, runner: windows-2022, preset: windows }
-          - { system: macOS, runner: macos-15, preset: mac-aarch }
+        # Linux on the system its packages are built on. In a private repository a
+        # minute of macOS counts as ten, so pull requests leave it for main there.
+        include: >-
+          ${{ fromJSON(github.event.repository.private && github.event_name == 'pull_request' && '[
+            { "system": "Linux", "runner": "ubuntu-22.04", "preset": "linux" },
+            { "system": "Windows", "runner": "windows-2022", "preset": "windows" }
+          ]' || '[
+            { "system": "Linux", "runner": "ubuntu-22.04", "preset": "linux" },
+            { "system": "Windows", "runner": "windows-2022", "preset": "windows" },
+            { "system": "macOS", "runner": "macos-15", "preset": "mac-aarch" }
+          ]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
