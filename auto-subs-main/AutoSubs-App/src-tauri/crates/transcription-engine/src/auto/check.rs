@@ -5,6 +5,8 @@
 //! with the language heard in the audio. They only judge; nothing here edits
 //! or invents text.
 
+use unicode_normalization::char::is_combining_mark;
+
 use super::sections::same_word;
 use crate::types::WordTimestamp;
 
@@ -292,15 +294,17 @@ fn is_repetitive(text: &str, language: &str) -> bool {
     }) || text.split_whitespace().any(is_loop)
 }
 
-/// A word with the same one to four letters over and over, longer than any laugh. Whisper
-/// gets stuck like that in Hindi.
+/// A word with the same one to four letters over and over, longer than any laugh, or the
+/// same digits, longer than any number. Whisper gets stuck like that in Hindi.
 fn is_loop(word: &str) -> bool {
-    const LETTERS: usize = 16;
-    let letters: Vec<char> = word.chars().filter(|c| c.is_alphabetic()).collect();
-    (1..=4).any(|size| {
-        let same: Vec<bool> = letters.iter().zip(letters.iter().skip(size)).map(|(a, b)| a == b).collect();
-        same.split(|s| !s).any(|run| run.len() + size >= LETTERS)
-    })
+    let stuck = |signs: Vec<char>, limit: usize| {
+        (1..=4).any(|size| {
+            let same: Vec<bool> = signs.iter().zip(signs.iter().skip(size)).map(|(a, b)| a == b).collect();
+            same.split(|s| !s).any(|run| run.len() + size >= limit)
+        })
+    };
+    stuck(word.chars().filter(|c| c.is_alphabetic() || is_combining_mark(*c)).collect(), 16)
+        || stuck(word.chars().filter(|c| c.is_numeric()).collect(), 30)
 }
 
 /// The words without those that are a loop, or that come in the same group of one to four
@@ -404,12 +408,12 @@ mod tests {
     #[test]
     fn getting_stuck_inside_a_word_is_caught() {
         // What Whisper wrote in Hindi, where the vowel is a letter of its own.
-        for (start, piece) in [("पूर्ष्", "व"), ("अपे", "वि"), ("पर", "ाश"), ("", "व्"), ("मिद्", "्श")] {
+        for (start, piece) in [("पूर्ष्", "व"), ("अपे", "वि"), ("पर", "ाश"), ("", "व्"), ("मिद्", "्श"), ("वबश", "़"), ("1-1-1-", "5-5-")] {
             let word = format!("{start}{}", piece.repeat(24));
             assert!(is_loop(&word), "{word}");
             assert!(problems(&format!("और {word} है"), 3.0, "hi").contains(&Problem::Repeated));
         }
-        for word in ["jajajajajaja", "Nooooooo", "Rindfleischetikettierungsüberwachung", "100000000000000000000", "—————————————————"] {
+        for word in ["jajajajajaja", "Nooooooo", "Rindfleischetikettierungsüberwachung", "100000000000000000000", "3.14159265358979323846264338327950288", "—————————————————"] {
             assert!(!is_loop(word), "{word}");
         }
     }
