@@ -1,6 +1,7 @@
 //! The two recognisers behind one interface.
 
 use super::check::is_unspaced;
+use super::chinese;
 use super::SAMPLE_RATE;
 use crate::engines::onnx::{load_on_device, OnnxEngine};
 use crate::engines::parakeet::ParakeetEngine;
@@ -156,8 +157,12 @@ impl WhisperAsr {
             words.extend(clean(group_words(tokens, language)));
         }
         words.retain(|w: &WordTimestamp| w.start < secs);
+        let simplify = language == "zh" && !self.prompt.as_deref().is_some_and(chinese::has_traditional);
         for word in &mut words {
             word.end = word.end.min(secs).max(word.start);
+            if simplify {
+                word.text = chinese::simplified(&word.text);
+            }
         }
         Ok(words)
     }
@@ -187,10 +192,9 @@ impl AsrEngine for WhisperAsr {
     }
 }
 
-/// Some words that settle the alphabet. Whisper writes Chinese in simplified or
-/// traditional characters as it pleases, even within one video, and Hindi in
-/// Latin or Arabic letters. A prompt from the user takes their place, so one in
-/// traditional characters asks for those.
+/// Some words that settle the alphabet, since Whisper also writes Hindi in Latin or
+/// Arabic letters, and Chinese in traditional characters. A prompt from the user takes
+/// their place, so one in traditional characters asks for those.
 fn default_prompt(language: &str) -> Option<&'static str> {
     match language {
         "zh" => Some("以下是普通话的句子。"),

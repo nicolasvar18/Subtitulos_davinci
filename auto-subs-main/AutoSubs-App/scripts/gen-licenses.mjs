@@ -170,6 +170,12 @@ const OTHER_PARTS = [
     files: [path.join(srcTauri, 'crates', 'transcription-engine', 'src', 'formatting', 'budoux', 'LICENSE')],
   },
   {
+    name: 'OpenCC',
+    license: 'Apache-2.0',
+    source: 'https://github.com/BYVoid/OpenCC',
+    files: [path.join(srcTauri, 'crates', 'transcription-engine', 'src', 'auto', 'opencc', 'LICENSE')],
+  },
+  {
     name: 'dkjson',
     license: 'MIT',
     source: 'http://dkolf.de/src/dkjson-lua.fsl/',

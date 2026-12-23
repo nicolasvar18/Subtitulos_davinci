@@ -54,6 +54,7 @@ be used commercially. The app says so before it downloads them.
 | [pyannote-rs](https://github.com/thewh1teagle/pyannote-rs), [parakeet-rs](https://github.com/altunenes/parakeet-rs) | MIT | Copied and changed in `crates/diarize` |
 | [kaldi-native-fbank](https://github.com/csukuangfj/kaldi-native-fbank) | Apache-2.0 | |
 | [BudouX](https://github.com/google/budoux) | Apache-2.0 | Its models say where a line may end in Chinese, Japanese and Thai |
+| [OpenCC](https://github.com/BYVoid/OpenCC) | Apache-2.0 | Its table turns traditional Chinese characters into simplified ones |
 | [Symphonia](https://github.com/pdeljanov/Symphonia) | MPL-2.0 | Reads audio and video files. Used without changes; its source code is at that address |
 | [Tauri](https://github.com/tauri-apps/tauri) | MIT or Apache-2.0 | |
 | [React](https://github.com/facebook/react), [ui-sdk](https://www.npmjs.com/package/@ui-sdk/react) | MIT | |

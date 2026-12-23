@@ -12,6 +12,7 @@
 pub mod asr;
 pub mod boundaries;
 mod check;
+mod chinese;
 pub mod language;
 mod levels;
 mod router;
