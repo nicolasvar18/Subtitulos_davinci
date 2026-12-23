@@ -1,8 +1,11 @@
 import * as React from "react";
-import { FolderOpen, Gauge, Languages, Monitor, Moon, MousePointerClick, Sun, SunMoon, Terminal } from "lucide-react";
+import { FolderOpen, Gauge, Languages, Monitor, Moon, MousePointerClick, PackageX, Scale, Sun, SunMoon, Terminal } from "lucide-react";
 import { DeleteIcon, type DeleteIconHandle } from "@/components/icons/delete";
+import { useTranscriptionRun } from "@/contexts/TranscriptionRunContext";
 import { useSettingsStore } from "@/stores/settings-store";
 import { ask, message } from "@tauri-apps/plugin-dialog";
+import { openPath } from "@tauri-apps/plugin-opener";
+import { resolveResource } from "@tauri-apps/api/path";
 import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import { Badge, PillButton, Row, Segmented, Select as KitSelect, Slab, Switch, Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/kit";
@@ -16,9 +19,11 @@ const actionRowClass = "h-auto min-h-[var(--control-lg)] justify-start gap-3 rou
 
 interface SettingsDialogProps {
   trigger: React.ReactElement;
+  /** The user wants to take the app off this computer. */
+  onRemove: () => void;
 }
 
-export function SettingsDialog({ trigger }: SettingsDialogProps) {
+export function SettingsDialog({ trigger, onRemove }: SettingsDialogProps) {
   const [open, setOpen] = React.useState(false);
   const { theme, setTheme } = useTheme();
   const uiLanguage = useSettingsStore((s) => s.uiLanguage);
@@ -62,13 +67,31 @@ export function SettingsDialog({ trigger }: SettingsDialogProps) {
     }
   }, []);
 
+  const handleOpenLicenses = async () => {
+    try {
+      await openPath(await resolveResource("resources/THIRD_PARTY_LICENSES.txt"));
+    } catch (err) {
+      console.error("[SettingsDialog] failed to open the licenses:", err);
+      await message(String(err), { title: t("settings.licenses"), kind: "error" });
+    }
+  };
+
+  // Where an installer put the app, its own uninstaller does this.
+  const { isProcessing } = useTranscriptionRun();
+  const [canRemove, setCanRemove] = React.useState(false);
+
+  React.useEffect(() => {
+    invoke<boolean>("can_remove_from_computer")
+      .then(setCanRemove)
+      .catch((err) => console.error("[SettingsDialog] failed to read how the app is removed:", err));
+  }, []);
+
   // Command-line tool ("autosubs" on PATH). Status is queried when the dialog
   // opens; install/uninstall are handled by the backend per-platform.
   type CliStatus = {
     installed: boolean;
     manageable: boolean;
     location: string | null;
-    note: string | null;
   };
   const [cliStatus, setCliStatus] = React.useState<CliStatus | null>(null);
   const [cliBusy, setCliBusy] = React.useState(false);
@@ -213,7 +236,7 @@ export function SettingsDialog({ trigger }: SettingsDialogProps) {
                 }
               />
             )}
-            {cliStatus && (
+            {cliStatus && (cliStatus.manageable || cliStatus.installed) && (
               <Row
                 icon={<Terminal size={16} />}
                 label={t("settings.cli.title", "Command-line tool")}
@@ -230,10 +253,8 @@ export function SettingsDialog({ trigger }: SettingsDialogProps) {
                         : t("settings.cli.install", "Install")}
                     </PillButton>
                   ) : (
-                    <span className="k-row-value" data-muted="" title={cliStatus.note ?? undefined}>
-                      {cliStatus.installed
-                        ? t("settings.cli.available", "Available")
-                        : t("settings.cli.notFound", "Not found")}
+                    <span className="k-row-value" data-muted="" title={cliStatus.location ?? undefined}>
+                      {t("settings.cli.available")}
                     </span>
                   )
                 }
@@ -246,6 +267,10 @@ export function SettingsDialog({ trigger }: SettingsDialogProps) {
               <FolderOpen size={16} aria-hidden="true" />
               {t("settings.openLogsFolder")}
             </PillButton>
+            <PillButton variant="ghost" size="lg" className={actionRowClass} onClick={() => void handleOpenLicenses()}>
+              <Scale size={16} aria-hidden="true" />
+              {t("settings.licenses")}
+            </PillButton>
             <PillButton
               variant="ghost"
               size="lg"
@@ -257,6 +282,21 @@ export function SettingsDialog({ trigger }: SettingsDialogProps) {
               <DeleteIcon ref={deleteIconRef} size={16} />
               {t("settings.reset.button")}
             </PillButton>
+            {canRemove && (
+              <PillButton
+                variant="ghost"
+                size="lg"
+                className={`${actionRowClass} text-destructive`}
+                disabled={isProcessing}
+                onClick={() => {
+                  setOpen(false);
+                  onRemove();
+                }}
+              >
+                <PackageX size={16} aria-hidden="true" />
+                {t("settings.remove.button")}
+              </PillButton>
+            )}
           </Slab>
         </div>
       </DialogContent>

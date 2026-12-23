@@ -4,7 +4,8 @@ import { useResolve } from '@/contexts/ResolveContext';
 import { useAdobe } from '@/contexts/AdobeContext';
 import { useIntegration, type Integration } from '@/contexts/IntegrationContext';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { exists, readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
+import { invoke } from '@tauri-apps/api/core';
+import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
 import { downloadDir, basename } from '@tauri-apps/api/path';
 import { toast } from "@ui-sdk/react/toast";
 import i18n from '@/i18n';
@@ -252,7 +253,7 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
     setPlaybackAudio(null);
     void (async () => {
       for (const source of sources) {
-        const there = await exists(source.path).catch(() => false);
+        const there = await invoke<boolean>("find_saved_audio", { path: source.path }).catch(() => false);
         if (documentFilenameRef.current !== filename) return;
         if (there) {
           setPlaybackAudio(source);

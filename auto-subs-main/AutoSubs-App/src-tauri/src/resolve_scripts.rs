@@ -29,6 +29,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::installation;
 use crate::resolve_bridge::{fusion_support_dir, mailbox_dir};
 
 const RESOURCES_PLACEHOLDER: &[u8] = b"[[__AUTOSUBS_RESOURCES_FOLDER__]]";
@@ -67,6 +68,14 @@ pub fn install_resolve_scripts_now<R: tauri::Runtime>(
     install(app, true)
 }
 
+/// Takes the launcher out of Resolve.
+pub fn remove() -> Result<(), String> {
+    match fusion_support_dir() {
+        Some(support) => crate::uninstall::remove(&support.join("Fusion/Scripts/Utility/AutoSubs.lua")),
+        None => Ok(()),
+    }
+}
+
 fn install<R: tauri::Runtime>(app: &tauri::AppHandle<R>, create_tree: bool) -> Result<(), String> {
     use tauri::Manager;
 
@@ -101,6 +110,16 @@ fn install<R: tauri::Runtime>(app: &tauri::AppHandle<R>, create_tree: bool) -> R
             )
         })?;
 
+    // An AppImage is mounted somewhere else every time, and the script stays open
+    // in Resolve when the app is closed and opened again.
+    let resources_folder = if installation::app_image().is_some() {
+        let copy = mailbox_dir()?.with_file_name("resolve-resources");
+        copy_resources(&resources_folder, &copy)?;
+        copy
+    } else {
+        resources_folder
+    };
+
     let app_executable = app_executable_path()
         .ok_or_else(|| "could not determine app executable path".to_string())?;
 
@@ -134,6 +153,18 @@ fn install<R: tauri::Runtime>(app: &tauri::AppHandle<R>, create_tree: bool) -> R
     let _ = fs::remove_file(utility.join("AutoSubs V2.lua"));
     let _ = fs::remove_dir_all(utility.join("AutoSubs"));
 
+    Ok(())
+}
+
+/// Copies what the script may read while it runs.
+fn copy_resources(resources: &Path, target: &Path) -> Result<(), String> {
+    installation::mirror(&resources.join("modules"), &target.join("modules"))?;
+    let [from, to] = [resources, target].map(|folder| folder.join("caption-bin.drb"));
+    let fail = |e| format!("copy {}: {e}", from.display());
+    let template = fs::read(&from).map_err(fail)?;
+    if !fs::read(&to).is_ok_and(|existing| existing == template) {
+        fs::write(&to, template).map_err(fail)?;
+    }
     Ok(())
 }
 
@@ -239,7 +270,7 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 /// The path the Lua side receives as `app_executable`. On macOS that's the
 /// `.app` bundle, not the inner `Contents/MacOS/<bin>` Mach-O.
 fn app_executable_path() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
+    let exe = installation::program().ok()?;
     bundle_root(&exe).or(Some(exe))
 }
 
@@ -380,6 +411,23 @@ mod tests {
         // Absent file is a no-op.
         remove_startup_scriptlib(&root);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn copies_everything_the_script_reads() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("copy");
+        let resources = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources");
+
+        copy_resources(&resources, &target).unwrap();
+        copy_resources(&resources, &target).unwrap();
+        assert!(target.join("modules/bootstrap.lua").is_file());
+        assert!(target.join("caption-bin.drb").is_file());
+        // Every file that the Lua code asks for by name.
+        let core = fs::read_to_string(target.join("modules/autosubs_core.lua")).unwrap();
+        for name in core.split("join_path(resources_path, \"").skip(1).filter_map(|rest| rest.split('"').next()) {
+            assert!(target.join(name).exists(), "{name}");
+        }
     }
 
     #[test]
