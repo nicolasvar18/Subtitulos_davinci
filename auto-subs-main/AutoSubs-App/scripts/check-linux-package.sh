@@ -64,7 +64,11 @@ case $file in
 esac
 if [[ $file != *.AppImage ]]; then
   as_root "ldd /usr/bin/autosubs | tee /dev/stderr | { ! grep 'not found'; }"
-  as_root "test -f /opt/resolve/$script"
+  # The script for Resolve, and what it loads from the folder it names.
+  as_root "
+    folder=\$(grep -om1 '\[\[/usr/lib/[^]]*' /opt/resolve/$script | tr -d '[')
+    test -f \"\$folder/modules/bootstrap.lua\"
+    test -f \"\$folder/caption-bin.drb\""
 fi
 
 echo "== Without internet from here on"

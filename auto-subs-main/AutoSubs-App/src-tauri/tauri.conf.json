@@ -81,9 +81,7 @@
         "files": {
           "/opt/resolve/Fusion/Scripts/Utility/AutoSubs.lua": "gen-resolve-linux/AutoSubs.lua",
           "/etc/xdg/autostart/com.autosubs.resolve-launcher.desktop": "gen-resolve-linux/com.autosubs.resolve-launcher.desktop",
-          "/usr/lib/autosubs/libonnxruntime.so": "runtime/libonnxruntime.so",
-          "/usr/lib/autosubs/resources/AutoSubs.lua": "resources/AutoSubs.lua",
-          "/usr/lib/autosubs/resources/modules": "resources/modules/"
+          "/usr/lib/autosubs/libonnxruntime.so": "runtime/libonnxruntime.so"
         }
       },
       "rpm": {
@@ -102,9 +100,7 @@
         "files": {
           "/opt/resolve/Fusion/Scripts/Utility/AutoSubs.lua": "gen-resolve-linux/AutoSubs.lua",
           "/etc/xdg/autostart/com.autosubs.resolve-launcher.desktop": "gen-resolve-linux/com.autosubs.resolve-launcher.desktop",
-          "/usr/lib/autosubs/libonnxruntime.so": "runtime/libonnxruntime.so",
-          "/usr/lib/autosubs/resources/AutoSubs.lua": "resources/AutoSubs.lua",
-          "/usr/lib/autosubs/resources/modules": "resources/modules/"
+          "/usr/lib/autosubs/libonnxruntime.so": "runtime/libonnxruntime.so"
         }
       }
     },
