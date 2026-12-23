@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useRef, useEffect, useCallback } from 'react';
 import { toast } from "@ui-sdk/react/toast";
 import { Template, TimelineInfo } from '@/types';
-import { getTimelineInfo, getTemplates, cancelExport, ResolveApiError } from '@/api/resolve-api';
+import { getTimelineInfo, getTemplates, cancelExport as stopExport, ResolveApiError } from '@/api/resolve-api';
 import { insertTextPlus, type InsertReport } from '@/api/insert-api';
 import i18n from '@/i18n';
 import { errorCodeOf, isNothingOpen, isOffline } from '@/lib/error-codes';
@@ -9,6 +9,22 @@ import { useConnectionStore } from '@/stores/connection-store';
 import { useIntegration } from '@/contexts/IntegrationContext';
 import { useSettingsStore } from '@/stores/settings-store';
 import { validateExportedAudioFile } from '@/lib/file-utils';
+
+/** The script puts the project back after every export. Say so when Resolve didn't let it. */
+function warnIfNotRestored(result: { restored?: boolean; notRestored?: string[] } | null | undefined) {
+  if (result?.restored !== false) return;
+  console.warn("Not put back after the export:", result.notRestored);
+  toast.warning(i18n.t("errorDialog.notRestored.title"), {
+    id: "not-restored",
+    description: i18n.t("errorDialog.notRestored.message"),
+  });
+}
+
+async function cancelExport() {
+  const result = await stopExport();
+  warnIfNotRestored(result);
+  return result;
+}
 
 interface ResolveContextType {
   timelineInfo: TimelineInfo;
@@ -272,6 +288,7 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
           try {
             progressResult = await getExportProgress();
             consecutiveErrors = 0;
+            warnIfNotRestored(progressResult);
           } catch (pollErr) {
             consecutiveErrors++;
             console.warn(

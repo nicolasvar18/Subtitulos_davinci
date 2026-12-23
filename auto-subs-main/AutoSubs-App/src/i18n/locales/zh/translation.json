@@ -1009,6 +1009,10 @@
     "notTranslated": {
       "title": "文本未翻译",
       "message": "此模型无法在这两种语言之间翻译。字幕使用说话所用的语言。"
+    },
+    "notRestored": {
+      "title": "请检查 Resolve 中的项目",
+      "message": "导出后有些内容未能恢复。请查看音频轨道、入点和出点以及渲染设置。"
     }
   },
   "workspace": {

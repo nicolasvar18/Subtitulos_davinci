@@ -1028,6 +1028,10 @@
     "notTranslated": {
       "title": "Le texte n’a pas été traduit",
       "message": "Ce modèle ne traduit pas entre ces langues. Les sous-titres sont dans la langue parlée."
+    },
+    "notRestored": {
+      "title": "Vérifiez votre projet dans Resolve",
+      "message": "Tout n’a pas été remis en place après l’export. Regardez les pistes audio, les points d’entrée et de sortie et les réglages de rendu."
     }
   },
   "workspace": {

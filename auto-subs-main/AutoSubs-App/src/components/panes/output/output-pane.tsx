@@ -40,8 +40,8 @@ import { EditorPicker } from "@/components/shared/editor-picker";
 import { createPortal } from "react-dom";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 
-/** Resolve keeps about 2 MB for each title until it is closed. */
-const HEAVY_TITLES = 1000;
+/** Resolve keeps 8 to 9 MB and a thread for each animated title until another project is opened. */
+const HEAVY_TITLES = 500;
 
 interface OutputPaneProps {
   isConnected: boolean;

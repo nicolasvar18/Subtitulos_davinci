@@ -77,8 +77,8 @@ Los dos clics hacen falta porque Resolve 21 no deja que una app inserte subtítu
 dice que sí y no inserta nada. La app espera, comprueba el resultado y te avisa si falta
 alguno.
 
-Con más de 1000 subtítulos usa la pista: Resolve guarda unos 2 MB de memoria por cada
-título Text+ hasta que lo cierras.
+Con más de 500 subtítulos usa la pista: Resolve guarda hasta 9 MB de memoria por cada
+título Text+ hasta que abres otro proyecto o lo cierras.
 
 **Qué no hace nunca.** No borra, mueve ni pisa nada de tu línea de tiempo. Si algo falla o
 lo detienes, quita solo lo que ella añadió.

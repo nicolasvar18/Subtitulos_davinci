@@ -78,8 +78,8 @@ The two clicks are needed because Resolve 21 doesn't let an app insert native su
 says that it did, and inserts nothing. The app waits, checks the result and tells you if any
 is missing.
 
-With more than 1000 subtitles use the track: Resolve keeps about 2 MB of memory for each
-Text+ title until you close it.
+With more than 500 subtitles use the track: Resolve keeps up to 9 MB of memory for each
+Text+ title until you open another project or close it.
 
 **What it never does.** It doesn't delete, move or cover anything on your timeline. If
 something fails or you stop it, it removes only what it added.
