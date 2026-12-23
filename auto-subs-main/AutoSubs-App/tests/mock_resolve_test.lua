@@ -1073,7 +1073,7 @@ local function scenarios(sandbox)
         check(result.textFit and result.textFit.from == 0.07 and result.textFit.to < 0.07, "a long line makes the text smaller")
         same(result.textFit.own, 0, "for all captions alike")
         for n = 1, 4 do same(got[n], result.textFit.to, "caption " .. n .. " has the common size") end
-        check(width(long, got[2]) <= 0.921 and width(long, got[2]) > 0.9, "which fills the frame up to its margins", width(long, got[2]))
+        check(width(long, got[2]) <= 0.901 and width(long, got[2]) > 0.88, "which fills the frame up to its margins", width(long, got[2]))
         for _, item in ipairs(tl.tracks.video[2].items) do
             same(item.comp.tools.AutoSubs.__highlight, item.comp.tools.Template.__inputs.Text, "the words are highlighted in their own text")
         end
@@ -1095,7 +1095,7 @@ local function scenarios(sandbox)
         got = sizes(4)
         same(result.textFit.own, 1, "a caption far longer than the others")
         same(got[1], 0.07, "doesn't shrink them")
-        check(width(("d"):rep(100), got[31]) <= 0.93, "and fits by itself", got[31])
+        check(width(("d"):rep(100), got[31]) <= 0.91, "and fits by itself", got[31])
 
         result = app:ask("AddSubtitles", add_request({ { 1, 2, long } }, { templateName = "Basic Template" }))
         check(result.textFit and sizes(5)[1] == result.textFit.to, "a title of the user is sized too")
@@ -1107,6 +1107,66 @@ local function scenarios(sandbox)
         check(result.ok and result.textFit and width(long, result.textFit.to) < 0.95, "also when Resolve doesn't draw it",
             result.textFit and result.textFit.to)
         world.no_pictures = nil
+    end)
+
+    scene("captions away from the edges", { timeline = {} }, function(app, world, tl)
+        local function place(index, n)
+            local inputs = tl.tracks.video[index].items[n].comp.tools.Template.__inputs
+            local window = mock.draw(world, tl.tracks.video[index].items[n].comp.tools.Template).DataWindow
+            return inputs.Center[2], window[2] / 1080, window[4] / 1080
+        end
+        local function add(list, y, name)
+            local result = app:ask("AddSubtitles", add_request(list, name and { templateName = name }
+                or { presetSettings = { TextSize = 0.07, TextPosition = { 0.5, y, 0 } } }))
+            same(result.ok, true, "inserted")
+            return result
+        end
+        local one, two = { { 1, 2, "uno" }, { 2, 3, "dos" } }, { { 1, 2, "uno" }, { 2, 3, "dos\ntres" }, { 3, 4, "cuatro" } }
+        local result = add(one, 0.12)
+        same(world.drawings, nil, "single lines need no measuring")
+        same(place(2, 1), 0.12, "and stay where the style puts them")
+
+        result = add(two, 0.12)
+        local y, bottom = place(3, 2)
+        check(math.abs(bottom - 0.05) < 0.004, "two lines keep the margin", bottom)
+        same(place(3, 1), y, "and the others go with them")
+        same(place(3, 3), y, "also after it")
+        same(result.textFit, nil, "which is not a change of size")
+        local restyled = app:ask("BatchApplyStyle", { subtitleData = transcript(two),
+            presetSettings = { TextSize = 0.07, TextPosition = { 0.5, 0.12, 0 } } })
+        same(place(3, 2), y, "restyling comes to the same place")
+        same(restyled.textFit, nil, "and the same size")
+
+        add({ { 1, 2, "uno\ndos\ntres" } }, 0.12)
+        y, bottom = place(4, 1)
+        check(math.abs(bottom - 0.05) < 0.004, "three lines too", bottom)
+
+        add(two, 0.3)
+        same(place(5, 2), 0.3, "a style with room enough stays")
+
+        add(two, 0.06)
+        local _, single = place(6, 1)
+        y, bottom = place(6, 2)
+        check(y > 0.06 and math.abs(bottom - 0.01) < 0.006, "a style that is lower on purpose stays as low", bottom)
+        check(single > bottom, "for its tallest caption", single)
+
+        add(two, 0.9)
+        local _, _, top = place(7, 2)
+        check(math.abs(top - 0.95) < 0.004, "captions at the top go down", top)
+
+        result = add({ { 1, 2, ("a"):rep(42) .. "\nb" } }, 0.12)
+        _, bottom = place(8, 1)
+        check(result.textFit and math.abs(bottom - 0.05) < 0.004, "with the size that they get", bottom)
+
+        add(two, nil, "Basic Template")
+        y, bottom = place(9, 2)
+        check(math.abs(bottom - 0.05) < 0.004, "a title of the user too", bottom)
+        same(place(9, 1), y, "all of them")
+
+        world.no_pictures = true
+        add(two, 0.12)
+        world.no_pictures = nil
+        same(place(10, 2), 0.12, "stay where they are when Resolve doesn't draw them")
     end)
 
     scene("a title that wraps its text", { timeline = {} }, function(app, world, tl)

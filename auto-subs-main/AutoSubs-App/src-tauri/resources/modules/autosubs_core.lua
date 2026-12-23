@@ -690,7 +690,7 @@ function BatchApplyStyle(req)
         return match.settings
     end
 
-    -- The preset brings its own text size, which may not fit these captions.
+    -- The preset brings its own text size and position, which may not fit these captions.
     local fit
     if restyles then
         local texts, captions = {}, {}
@@ -698,8 +698,10 @@ function BatchApplyStyle(req)
         for _, match in ipairs(matches) do
             local subtitle = subtitles[match.segmentIndex]
             if match.isAnimated and match.template and subtitle then
+                -- The transcript may have changed since the caption was added.
+                match.text = caption_style.read_plain(match.template, "Text") or subtitle.text
                 captions[#captions + 1] = {
-                    text = subtitle.text,
+                    text = match.text,
                     draw = function()
                         caption_style.restyle(match.comp, match.styleTool, settings_of(match))
                         return match.comp, match.template
@@ -723,10 +725,9 @@ function BatchApplyStyle(req)
             local speaker = speaker_list.find(speakers, match.speakerId, speakerIndexById)
 
             if match.isAnimated then
-                local subtitle = subtitles[match.segmentIndex]
-                local size = fit and subtitle and fit.size_of(subtitle.text)
+                local size = fit and match.text and fit.size_of(match.text)
                 local clipSettings = caption_style.with_speaker(
-                    caption_style.with_size(settings_of(match), size), speaker)
+                    caption_style.with_fit(settings_of(match), size, fit and fit.center), speaker)
                 if next(clipSettings) ~= nil then
                     caption_style.restyle(match.comp, match.styleTool, clipSettings)
                     -- Captions from versions that didn't know the name of the curve.

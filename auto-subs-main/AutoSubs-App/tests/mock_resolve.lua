@@ -61,6 +61,7 @@ local SETTER = [[return function(comp, tool, settings)
         tool.__written = (tool.__written or 0) + 1
     end
     if settings.TextSize then comp:FindTool("Template"):SetInput("Size", settings.TextSize) end
+    if settings.TextPosition then comp:FindTool("Template"):SetInput("Center", settings.TextPosition) end
 end]]
 -- Measured: this one fails when the curve isn't called what the macro thinks, as in any
 -- Resolve that isn't in English, and then the words keep the sample's rhythm.
@@ -75,8 +76,8 @@ M.UPDATE_TEXT = [[return function(comp, tool, text)
 end]]
 local WORD_CURVE = "Follower1Retrasarporposicióndelcarácter"
 local GETTER = [[return function(tool)
-    local out = { TextSize = tool.__text_tool.__inputs.Size }
-    for k, v in pairs(tool.__inputs) do if k ~= "TextSize" then out[k] = v end end
+    local out = { TextSize = tool.__text_tool.__inputs.Size, TextPosition = tool.__text_tool.__inputs.Center }
+    for k, v in pairs(tool.__inputs) do if k ~= "TextSize" and k ~= "TextPosition" then out[k] = v end end
     return out
 end]]
 
@@ -107,17 +108,22 @@ local function new_tool(world, inputs, connected)
 end
 
 -- A picture of centred text. As measured, its data window ends at the frame, however
--- much wider the text is.
+-- much larger the text is.
 M.CHARACTER_WIDTH = 0.35 -- of the text size, so that 42 of them at 0.07 take 1.03 frames
+M.LINE_HEIGHT = 0.8      -- of the text size, in frame widths
 function M.draw(world, tool)
     world.drawings = (world.drawings or 0) + 1
     if world.no_pictures then return nil end
-    local text, longest = tool.__inputs.StyledText or tool.__inputs.Text or "", 0
-    for line in text:gmatch("[^\n]+") do longest = math.max(longest, #line) end
+    local text, longest, lines = tool.__inputs.StyledText or tool.__inputs.Text or "", 0, 0
+    for line in text:gmatch("[^\n]+") do longest, lines = math.max(longest, #line), lines + 1 end
     if longest == 0 then return { Width = 1920, Height = 1080 } end
-    local half = longest * tool.__inputs.Size * M.CHARACTER_WIDTH / 2
-    local function x(at) return math.floor(math.max(0, math.min(1, at)) * 1920 + 0.5) end
-    return { Width = 1920, Height = 1080, DataWindow = { x(0.5 - half), 60, x(0.5 + half), 200 } }
+    local size, center = tool.__inputs.Size, tool.__inputs.Center
+    local wide, high = longest * size * M.CHARACTER_WIDTH / 2, lines * size * M.LINE_HEIGHT * 1920 / 1080 / 2
+    local function pixel(at, length) return math.floor(math.max(0, math.min(1, at)) * length + 0.5) end
+    return { Width = 1920, Height = 1080, DataWindow = {
+        pixel(center[1] - wide, 1920), pixel(center[2] - high, 1080),
+        pixel(center[1] + wide, 1920), pixel(center[2] + high, 1080),
+    } }
 end
 
 local function new_comp(world, template)
@@ -134,7 +140,8 @@ local function new_comp(world, template)
         tools.Follower1 = { DelayByCharacterPosition = {
             GetConnectedOutput = function() return { GetTool = function() return tools[WORD_CURVE] end } end,
         } }
-        tools.Template = new_tool(world, { Text = "", Size = 0.08, LayoutType = 0 }, { StyledText = true })
+        tools.Template = new_tool(world, { Text = "", Size = 0.08, Center = { 0.5, 0.15, 0 }, LayoutType = 0 },
+            { StyledText = true })
         tools.AutoSubs.__text_tool = tools.Template
         tools.CharacterLevelStyling1 = new_tool(world, { Text = "" })
         -- Resolve runs the macro's script for Text some time after it is written.
@@ -150,7 +157,7 @@ local function new_comp(world, template)
     elseif not template.no_text_tool then
         tools.Template = new_tool(world, {
             StyledText = "", Font = template.font or "Arial Rounded MT Bold", Style = "Regular",
-            Size = template.size or 0.075, LayoutType = template.wraps and 1 or 0,
+            Size = template.size or 0.075, Center = { 0.5, 0.12, 0 }, LayoutType = template.wraps and 1 or 0,
         })
     end
     function comp:FindTool(name) return tools[name] end

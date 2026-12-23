@@ -96,13 +96,20 @@ videos just the same.
 
 `modules/caption_fit.lua` lets Resolve draw the widest captions, reads the edges
 of that picture (`Output:GetValue(frame).DataWindow`), and gives all captions
-the largest size that leaves 4 % free on each side, never a larger one than the
+the largest size that leaves 5 % free on each side, never a larger one than the
 style asks for. A caption far wider than the others gets a size of its own
 instead of shrinking them all. Titles that wrap their text, and sizes driven by
 another tool, are left alone. The answer says so in `textFit`.
 
-It doesn't look at the height. Two lines at the `y` of the built-in presets
-(0.12) end about 3 % above the bottom edge.
+The height is measured too. Text+ centres the lines on one point, so what is right for
+one line is too low for two. At the `y` of the built-in presets (0.12) and in 16:9, one
+line ends 8 % above the bottom edge, two lines 1 % above it and three below it. When the
+tallest caption of the transcript comes closer than 5 % to the top or bottom edge, all
+captions move away from it by the same amount. A style that already puts a single line
+closer than that is lower on purpose, and there several lines may come as close as one
+does. Restyling comes to the same place, because it starts from the `y` of the style.
+
+5 % on every side is the area that EBU R 95 calls safe for graphics.
 
 ### Fonts
 

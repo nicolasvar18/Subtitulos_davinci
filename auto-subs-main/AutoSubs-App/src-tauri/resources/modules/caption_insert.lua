@@ -296,11 +296,11 @@ local function place_lane(ctx, timeline, lane, track, template, report)
     return result
 end
 
--- Write every caption's text and style. Returns the size that fits the frame when it
--- isn't the one of the style (see caption_fit), and how many captions are left without
--- the moment of each word.
+-- Write every caption's text and style. Returns the size and the place that fit the frame
+-- when they aren't those of the style (see caption_fit), and how many captions are left
+-- without the moment of each word.
 local function style_captions(ctx, timeline, placed, segments, style, report)
-    local function write(entry, size)
+    local function write(entry, size, center)
         ctx.guard(timeline)
         local segment = segments[entry.cue.index]
         local ok, err = pcall(function()
@@ -317,6 +317,7 @@ local function style_captions(ctx, timeline, placed, segments, style, report)
                 language = type(segment.asr) == "table" and segment.asr.language or nil,
                 speaker = style.speaker_of(segment),
                 size = size,
+                center = center,
                 cache = style.cache,
             })
         end)
@@ -343,11 +344,11 @@ local function style_captions(ctx, timeline, placed, segments, style, report)
     local fit = caption_fit.plan(texts, captions)
 
     for n, entry in ipairs(placed) do
-        local size = fit and fit.size_of(texts[n])
+        local size, center = fit and fit.size_of(texts[n]), fit and fit.center
         if not entry.tool then
-            write(entry, size)
-        elseif size then
-            caption_style.text_tool(entry.comp):SetInput("Size", size)
+            write(entry, size, center)
+        elseif fit then
+            caption_style.place(caption_style.text_tool(entry.comp), size, center)
         end
         M.tag(entry.tool, style.transcript_id, entry.cue.index, segments[entry.cue.index].speaker_id)
         entry.item:SetClipColor("Green")

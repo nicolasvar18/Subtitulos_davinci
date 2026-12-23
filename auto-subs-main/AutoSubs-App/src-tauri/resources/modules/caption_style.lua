@@ -75,6 +75,12 @@ function caption_style.text_tool(comp)
     return comp:FindTool("Template") or comp:FindToolByID("TextPlus")
 end
 
+--- Give a Text+ tool another size and position. nil leaves each as it is.
+function caption_style.place(tool, size, center)
+    if size then tool:SetInput("Size", size) end
+    if center then tool:SetInput("Center", center) end
+end
+
 --- Convert a hex colour to Resolve's 0-1 range. Returns nil if unparseable.
 function caption_style.hex_to_rgb(hex)
     local r, g, b = hex:match("^#?(%x%x)(%x%x)(%x%x)$")
@@ -248,12 +254,13 @@ function caption_style.finish_timing(comp, tool, deadline)
     return true
 end
 
---- Copy a preset with another text size. nil leaves it as it is.
-function caption_style.with_size(settings, size)
-    if not size then return settings end
+--- Copy a preset with another text size and position. nil leaves each as it is.
+function caption_style.with_fit(settings, size, center)
+    if not size and not center then return settings end
     local out = {}
     for k, v in pairs(type(settings) == "table" and settings or {}) do out[k] = v end
-    out.TextSize = size
+    out.TextSize = size or out.TextSize
+    out.TextPosition = center or out.TextPosition
     return out
 end
 
@@ -316,8 +323,8 @@ end
       fonts    - font_fallback plan of the transcript (optional)
       language - the caption's own language, for that plan (optional)
       speaker  - speaker whose colour to overlay (optional)
-      size     - text size that keeps the caption in the frame, see caption_fit
-                 (optional)
+      size, center - text size and position that keep the caption in the frame, see
+                 caption_fit (optional)
       cache    - a table the caller keeps for the captions of one template, for what
                  is the same in all of them (optional)
 
@@ -346,7 +353,7 @@ function caption_style.apply(comp, opts)
             tool:SetInput("Font", font.Font)
             if font.Style then tool:SetInput("Style", font.Style) end
         end
-        if opts.size then tool:SetInput("Size", opts.size) end
+        caption_style.place(tool, opts.size, opts.center)
         caption_style.apply_speaker_to_textplus(tool, opts.speaker)
         return tool, kind
     end
@@ -358,7 +365,7 @@ function caption_style.apply(comp, opts)
     end
 
     local settings = opts.fonts and opts.fonts:settings_for(opts.text, opts.language) or opts.settings
-    settings = caption_style.with_size(settings, opts.size)
+    settings = caption_style.with_fit(settings, opts.size, opts.center)
     if opts.speaker then
         settings = caption_style.with_speaker(settings, opts.speaker)
     end

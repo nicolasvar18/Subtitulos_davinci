@@ -158,7 +158,7 @@ npm run dev             # starts the app in dev mode
 | `modules/caption_plan.lua` | Which frames each caption gets, without Resolve |
 | `modules/caption_insert.lua` | Adds captions on new tracks, checks them, and undoes it |
 | `modules/caption_style.lua` | Everything that differs between the two caption kinds |
-| `modules/caption_fit.lua` | The text size that keeps long lines inside the frame |
+| `modules/caption_fit.lua` | The text size and position that keep the captions inside the frame |
 | `modules/font_fallback.lua` | A font that has the characters of the text |
 | `modules/speakers.lua` | Finds the speaker of a caption and their style |
 | `modules/timecode.lua` | Exact frame rates, seconds, frames and timecode |

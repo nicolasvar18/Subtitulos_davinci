@@ -74,7 +74,7 @@ seleccionados en… > Línea de tiempo con código de tiempo**.
 | C1 | Send captions of a video longer than an hour | A new track at the top. Play the first, one in the middle and the last: each appears with its first word |
 | C2 | Compare the tracks with the picture | Nothing moved, cut or switched. The locked track is still locked |
 | C3 | Use a style with a highlight and one that brings the words in one by one | Every word when it is said |
-| C4 | Two lines of 42 characters, in a 1920x1080 and in a 1080x1920 timeline | The text is inside the frame |
+| C4 | One, two and three lines, in a 1920x1080 and in a 1080x1920 timeline | The text keeps about 5 % to every edge |
 | C5 | Captions in Spanish, Russian, Arabic, Japanese and with an emoji | No empty boxes. The app says when it changed the font |
 | C6 | Choose a Fusion title of your own from the media pool | It keeps its look and has the text |
 | C7 | Cancel halfway | The new track is gone, the rest is as before |
@@ -131,7 +131,7 @@ Result of each run. The numbers are in
 | B6 | |
 | C1, C2 | Yes. 2,280 of 2,280 captions on their frame at ten frame rates |
 | C3 | Yes, in the four built-in styles |
-| C4 | Yes, about 6.5 % free on each side |
+| C4 | Yes, 5 % or more to every edge with the default style, also in Japanese and Chinese |
 | C5 | Yes, 35 languages in 20 scripts with the fonts of macOS |
 | C6 | With the basic template of the app only |
 | C7, C8 | Yes, answered in 0.8 to 2.9 s |
