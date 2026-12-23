@@ -29,8 +29,8 @@ Descarga el archivo de tu sistema en
 | macOS 13.3 o posterior, Apple Silicon | `AutoSubs-…-macos-arm64.dmg` |
 | macOS 13.4 o posterior, Intel | `AutoSubs-…-macos-intel.dmg` |
 | Ubuntu 22.04, Debian 12 o posteriores | `AutoSubs-…-linux-x64.deb` |
-| Fedora, Rocky Linux o RHEL 10 | `AutoSubs-…-linux-x64.rpm` |
-| Rocky Linux o RHEL 8 y 9, Arch y otros | `AutoSubs-…-linux-x64.AppImage` |
+| Fedora | `AutoSubs-…-linux-x64.rpm` |
+| Rocky Linux o RHEL 8, 9 y 10, Arch y otros | `AutoSubs-…-linux-x64.AppImage` |
 
 En Windows, Linux y Mac con Intel el procesador debe tener AVX2 (casi todos desde 2015).
 Cuenta con 4 GB de memoria libre y 1 GB de disco para los modelos.

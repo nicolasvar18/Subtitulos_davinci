@@ -29,8 +29,8 @@ Download the file for your system from
 | macOS 13.3 or later, Apple Silicon | `AutoSubs-…-macos-arm64.dmg` |
 | macOS 13.4 or later, Intel | `AutoSubs-…-macos-intel.dmg` |
 | Ubuntu 22.04, Debian 12 or later | `AutoSubs-…-linux-x64.deb` |
-| Fedora, Rocky Linux or RHEL 10 | `AutoSubs-…-linux-x64.rpm` |
-| Rocky Linux or RHEL 8 and 9, Arch and others | `AutoSubs-…-linux-x64.AppImage` |
+| Fedora | `AutoSubs-…-linux-x64.rpm` |
+| Rocky Linux or RHEL 8, 9 and 10, Arch and others | `AutoSubs-…-linux-x64.AppImage` |
 
 On Windows, Linux and Intel Macs the processor needs AVX2, which nearly all have since 2015.
 Count on 4 GB of free memory, and 1 GB of disk for the models.

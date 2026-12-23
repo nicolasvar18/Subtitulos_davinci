@@ -22,12 +22,20 @@ $Out = Resolve-Path $Out
 function Invoke-Checked([string]$Program, [string[]]$Arguments) {
   $log = New-TemporaryFile
   $errors = New-TemporaryFile
-  # The app is a window program: PowerShell only waits for it this way.
+  # The app is a window program: PowerShell only waits for it this way. Not with -Wait,
+  # which would also wait for the part of the app that stays to open it from Resolve.
   # The uninstaller takes its folder without quotes, whatever it is called.
   $quoted = $Arguments | ForEach-Object { if ($_ -match '\s' -and $_ -notlike '_`?=*') { "`"$_`"" } else { $_ } }
-  $process = Start-Process $Program $quoted -Wait -PassThru -NoNewWindow `
+  $process = Start-Process $Program $quoted -PassThru -NoNewWindow `
     -RedirectStandardOutput $log -RedirectStandardError $errors
+  # Without asking for it now, the exit code would be empty.
+  $null = $process.Handle
+  $ended = $process.WaitForExit(300000)
   Get-Content $log, $errors | Write-Host
+  if (-not $ended) {
+    Stop-Process $process
+    throw "$Program $Arguments did not end within five minutes"
+  }
   if ($process.ExitCode -ne 0) { throw "$Program $Arguments ended with $($process.ExitCode)" }
 }
 
@@ -38,6 +46,8 @@ function Assert-Exists([string]$Path, [bool]$Expected = $true) {
 }
 
 Write-Host "== Installing $(Split-Path -Leaf $Installer)"
+# Whether it has VNNI decides how ONNX Runtime multiplies, and once the text.
+Write-Host "on $((Get-CimInstance Win32_Processor).Name)"
 Invoke-Checked $Installer @('/S')
 $entry = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', `
   'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |

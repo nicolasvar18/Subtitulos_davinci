@@ -93,11 +93,11 @@ jobs:
           - { image: 'debian:12', package: deb }
           - { image: 'debian:13', package: deb }
           - { image: 'fedora:43', package: rpm }
-          - { image: 'rockylinux/rockylinux:10', package: rpm }
-          # Blackmagic supports DaVinci Resolve on Rocky Linux 8.6. Neither 8 nor 9 has
-          # the WebKitGTK that the packages need; the AppImage brings its own.
+          # Blackmagic supports DaVinci Resolve on Rocky Linux 8.6. Neither 8, 9 nor 10
+          # has the WebKitGTK that the packages need; the AppImage brings its own.
           - { image: 'rockylinux/rockylinux:8.6', package: AppImage }
           - { image: 'rockylinux/rockylinux:9', package: AppImage }
+          - { image: 'rockylinux/rockylinux:10', package: AppImage }
           - { image: 'archlinux:latest', package: AppImage }
     runs-on: ubuntu-24.04
     timeout-minutes: 20
