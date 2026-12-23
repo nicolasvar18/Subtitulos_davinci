@@ -17,7 +17,10 @@ This document describes how AutoSubs integrates with DaVinci Resolve: architectu
 - Never look up `fu.UIManager`, even as a feature check: it opens an upgrade dialog in the free edition.
 - Start the [resident bridge](#resident-server) from Workspace > Scripts, never via `fusion:Execute`, which blocks Fusion's shared script executor.
 - Never pass a subtitle clip to `MediaPool:AppendToTimeline` on 21.x. It can report success and place nothing, and with `clipInfo` it has crashed Resolve 21.0.3 Free and 21.1.2 Studio ([report](https://github.com/samuelgursky/davinci-resolve-mcp/issues/335)). Import the SRT into the Media Pool and let the user insert it.
-- For [caption previews](docs/caption-styles.md#editing-a-style), export a timeline frame with `Project:ExportCurrentFrameAsStill`. `Composition:Render` from the bridge can crash Resolve.
+- For [caption previews](docs/caption-styles.md#editing-a-style), export a timeline frame with `Project:ExportCurrentFrameAsStill`, on the Color page. `Composition:Render` from the bridge can crash Resolve.
+- Never close a clip's composition with `comp:Close()`: Resolve crashes later on. Never call `GetInput` on an input that another tool drives: Resolve stops answering.
+- Change tracks and clips only on the Edit, Cut or Color page and only on the open timeline, then read them back. Elsewhere the calls return true and do nothing. See [What Resolve does not tell](#what-resolve-does-not-tell).
+- Compare no text that Resolve shows to the user. Job states, clip types, and even the names of Fusion's animation curves are translated.
 
 ## Architecture
 
@@ -32,7 +35,7 @@ flowchart TD
 ```
 
 - **React Frontend**: UI for timeline selection, export settings, subtitle preview
-- **Rust Backend (`resolve_bridge.rs`)**: writes mailbox requests and polls the mailbox and `Fusion.prefs` for the response
+- **Rust Backend (`resolve_bridge.rs`)**: writes mailbox requests and polls the mailbox for the answer
 - **Lua Server (`autosubs_core.lua`)**: file-mailbox loop running inside Resolve (Workspace > Scripts)
 - **Fusion Macro (`autoSubs-macro.setting`)**: Fusion template for animated captions with per-word highlighting
 
@@ -40,10 +43,16 @@ flowchart TD
 
 Resolve 21.1 (free edition) sandboxes the Lua state that runs Workspace > Scripts scripts: `io`, `ffi`, `package`, `require`, `os.execute` and `bmd.readdir` are all nil, so the old `ljsocket` HTTP server on port 56002 can no longer exist. Resolve 21.1.2 also removed `loadfile`, `dofile`, `bmd.readfile`, `fu:SavePrefs` and `fu:LoadPrefs`. The bridge is a file mailbox in a shared dir (`<data_local_dir>/com.autosubs/resolve-bridge`), the only transport:
 
-- **Rust → Lua**: `resolve_bridge.rs` atomically writes `request.lua` (a `return {...}` chunk with an id and a JSON body). The Lua loop picks it up with `AutoSubs_loadfile`: `loadfile` where it exists, otherwise `fu:OpenFile` + `ReadLine` + `load`. `ReadLine` cuts a line at 65535 bytes, so a long body is split over several lines as a `table.concat` of strings. The chunk stays valid for `loadfile`, so one format serves every Resolve version.
-- **Lua → Rust**: an ack and a response (`<id>:<base64 json>`, so Rust never has to parse Lua string escaping). Without `SavePrefs` (21.1.2) they go to `ack.txt` and `response.txt` in the mailbox via `fu:OpenFile` + `WriteLine`. With `SavePrefs` (older versions) the Lua side calls `fusion:SetPrefs("Global.AutoSubsBridge.Ack"/".Response", ...)` then `fusion:SavePrefs()`, which flushes `Fusion.prefs` to disk. Rust polls both.
+- **App → script**: `resolve_bridge.rs` writes `request.json` next to its place and renames it, so it is never seen half-written. An empty `cancel-<id>` stops the request that is running.
+- **Script → app**: `ack.json` when it takes a request, again with the progress while it works, and `response.json` with the result.
 
-The Lua side must not use `io`, `ffi`, `package`, `require`, `loadfile`, `dofile`, `os.execute` or `bmd.readdir` directly anywhere — modules are loaded through `AutoSubs_require` and files through `AutoSubs_loadfile` (see `modules/bootstrap.lua`). For requests with a `filePath`, Rust attaches the parsed JSON as `subtitleData` so Lua does not have to read the file.
+A request and a response have a JSON header on the first line, with the protocol version, the id and the length of the body, and the JSON body on the lines after it. The body is cut every 32 KB because `ReadLine` returns at most 65535 bytes. Without `io` the script can't rename, so the length is what tells a finished file. Everything is ASCII: the app escapes other characters, and the script marks the bytes it can't name (Resolve returns ANSI code page strings on Windows).
+
+The contents are parsed as JSON and never run. A request with another protocol version gets an error that asks to restart the script. Expired requests, repeated ids and files that stay unreadable are dropped. When the script can't write into the folder, it puts the same messages in `Fusion.prefs`, which the app looks at less often.
+
+[`docs/local-subtitles-design.md`](../docs/local-subtitles-design.md#resolve-bridge) has the fields, the functions answered without Resolve and the error codes.
+
+The Lua side must not use `io`, `ffi`, `package`, `require`, `loadfile`, `dofile`, `os.execute` or `bmd.readdir` directly anywhere: modules come through `AutoSubs_require`, and files through `modules/files.lua`, which uses `io` where it exists and `fu:OpenFile` elsewhere. For requests with a `filePath`, Rust attaches the parsed JSON as `subtitleData`.
 
 #### What 21.1.2 leaves for file access
 
@@ -64,9 +73,30 @@ Older versions are not restricted like this. On 21.0.4.5 free (macOS, Apple Sili
 
 Never touch `fu.UIManager`, not even to test whether it exists: on the free edition that lookup alone opens the "You have reached a limitation" upgrade dialog.
 
+### What Resolve does not tell
+
+Measured on 21.0.4.5. Each of these calls reports success, or nothing at all:
+
+| Call | What happens |
+|---|---|
+| `SetTrackEnable` on the Deliver page | Returns true, changes nothing |
+| `SetMarkInOut` on the Deliver page | Loses the Out point |
+| `GetRenderPresetList`, `SetRenderSettings`, `LoadRenderPreset`, `AddRenderJob` | Open the Deliver page. A render range also becomes the timeline's In/Out marks |
+| `AddRenderJob` without a render location | Opens a message, and the script waits until somebody closes it |
+| `SetTrackEnable`, `AddTrack`, `DeleteClips` on a timeline that isn't open | Do nothing. Its tracks all read as disabled |
+| `AppendToTimeline` over an occupied slot | Returns a dead item and adds nothing |
+| `AppendToTimeline` on the Cut and Color pages | Opens the Edit page |
+| `ExportCurrentFrameAsStill` on the Edit page | Exports what the viewer shows, which may be a clip of the media pool |
+| `SetSetting("timelineFrameRate", ...)` on a timeline | Takes 24, 25, 30, 50 and 60. A fractional rate only when it is the project's own |
+| `GetCurrentTimecode` on the Fusion and Media pages, `GetCurrentPage` during a render | nil |
+| `tool:GetData(key)` without that key | Returns no value, so `tonumber(tool:GetData(key))` is an error |
+| `SetInput` on a control of the caption macro | Its script runs 30 to 330 ms later, and now and then not at all |
+
+[`diagnostics/RESULTS-21.0.4.5.md`](diagnostics/RESULTS-21.0.4.5.md) has the measurements.
+
 ### Resident server
 
-The user starts the bridge once per Resolve session from Workspace → Scripts → AutoSubs. From then on it is **resident**: it keeps running after the app closes (so reopening the app reconnects immediately) and the app never starts or stops it.
+The user starts the bridge once per Resolve session from Workspace → Scripts → AutoSubs. From then on it is **resident**: it keeps running after the app closes (so reopening the app reconnects immediately) and the app never starts or stops it. It runs in a process of its own, notices within a second that Resolve is gone, and leaves too.
 
 3.10.0 tried a zero-click start: an `AutoSubs.scriptlib` in the Scripts root handed the bootstrap to `fusion:Execute()` at Resolve launch. That was removed in 3.10.1, and the app now deletes any installed copy. A loop started with `fusion:Execute` holds Fusion's shared script executor until it returns (macro control scripts, `comp:Execute` and the Console all queue behind it, and `bmd.wait` does not yield it), so every scripted macro control stopped responding and Fusion text fields dropped focus for the whole session. **Never run a long-lived loop via `fusion:Execute`.** Details: [docs/resident-bridge-fusion-regression.md](docs/resident-bridge-fusion-regression.md).
 
@@ -84,19 +114,19 @@ The production launcher instead sets `Global.AutoSubsBridge.LaunchRequest` and f
 React Frontend
   → invoke('resolve_bridge', { payload, timeoutSecs })
   → Rust resolve_bridge.rs
-  → write request.lua into the mailbox dir
-  → Lua server (autosubs_core.lua) reads it with AutoSubs_loadfile
-  → Resolve/Fusion API
-  → Lua writes ack + response (mailbox files, or Fusion.prefs before 21.1.2)
-  → Rust polls both → body → Frontend JSON.parse()
+  → write request.json into the mailbox dir
+  → Lua server (autosubs_core.lua) takes it and writes ack.json
+  → Resolve/Fusion API, with progress in ack.json
+  → Lua writes response.json
+  → Rust checks it → result as JSON text → Frontend JSON.parse()
 ```
 
-On failure the Lua server returns:
+A handler that could not do its work answers:
 ```json
-{ "error": "Short user-facing message", "detail": "Raw error", "func": "Failed function name" }
+{ "error": "Short user-facing message", "code": "insert_mismatch", "detail": "Raw error" }
 ```
 
-The frontend `throwIfError` helper in `resolve-api.ts` checks for this and throws a `ResolveApiError`.
+When there is no answer at all, the command fails with `{ code, message, detail }`. The frontend turns both into a `ResolveApiError` and shows a translated text for the `code`.
 
 ## Development Workflow
 
@@ -121,16 +151,25 @@ npm run dev             # starts the app in dev mode
 
 | File | Purpose |
 |---|---|
-| `modules/autosubs_core.lua` | Main server and Resolve API functions |
+| `modules/autosubs_core.lua` | The server loop and the handler of every function |
+| `modules/mailbox.lua` | Requests, progress and answers in the mailbox folder |
+| `modules/files.lua` | Reading and writing files with and without the sandbox |
+| `modules/audio_export.lua` | Exports the audio and puts everything back |
+| `modules/caption_plan.lua` | Which frames each caption gets, without Resolve |
+| `modules/caption_insert.lua` | Adds captions on new tracks, checks them, and undoes it |
 | `modules/caption_style.lua` | Everything that differs between the two caption kinds |
-| `modules/bootstrap.lua` | Platform detection, `AutoSubs_require` module shim, `AutoSubs_loadfile`, base64 |
-| `modules/font_fallback.lua` | Font fallback for non-Latin scripts |
-| `modules/timecode.lua` | Pure-Lua timecode <-> frame conversion |
+| `modules/caption_fit.lua` | The text size that keeps long lines inside the frame |
+| `modules/font_fallback.lua` | A font that has the characters of the text |
+| `modules/speakers.lua` | Finds the speaker of a caption and their style |
+| `modules/timecode.lua` | Exact frame rates, seconds, frames and timecode |
+| `modules/resolve_env.lua` | Access to Resolve and Fusion that doesn't throw |
+| `modules/bootstrap.lua` | Platform, module loading, and one server at a time |
 
 ### Debugging
 
-- **Lua**: Use `print()` — output appears in Resolve's Console (**Script → Console**)
-- **Bridge**: Check Rust backend logs for `resolve_bridge` requests; the mailbox dir is `<data_local_dir>/com.autosubs/resolve-bridge`. Replies land in `ack.txt` and `response.txt` there, or in `Fusion.prefs` under `Global.AutoSubsBridge.*` before 21.1.2
+- **Lua**: Use `print()`. The output appears in Resolve's Console (**Workspace → Console**, in Spanish **Área de trabajo → Consola de comandos**)
+- **Tests without Resolve**: `npm run test:lua` in `AutoSubs-App/` runs the script against `tests/mock_resolve.lua`, a model of Resolve that behaves as measured, with and without the sandbox. `VERBOSE=1` prints what the script says
+- **Bridge**: Check Rust backend logs for `resolve_bridge` requests; the mailbox dir is `<data_local_dir>/com.autosubs/resolve-bridge`. With the script running, `cargo test live_resolve -- --ignored --nocapture` in `src-tauri/` talks to the real Resolve and only reads
 - **Sandbox**: `Resolve-Integration/diagnostics/sandbox_probe.lua` reports what the current Resolve version still allows. Run `sh sandbox_probe_setup.sh` next to it with Resolve closed, then start **AutoSubs Sandbox Probe** from Workspace → Scripts. On macOS with 21.2 the Console can stay empty, and Resolve may crash a few seconds after the probe ends (SIGSEGV in `Fusion::loadstringval`, in a separate script thread; the bridge never uses the calls involved). Start Resolve from a terminal with stdout redirected (`"/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/MacOS/Resolve" > probe.log 2>&1`) to keep the output either way
 - **Audio export, Text+ and SRT**: [`diagnostics/timeline_probe.lua`](diagnostics/README.md#timeline-probe) measures how the current Resolve version renders, places captions and imports subtitles at every frame rate
 - **Fusion**: Inspect tool inputs in the Fusion inspector or check node connections in the Flow view
@@ -139,7 +178,10 @@ npm run dev             # starts the app in dev mode
 
 | Symptom | Fix |
 |---|---|
-| Server not responding | Confirm Resolve is running and the dev script was launched; delete a stale `request.lua` from the mailbox dir if one lingers |
+| Server not responding | Confirm Resolve is running and start the script again from Workspace → Scripts. It has to be started once each time Resolve opens |
+| "different versions" | The script in Resolve is older than the app. Start it again from the menu |
+| Resolve gets slow after many Text+ captions | It keeps their compositions open. Open another project, or quit Resolve; use native subtitles for long videos |
+| Every call hangs | Look for a message window in Resolve. The script waits until it is closed |
 | Macro not found | Verify `autosubs-macro.setting` is in the correct location and re-import if needed |
 | Animation not working | Check KeyStretcherMod connection, verify animation length > 0 and the animation is enabled |
 
@@ -161,7 +203,7 @@ Both scripts are thin **launchers** — they run `modules/bootstrap.lua`, which 
 - **App startup**: release builds run `resolve_scripts.rs`, which substitutes the real paths and writes `Utility/AutoSubs.lua` into the user's Resolve Scripts folder, but only when the content differs, and deletes a 3.10.0 `AutoSubs.scriptlib` from the Scripts root. This means a Tauri app update refreshes the launcher without a reinstall. Dev builds skip it entirely so the dev launcher wins.
 - **Installers** also drop the launcher before the app first runs: the NSIS hook runs `AutoSubs.exe --install-resolve-scripts` (the same Rust path, but pre-seeding the Scripts tree), the macOS pkg postinstall sed-substitutes the bundled file, and deb/rpm ship copies generated by `scripts/gen-resolve-linux.js` into `/opt/resolve/Fusion/Scripts/`.
 - **Hot reload**: `ReloadServer` drops the bundle and reads the updated modules from the resources folder through `AutoSubs_loadfile`. If that fails the running code restarts from the bundle.
-- **Windows**: Lua's `loadfile` reads narrow `fopen` paths, so the baked bytes are ANSI code page (falling back to the 8.3 short path, then UTF-8) rather than UTF-8. How `fu:OpenFile` treats these bytes has not been measured on Windows; if the reply file can't be written, the Lua side falls back to `Fusion.prefs`.
+- **Windows**: Lua's `loadfile` and `io` read narrow `fopen` paths, so the baked bytes are ANSI code page (falling back to the 8.3 short path, then UTF-8) rather than UTF-8. Paths in a request that the code page can't express are sent as 8.3 names and changed back in the answer. How `fu:OpenFile` treats these bytes has not been measured on Windows; if the reply file can't be written, the Lua side falls back to `Fusion.prefs`.
 
 `AutoSubs (Dev).lua` follows the same pattern: `npm run setup-resolve` reads the template from `src-tauri/resources/AutoSubs (Dev).lua` and writes a generated copy — with your repo's absolute path baked in — to Resolve's Scripts folder.
 
@@ -199,19 +241,21 @@ body; a handler that stops or reloads the server returns a control table
 
 | Function | Description |
 |---|---|
-| `ExportAudio` | Exports timeline audio. Non-blocking — poll with `GetExportProgress`. |
-| `GetExportProgress` | Returns export progress `{ active, progress, status }`. |
-| `CancelExport` | Cancels the current audio export. |
-| `GetTimelineInfo` | Returns current timeline metadata (frame rate, duration, tracks). |
-| `GetTemplates` | Lists Fusion templates available in the media pool. |
-| `CheckTrackConflicts` | Checks if subtitles would conflict with existing clips on a track. |
-| `AddSubtitles` | Adds subtitle clips to the timeline using the Fusion macro. |
-| `GeneratePreview` | Renders a single preview frame of a subtitle clip. |
-| `BatchApplyStyle` | Restyles caption clips already on the timeline. |
+| `GetTimelineInfo` | The open timeline: exact frame rate, start, end, marks and tracks. |
+| `ExportAudio` | Starts exporting the chosen tracks to a WAV file. Poll with `GetExportProgress`. |
+| `GetExportProgress` | Progress of the export, and once how it ended. |
+| `CancelExport` | Stops the export and puts everything back. |
+| `GetTemplates` | Fusion titles in the media pool. |
+| `AddSubtitles` | Adds captions as Text+ on a new track, or prepares native subtitles. |
+| `CheckNativeSubtitles` | Whether the user inserted the native subtitles, and where they landed. |
+| `CancelNativeSubtitles` | Takes out what the native mode added. |
+| `GeneratePreview` | An image of an example caption. |
+| `BatchApplyStyle` | Restyles captions that are already on the timeline. |
 | `OpenPresetEdit` | Opens a caption in Fusion for editing and keeps it open. |
 | `SavePresetEdit` | Reads the open caption's values, renders its thumbnail, closes. |
 | `CancelPresetEdit` | Closes the edit session without reading anything. |
 | `JumpToTime` | Moves the playhead to a given time in seconds. |
+| `GetVersion`, `Ping`, `ReloadServer`, `Exit` | The script itself. |
 
 For parameters and return shapes, the Lua handlers in `autosubs_core.lua` are the authoritative reference.
 
@@ -224,6 +268,9 @@ documented separately:
 - [`docs/caption-styles.md`](docs/caption-styles.md) - the two caption kinds, the preset format, the macro, and the editing round trip
 - [`docs/animation-system.md`](docs/animation-system.md) - how the macro implements its animations
 - [`docs/maintainer-template-release.md`](docs/maintainer-template-release.md) - regenerating `caption-bin.drb` for a release
+
+What has to be checked in a real Resolve, and what was, is in
+[`docs/manual-checklist.md`](docs/manual-checklist.md).
 
 ## Platform-Specific Notes
 

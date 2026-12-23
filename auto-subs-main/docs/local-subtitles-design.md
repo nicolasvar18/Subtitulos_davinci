@@ -1,6 +1,6 @@
 # Local subtitles: design and contracts
 
-What this fork adds to AutoSubs 3.11.0, and the interfaces between its parts. Resolve facts below were measured on DaVinci Resolve Free 21.0.4.5 (macOS) with `Resolve-Integration/diagnostics/timeline_probe.lua` and manual runs.
+What this fork adds to AutoSubs 3.11.0, and the interfaces between its parts. Resolve facts below were measured on DaVinci Resolve Free 21.0.4.5 (macOS); the numbers are in [`RESULTS-21.0.4.5.md`](../Resolve-Integration/diagnostics/RESULTS-21.0.4.5.md).
 
 ## Rules
 
@@ -14,7 +14,7 @@ What this fork adds to AutoSubs 3.11.0, and the interfaces between its parts. Re
 - Transcript times are seconds from the start of the timeline, as before.
 - Frame rates are rational: 23.976 = 24000/1001, 29.97 = 30000/1001, 47.952 = 48000/1001, 59.94 = 60000/1001, 119.88 = 120000/1001, otherwise n/1.
 - `frame = timelineStartFrame + floor(seconds * num / den + 0.5)`. A cue's end is converted the same way; its duration is the difference. Never add rounded durations together.
-- SRT for Resolve's "using timecode" import: `ms = floor((frame + 0.3) * 1000 * den / num + 0.5)` with the absolute timeline frame. Resolve reads SRT time as real time; 28 of 28 cues landed on the exact frame at 23.976, 25, 29.97 DF and 30 fps, from 00:00:00:00 and 01:00:00:00.
+- SRT for Resolve's "using timecode" import: `ms = floor((frame + 0.3) * 1000 * den / num + 0.5)` with the absolute timeline frame. Resolve reads SRT time as real time: 120 of 120 cues spread over two hours landed on their exact frame at each of 23.976, 24, 25, 29.97 DF, 29.97 NDF, 30, 50, 59.94 DF and 60 fps.
 - Exported SRT/VTT files start at zero and use the cue times rounded (not floored) to milliseconds.
 - `frameRate: { num, den }` in the options of `transcribe_audio` and `reformat_subtitles` is the timeline's rate. With it, the gap a style leaves between captions is a whole number of frames (2 in Standard); without it, a time.
 
@@ -93,35 +93,73 @@ Failures are `code: sentence`. The codes for models are `models_missing`, `no_ne
 
 ## Resolve bridge
 
-Messages are JSON files in the user's data folder, written atomically: `{ protocol, id, func, timeoutSecs, ... }` and `{ protocol, id, ok, ... }`. Unknown protocol versions, other ids and expired messages are ignored and removed. Long messages are split below the 65535 byte `ReadLine` limit.
+`resolve_bridge.rs` and `modules/mailbox.lua` leave each other files in `<data folder>/com.autosubs/resolve-bridge`, one request at a time:
 
-`GetTimelineInfo` also returns `frameRate { num, den, dropFrame }`, `startFrame`, `endFrame`, `startTimecode`, `markIn`, `markOut`, `subtitleTracks`, `resolveVersion`, `isStudio`.
+| File | Written by | Content |
+|---|---|---|
+| `request.json` | app | header, then the body `{ func, ... }` |
+| `ack.json` | script | `{ protocol, id, seq }` when it takes the request, then the same with `stage`, `done` and `total` while it works |
+| `response.json` | script | header, then the result |
+| `cancel-<id>` | app | empty; the script stops that request |
+
+- The header is one line of JSON: `{ protocol: 2, id, bytes, created, timeoutSecs }` in a request and `{ protocol: 2, id, bytes, ok }` in an answer. `bytes` is the length of the body and tells a finished file from one that is being written. The body is cut into lines of 32 KB, because `ReadLine` returns at most 65535 bytes. Everything is ASCII.
+- Nothing in the folder is trusted or run as code. A request with another protocol gets `bridge_protocol`. An id that was handled before, a request whose timeout passed and a file that can't be read five times in a row are dropped. The app removes what older sessions left.
+- The script has 2 seconds to take a request. If it is still busy with another one the app waits up to a minute. `timeoutSecs` (180 by default) counts from the last sign of life, so progress keeps a long job going.
+- Without `io` (21.1 and later) the script reads and writes with `fu:OpenFile`. If it can't write there, the same messages go to `Fusion.prefs` in base64.
+
+The command `resolve_bridge` returns the result as JSON text. When a request gets no result it fails with `{ code, message, detail? }`. A handler that could not do its work does answer: `{ error, code, detail }`.
+
+The event `resolve-progress` carries `{ id, func, stage, done, total }`. For `AddSubtitles` the stage is `place` and then `text`.
+
+Three functions are answered by Rust, without Resolve: `CancelRequest { target? }` returns `{ cancelled }`, `DeleteExportedAudio { path }` returns `{ deleted }`, and `CleanExportedAudio { dir, olderThanHours, keep? }` returns `{ deleted }`, the number of files.
+
+`GetTimelineInfo` also returns `frameRate { num, den, dropFrame }`, `startFrame`, `endFrame`, `startTimecode`, `markIn`, `markOut` (timeline frames, both included), `subtitleTracks`, `resolveVersion`, `isStudio`.
 
 ### Audio export
 
-- `SetTrackEnable` returns true but does nothing on the Deliver page. Tracks are changed on the Edit page, checked with `GetIsTrackEnabled`, and then the export starts.
-- Any render setting call switches to the Deliver page, so the restore order is: preset and format, marks, tracks (on the Edit page), and the user's page last.
-- The user's state is restored after success, failure and cancellation.
+`ExportAudio { inputTracks, outputDir, exportRange: "entire" | "inout", defaultRenderDir }` starts the render, `GetExportProgress` tells how it goes and how it ended, and `CancelExport` stops it.
+
+- `SetTrackEnable` returns true but does nothing on the Deliver page. Tracks are changed on the Edit page, checked with `GetIsTrackEnabled`, and then the export starts. Locked tracks work and stay locked.
+- WAV can only be chosen by loading the "Audio Only" preset. Both ends of the range are rendered.
+- What the user had is saved before the first render call, because even `GetRenderPresetList` opens the Deliver page, and also to `export-state.json`, so it comes back after a crash when the script starts again.
+- The order for putting things back is: preset, format, location, name and range; then on the Edit page the marks, tracks and playhead; the user's page last. It is the same after success, failure and cancellation. `restored: false` and `notRestored` tell what would not come back.
+- Resolve can't go back to having no render location, and adding a job without one opens a message that blocks the script. A project without a location is left with `defaultRenderDir`.
+- An export whose percentage stands still for 3 minutes is stopped with `render_stalled`.
+- `audioInfo.offset` is the exact distance in seconds from the start of the timeline to the start of the file.
 
 ### Insert as Text+ (`AddSubtitles`, `mode: "textplus"`)
 
-- Always on a new video track.
-- `duration = floor(endFrame * timelineFps / templateFps)`, exclusive end, exact rationals, `startFrame = 0`. The largest `endFrame` for a wanted duration is `ceil((want + 1) * tpl / tl) - 1`. Templates at 60 fps reach every duration.
-- A clip over an occupied slot is dropped without an error, so cues never overlap and the track is read again afterwards.
-- Returns `{ ok, trackIndex, trackName, requested, placed, mismatches: [{ index, wantStart, gotStart, wantDuration, gotDuration }], rolledBack }`. On a mismatch or error only the clips and the track made by the app are removed.
+- Always on a new video track. Speakers with a track of their own get one new track each, and captions that overlap go to a second one.
+- `duration = floor(endFrame * timelineFps / templateFps)`, exclusive end, exact rationals, `startFrame = 0`. The largest `endFrame` for a wanted duration is `ceil((want + 1) * tpl / tl) - 1`. A template slower than the timeline can't make every duration, so the bundled ones run at 60 fps. With a slower one captions end up to a frame early (`adjusted`), never late.
+- A clip over an occupied slot is dropped without an error, so captions never overlap and the track is read again afterwards, and once more after writing the text.
+- Returns `{ ok, trackIndex, trackName, tracks, requested, placed, mismatches: [{ index, wantStart, gotStart, wantDuration, gotDuration }], rolledBack, skippedCaptions: [{ index, reason }], shortened, adjusted, untimed, fontSwap?, textFit? }`. On a mismatch, an error or a cancellation the app's own tracks are removed and `rolledBack` tells whether that worked. A track on which somebody put something else meanwhile stays, without our clips.
+- Tracks and clips can only be changed on the timeline that is open. When the user opens another one the insert stops with `timeline_changed`, and the first timeline is opened for a moment to undo it.
+- **Words**: every word gets the exact frame at which it is said. The macro finds the curve it writes that to by its English name, which fails in a translated Resolve, so the script gives it the real name. `untimed` counts captions whose words could not be timed.
+- **Width**: Text+ neither breaks nor shrinks a line that is too long. 42 characters in the default style need 1.05 frame widths. Resolve draws the widest captions first, and all of them get the size that leaves 4 % free on each side. A caption far wider than the others gets a size of its own. `textFit` is `{ from, to, own }`.
+- **Memory**: Fusion keeps the composition of every Text+ clip whose text was written open until another project is opened: 8 to 9 MB and a thread for an animated caption, 3.4 MB for a basic one. For long videos the native track is the better choice.
 
 ### Insert as native subtitles (`AddSubtitles`, `mode: "native"`)
 
-- Writes the SRT, imports it into the `AutoSubs` bin, adds a new subtitle track and turns it on, and returns `{ ok, awaitingUser: true, clipName, binName, trackIndex, cues }`.
-- The user then right-clicks the clip and picks **Insert Selected Subtitles to... > Timeline Using Timecode** (Spanish: **Insertar subtítulos seleccionados en… > Línea de tiempo con código de tiempo**).
+- Writes the SRT to `srtDir` (by default `<data folder>/com.autosubs/Subtitles`), imports it into the `AutoSubs` bin, adds a new subtitle track, turns it on, selects the clip and returns `{ ok, awaitingUser: true, clipName, binName, srtPath, trackIndex, trackName, requested, cues: [{ index, start, duration }], skippedCaptions, shortened }`.
+- The user then right-clicks the clip and picks **Insert Selected Subtitles to... > Timeline Using Timecode** (Spanish: **Insertar subtítulos seleccionados en… > Línea de tiempo con código de tiempo**). Only the menu of the media pool has it.
 - Without a subtitle track Resolve inserts nothing and says nothing. With several, it writes to the highest enabled track and overwrites what is there. That is why the app adds and enables a new top track first.
-- `CheckNativeSubtitles({ trackIndex, cues })` reads the track and returns the same shape as Text+ (`placed`, `mismatches`), or `{ ok: false, waiting: true }` while it is empty.
+- `CheckNativeSubtitles({ trackIndex, cues })` reads the track and returns the same shape as Text+ (`placed`, `mismatches`, `extra`), or `{ ok: false, waiting: true }` while it is empty. `CancelNativeSubtitles` takes out the track and the clip, before or after the user inserted them.
 - `MediaPool:AppendToTimeline` is never called with subtitle clips on 21.x: it can report success without inserting and, with clipInfo on 21.1.2, it can close Resolve.
+
+### Previews
+
+`GeneratePreview` puts an example caption on a new track, hides the other video and subtitle tracks, exports the frame and takes it all away again. The still is taken on the Color page: on the Edit page Resolve exports whatever the viewer shows, which is the clip of the media pool the user clicked last.
 
 ### Error codes
 
-`no_project`, `no_timeline`, `no_audio_track`, `track_toggle_failed`, `render_failed`, `render_cancelled`, `locked_timeline`, `template_missing`, `insert_mismatch`, `insert_failed`, `native_waiting`, `bridge_timeout`, `bridge_protocol`, `script_not_running`.
+`no_project`, `no_timeline`, `no_audio_track`, `track_toggle_failed`, `render_busy`, `render_failed`, `render_stalled`, `render_cancelled`, `locked_timeline`, `template_missing`, `insert_mismatch`, `insert_failed`, `insert_cancelled`, `timeline_changed`, `native_waiting`, `unknown_function`, `handler_failed`, `script_not_running`, `bridge_timeout`, `bridge_protocol`, `bridge_failed`.
 
 ## Fonts
 
-The bundled template uses Arial Rounded MT Bold, which draws empty boxes for Cyrillic, Greek, Chinese, Japanese, Korean, Hebrew, Arabic and Thai. When the user keeps the default font, the app picks a family that covers the script of the text.
+Text+ draws an empty box for every character the font lacks; it never looks for another font. The bundled captions use Arial Rounded MT Bold, which only has Western European letters.
+
+- The text itself decides, character by character, not the language. Polish, Czech, Turkish, Romanian or Vietnamese letters need another font as much as Cyrillic or Japanese.
+- The decision is for the whole transcript, so the font doesn't change from one caption to the next. Only a caption in a script of its own gets another one.
+- Each script has an ordered list of families for macOS, Windows and Linux, and the first one installed is used. A font that has the letters but no digits or punctuation is skipped when the transcript has them.
+- This happens only while the caption uses one of the bundled fonts, or a font that isn't installed. Any other font is the user's choice and stays.
+- `fontSwap` is `{ from, to, language, script, captions, missing }`. `to` is missing when no installed font has the script.

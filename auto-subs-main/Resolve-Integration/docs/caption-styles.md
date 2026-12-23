@@ -15,7 +15,7 @@ of the integration's complexity comes from supporting both.
 ## One place owns the difference
 
 Everything that differs between the two lives in
-[`modules/caption_style.lua`](../AutoSubs-App/src-tauri/resources/modules/caption_style.lua):
+[`modules/caption_style.lua`](../../AutoSubs-App/src-tauri/resources/modules/caption_style.lua):
 which kind a comp holds, how text and word timings go in, how preset values are
 read and written, and how a speaker's colour is applied. Placing subtitles
 (`AddSubtitles`), restyling existing clips (`BatchApplyStyle`) and rendering a
@@ -23,9 +23,9 @@ thumbnail (`GeneratePreview`) each call into it rather than carrying their own
 copy of the branch, which is how the three had previously drifted apart.
 
 On the app side the matching pieces are
-[`src/lib/caption-style.ts`](../AutoSubs-App/src/lib/caption-style.ts) (which
+[`src/lib/caption-style.ts`](../../AutoSubs-App/src/lib/caption-style.ts) (which
 style is selected, and what to send for it) and
-[`src/components/captions/`](../AutoSubs-App/src/components/captions) (the
+[`src/components/panes/output/`](../../AutoSubs-App/src/components/panes/output) (the
 picker, the gallery and the Fusion editing round trip).
 
 ## Presets
@@ -60,14 +60,69 @@ user added or removed a track mid session. Teardown also refuses to touch a
 timeline that is not the one the clip was added to, and a track stranded by a
 crash or a hot reload is swept when the next session opens.
 
+## What the script takes care of
+
+### Words that follow the voice
+
+Both the highlight and the word by word animation read `WordTiming` from the
+macro's data: a list of words, each with the frame at which it is said. The
+script writes frames of the clip, rounded like the captions themselves, so a
+word never comes a frame before or after its caption.
+
+The macro turns that list into the keyframes of a curve with a control script,
+and that needs help in three ways:
+
+- It finds the curve by its English name, "Follower1DelaybyCharacterPosition".
+  A translated Resolve translates the name ("Follower1Retrasarporposicióndelcarácter"
+  in Spanish), the script of the macro fails, and every caption keeps the
+  rhythm of the sample. `name_word_curve` writes the real name into the macro's
+  data. This also repairs captions that older versions left on the timeline,
+  once they are restyled.
+- Resolve runs a control script some time after the input changes, and now and
+  then not at all. `finish_timing` waits for it and then does it itself.
+- Should the words of a caption have no moments even then, they come in with the
+  rhythm of the sample. The answer of `AddSubtitles` counts those captions in
+  `untimed`, and the app says so.
+
+Values are written with the composition locked, and only those that change.
+Without that Resolve draws the caption again after every value, and a caption
+took 0.4 to 0.9 seconds instead of 0.1.
+
+### Text that fits
+
+Text+ neither breaks nor shrinks a line that is too long. It runs off both sides
+of the frame. Sizes are a share of the frame's width, so it happens in vertical
+videos just the same.
+
+`modules/caption_fit.lua` lets Resolve draw the widest captions, reads the edges
+of that picture (`Output:GetValue(frame).DataWindow`), and gives all captions
+the largest size that leaves 4 % free on each side, never a larger one than the
+style asks for. A caption far wider than the others gets a size of its own
+instead of shrinking them all. Titles that wrap their text, and sizes driven by
+another tool, are left alone. The answer says so in `textFit`.
+
+It doesn't look at the height. Two lines at the `y` of the built-in presets
+(0.12) end about 3 % above the bottom edge.
+
+### Fonts
+
+See [Fonts](../../docs/local-subtitles-design.md#fonts).
+
+## Thumbnails
+
 `SavePresetEdit` closes the session first, then renders the thumbnail from a
 fresh throwaway clip. The thumbnail is *not* a Fusion render: on Resolve 21.1
 `Composition:Render` from a script state crashes Resolve and the isolated-helper
 routes (`RunScript`, `comp:Execute`, `fusion:Execute`) never run while a request
 is being handled (a script started via `fusion:Execute` holds Fusion's shared
-script executor until it returns; see `resident-bridge-fusion-regression.md`). `extract_frame` instead parks the playhead on the clip, hides
-the other video tracks, and calls `Project:ExportCurrentFrameAsStill`, Resolve's
-own viewer still export, then restores the tracks and the playhead.
+script executor until it returns; see `resident-bridge-fusion-regression.md`).
+`export_still` instead hides the other video and subtitle tracks, opens the
+Color page, parks the playhead on the clip, and calls
+`Project:ExportCurrentFrameAsStill`, Resolve's own viewer still export. Then the
+tracks, the playhead and the user's page go back.
+
+It has to be the Color page. On the Edit page the call exports what the viewer
+shows, and that is a clip of the media pool as soon as the user clicks one.
 
 ## Fusion Macro (`autosubs-macro.setting`)
 
@@ -138,7 +193,7 @@ ctx = {
 
 </details>
 
-> Full detail on the `ctx` table, the `AnimationRegistry`/`SetAnimations` pattern, the per-animation recipes (Fade, PopIn, SlideUp), and the order/timing spline is in [`docs/animation-system.md`](docs/animation-system.md).
+> Full detail on the `ctx` table, the `AnimationRegistry`/`SetAnimations` pattern, the per-animation recipes (Fade, PopIn, SlideUp), and the order/timing spline is in [`animation-system.md`](animation-system.md).
 
 ### Adding a New Animation
 

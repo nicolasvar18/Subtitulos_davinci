@@ -119,6 +119,7 @@ function install() {
   console.log(`Work folder ${work}`);
   console.log(`\nIn Resolve: create an empty project named "AUTOSUBS PROBE", open it, then run`);
   console.log(`Workspace > Scripts > ${MENU_NAME.replace(/\.lua$/, '')}. Follow the steps it prints and run it again.`);
+  console.log('A fractional rate needs a project of its own that says so in its name, like "AUTOSUBS PROBE 29.97 DF".');
 }
 
 function clean() {
