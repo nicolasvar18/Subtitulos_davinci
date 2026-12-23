@@ -21,13 +21,14 @@ local font_fallback = AutoSubs_require("font_fallback")
 local M = {}
 
 local MARGIN = 0.05   -- of the frame, kept free on every side: the safe area for text in EBU R 95
+local BUTTONS = 0.11  -- the same for the sides of a vertical video, where TikTok has buttons
 local LINE = 0.8      -- from one line to the next, in units of size times frame width
 local SAMPLES = 2     -- captions drawn for each kind of writing
 local OWN_SIZE = 0.6  -- a caption that needs less than this share of the usual size
 
--- Size times line units that fits, for when Resolve doesn't draw the text. Measured
--- with the default font, one of the wide ones.
-local USUAL_CAPACITY = 1.37
+-- Size times line units that take the whole width, for when Resolve doesn't draw the
+-- text. Measured with the default font, one of the wide ones.
+local USUAL_CAPACITY = 1.52
 
 -- Rough widths of the characters in caption fonts. They tell which captions are the
 -- widest, and what a measured one means for the others.
@@ -108,8 +109,8 @@ local function measure(comp, tool, size)
     return small and { small = small, big = big }
 end
 
--- The size at which a measured caption reaches the margins at its sides.
-local function widest_size(measured)
+-- The size at which a measured caption reaches `margin` at its sides.
+local function widest_size(measured, margin)
     local small, big = measured.small, measured.big
     local limit
     local function side(room, moved)
@@ -118,8 +119,8 @@ local function widest_size(measured)
         local at = small.size + room * (big.size - small.size) / moved
         limit = limit and math.min(limit, at) or at
     end
-    side(small.left - MARGIN, small.left - big.left)
-    side(1 - MARGIN - small.right, big.right - small.right)
+    side(small.left - margin, small.left - big.left)
+    side(1 - margin - small.right, big.right - small.right)
     return limit
 end
 
@@ -202,11 +203,12 @@ function M.plan(texts, captions)
         table.sort(group, function(a, b) return a.units > b.units end)
         for n = 1, math.min(SAMPLES, #group) do
             if not draw(group[n]) then return nil end
-            if group[n].units * base < 0.6 * USUAL_CAPACITY then break end
+            local margin = caption_style.is_vertical(group[n].comp) and BUTTONS or MARGIN
+            local usual = USUAL_CAPACITY * (1 - 2 * margin)
+            if group[n].units * base < 0.6 * usual then break end
             local limit = measured(group[n])
-            limit = limit and widest_size(limit)
-            capacity[kind] = math.min(capacity[kind] or math.huge,
-                limit and limit * group[n].units or USUAL_CAPACITY)
+            limit = limit and widest_size(limit, margin)
+            capacity[kind] = math.min(capacity[kind] or math.huge, limit and limit * group[n].units or usual)
         end
     end
     if not base then return nil end

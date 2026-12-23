@@ -148,6 +148,42 @@ local function run_script(comp, tool, name, ...)
     return true
 end
 
+-- Whether the animations that are on move the words. The macro hangs each one on these
+-- inputs of its follower.
+local function is_animated(comp, tool)
+    local follower = comp:FindTool("Follower1")
+    local level = caption_style.read_plain(tool, "AnimationLevel") == 0 and "Line" or "Word"
+    for control, inputs in pairs({
+        PopInEnabled = { level .. "SizeX", level .. "SizeY" },
+        SlideUpEnabled = { "Offset1", "Offset2", "Offset3" },
+    }) do
+        if follower and caption_style.read_plain(tool, control) == 1 then
+            for _, name in ipairs(inputs) do
+                if follower[name] and not follower[name]:GetConnectedOutput() then return false end
+            end
+        end
+    end
+    return true
+end
+
+-- Run one of the scripts that put the animations on the words. Some time after the level
+-- of the animation changes Resolve runs another one by itself, and each takes away what
+-- the other is adding: on 21.0.4.5 this one failed halfway, or left a part out. Then it
+-- is done again.
+local function animate(comp, tool, name, ...)
+    local ATTEMPTS = 10
+    for attempt = 1, ATTEMPTS do
+        local ok, ran = pcall(run_script, comp, tool, name, ...)
+        if ok and (not ran or is_animated(comp, tool)) then return ran end
+        if attempt == ATTEMPTS then
+            if not ok then error(ran, 0) end
+            print("[AutoSubs] The animation of a caption is incomplete")
+            return ran
+        end
+        bmd.wait(0.05)
+    end
+end
+
 -- Change a comp without Resolve drawing it again after every value.
 local function locked(comp, work)
     comp:Lock()
@@ -163,6 +199,35 @@ local function same_value(a, b)
     return true
 end
 
+--- Whether the frame is taller than it is wide, as in TikTok, Reels and Shorts.
+function caption_style.is_vertical(comp)
+    local width = tonumber(comp:GetPrefs("Comp.FrameFormat.Width"))
+    local height = tonumber(comp:GetPrefs("Comp.FrameFormat.Height"))
+    return width ~= nil and height ~= nil and height > width
+end
+
+-- How far over the bottom edge the styles of the app put the text, as a share of the
+-- frame, and how far in a vertical video. There the description and the buttons go over
+-- the last 35 %, and two lines of any of those styles end right above that.
+local USUAL_HEIGHT, VERTICAL_HEIGHT = 0.12, 0.4
+
+-- A style with the text at the height `to` instead of `from`. A style with a height of
+-- its own stays as it is.
+local function moved(settings, from, to)
+    local place = type(settings) == "table" and settings.TextPosition
+    if type(place) ~= "table" or not same_value(place[2], from) then return settings end
+    local out = {}
+    for k, v in pairs(settings) do out[k] = v end
+    out.TextPosition = { place[1], to, place[3] }
+    return out
+end
+
+--- The style that the user left in the Inspector, to use in a video of any shape.
+function caption_style.capture(comp, tool)
+    local settings = caption_style.read(tool)
+    return caption_style.is_vertical(comp) and moved(settings, VERTICAL_HEIGHT, USUAL_HEIGHT) or settings
+end
+
 -- Controls of the macro that it copies to inputs of its Text+ tool.
 local COPIED = {
     HighlightExtendHorizontal = "ExtendHorizontal4",
@@ -175,12 +240,13 @@ local COPIED = {
 -- as in `current` are left out, since each one makes Resolve run a script of the macro
 -- and a whole preset took 0.4 to 0.9 seconds per caption on 21.0.4.5.
 local function write(comp, tool, settings, current)
+    if caption_style.is_vertical(comp) then settings = moved(settings, USUAL_HEIGHT, VERTICAL_HEIGHT) end
     local changed = {}
     for key, value in pairs(settings or {}) do
         if not current or not same_value(value, current[key]) then changed[key] = value end
     end
-    if next(changed) == nil then return changed end
-    if not run_script(comp, tool, "SetInputValues", changed) then
+    if next(changed) == nil and is_animated(comp, tool) then return changed end
+    if not animate(comp, tool, "SetInputValues", changed) then
         error("Caption macro is missing its SetInputValues helper")
     end
     -- The helper leaves the rest to the scripts Resolve runs, and now and then one of
@@ -223,7 +289,7 @@ function caption_style.restyle(comp, tool, settings)
         caption_style.name_word_curve(comp, tool)
         local changed = write(comp, tool, settings, current)
         -- Words that appear one by one, or the whole line at once.
-        if changed.AnimationLevel ~= nil then run_script(comp, tool, "ApplyAnimationLevel") end
+        if changed.AnimationLevel ~= nil then animate(comp, tool, "ApplyAnimationLevel") end
     end)
 end
 

@@ -54,7 +54,8 @@ end
 -- ---------------------------------------------------------------------------
 
 -- The bundled macro carries its helpers as Lua source. Its TextSize is the Size of the
--- Text+ tool inside.
+-- Text+ tool inside. Measured: when an animation changes, Resolve now and then runs another
+-- script at the same time, and this one fails halfway (`comp.interruptions`).
 local SETTER = [[return function(comp, tool, settings)
     for k, v in pairs(settings) do
         tool.__inputs[k] = v
@@ -62,6 +63,18 @@ local SETTER = [[return function(comp, tool, settings)
     end
     if settings.TextSize then comp:FindTool("Template"):SetInput("Size", settings.TextSize) end
     if settings.TextPosition then comp:FindTool("Template"):SetInput("Center", settings.TextPosition) end
+    local follower = comp:FindTool("Follower1")
+    follower.driven = {}
+    if tool.__inputs.PopInEnabled == 1 then
+        local level = tool.__inputs.AnimationLevel == 1 and "Word" or "Line"
+        follower.driven[level .. "SizeX"] = true
+        if comp.interruptions > 0 then
+            comp.interruptions = comp.interruptions - 1
+            if comp.interruptions % 2 == 1 or comp.interruptions > 99 then error("attempt to index a nil value") end
+            return
+        end
+        follower.driven[level .. "SizeY"] = true
+    end
 end]]
 -- Measured: this one fails when the curve isn't called what the macro thinks, as in any
 -- Resolve that isn't in English, and then the words keep the sample's rhythm.
@@ -108,7 +121,7 @@ local function new_tool(world, inputs, connected)
 end
 
 -- A picture of centred text. As measured, its data window ends at the frame, however
--- much larger the text is.
+-- much larger the text is. The frame is `world.frame`, or 1920x1080.
 M.CHARACTER_WIDTH = 0.35 -- of the text size, so that 42 of them at 0.07 take 1.03 frames
 M.LINE_HEIGHT = 0.8      -- of the text size, in frame widths
 function M.draw(world, tool)
@@ -116,19 +129,20 @@ function M.draw(world, tool)
     if world.no_pictures then return nil end
     local text, longest, lines = tool.__inputs.StyledText or tool.__inputs.Text or "", 0, 0
     for line in text:gmatch("[^\n]+") do longest, lines = math.max(longest, #line), lines + 1 end
-    if longest == 0 then return { Width = 1920, Height = 1080 } end
+    local width, height = unpack(world.frame or { 1920, 1080 })
+    if longest == 0 then return { Width = width, Height = height } end
     local size, center = tool.__inputs.Size, tool.__inputs.Center
-    local wide, high = longest * size * M.CHARACTER_WIDTH / 2, lines * size * M.LINE_HEIGHT * 1920 / 1080 / 2
+    local wide, high = longest * size * M.CHARACTER_WIDTH / 2, lines * size * M.LINE_HEIGHT * width / height / 2
     local function pixel(at, length) return math.floor(math.max(0, math.min(1, at)) * length + 0.5) end
-    return { Width = 1920, Height = 1080, DataWindow = {
-        pixel(center[1] - wide, 1920), pixel(center[2] - high, 1080),
-        pixel(center[1] + wide, 1920), pixel(center[2] + high, 1080),
+    return { Width = width, Height = height, DataWindow = {
+        pixel(center[1] - wide, width), pixel(center[2] - high, height),
+        pixel(center[1] + wide, width), pixel(center[2] + high, height),
     } }
 end
 
 local function new_comp(world, template)
     local tools = {}
-    local comp = { tools = tools, locks = 0 }
+    local comp = { tools = tools, locks = 0, interruptions = 0 }
     if template.animated then
         tools.AutoSubs = new_tool(world, {
             Font = "Arial Rounded MT Bold", Style = "Regular", AnimationMode = 0, AnimationLength = 0.2,
@@ -137,9 +151,12 @@ local function new_comp(world, template)
         tools.AutoSubs.__data = { SetInputValues = SETTER, GetInputValues = GETTER, UpdateTextContent = M.UPDATE_TEXT,
             DelaySpline = "Follower1DelaybyCharacterPosition" }
         tools[WORD_CURVE] = { Name = WORD_CURVE, moments = { "0=0", "8=10", "16=20" } }
-        tools.Follower1 = { DelayByCharacterPosition = {
+        tools.Follower1 = { driven = {}, DelayByCharacterPosition = {
             GetConnectedOutput = function() return { GetTool = function() return tools[WORD_CURVE] end } end,
         } }
+        for _, name in ipairs({ "LineSizeX", "LineSizeY", "WordSizeX", "WordSizeY" }) do
+            tools.Follower1[name] = { GetConnectedOutput = function() return tools.Follower1.driven[name] and {} or nil end }
+        end
         tools.Template = new_tool(world, { Text = "", Size = 0.08, Center = { 0.5, 0.15, 0 }, LayoutType = 0 },
             { StyledText = true })
         tools.AutoSubs.__text_tool = tools.Template
@@ -162,7 +179,10 @@ local function new_comp(world, template)
     end
     function comp:FindTool(name) return tools[name] end
     function comp:FindToolByID(id) return id == "TextPlus" and tools.Template or nil end
-    function comp:GetPrefs(key) if key == "Comp.FrameFormat.Rate" then return 24 end end
+    function comp:GetPrefs(key)
+        local width, height = unpack(world.frame or { 1920, 1080 })
+        return ({ Rate = 24, Width = width, Height = height })[key:match("^Comp%.FrameFormat%.(%a+)$")]
+    end
     function comp:GetAttrs() return { COMPN_RenderStart = 0, COMPN_RenderEnd = 47 } end
     function comp:Lock() self.locks = self.locks + 1 end
     function comp:Unlock() self.locks = self.locks - 1 end

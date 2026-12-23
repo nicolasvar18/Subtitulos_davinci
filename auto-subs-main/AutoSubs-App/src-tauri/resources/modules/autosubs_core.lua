@@ -1193,7 +1193,7 @@ function SavePresetEdit(req)
 
     local settings = nil
     local ok, err = pcall(function()
-        settings = caption_style.read(tool)
+        settings = caption_style.capture(presetEditSession.comp, tool)
     end)
 
     -- Always close, even on failure, so the user is never left with a stray

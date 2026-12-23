@@ -1058,6 +1058,32 @@ local function scenarios(sandbox)
         mock.UPDATE_TEXT = source
     end)
 
+    scene("a style with another animation", { timeline = {} }, function(app, _, tl)
+        local still = { TextSize = 0.07, AnimationLevel = 0, PopInEnabled = 0 }
+        local popping = { TextSize = 0.07, AnimationLevel = 1, PopInEnabled = 1 }
+        local list = { { 1, 2, ("a"):rep(42) }, { 2, 3, "corto" } }
+        app:ask("AddSubtitles", add_request(list, { presetSettings = still }))
+        local function driven(n)
+            local names = {}
+            for name in pairs(tl.tracks.video[2].items[n].comp.tools.Follower1.driven) do names[#names + 1] = name end
+            table.sort(names)
+            return table.concat(names, " ")
+        end
+        same(driven(1), "", "nothing moves in a still style")
+        for _, item in ipairs(tl.tracks.video[2].items) do item.comp.interruptions = 4 end
+        local result = app:ask("BatchApplyStyle", { subtitleData = transcript(list), presetSettings = popping })
+        same(result.updated .. " " .. result.failed, "2 0", "Resolve got in the way and it was done again")
+        for n = 1, 2 do same(driven(n), "WordSizeX WordSizeY", "caption " .. n .. " pops in whole") end
+        check(result.textFit and result.textFit.to < 0.07, "and fits the frame", result.textFit and result.textFit.to)
+
+        for _, item in ipairs(tl.tracks.video[2].items) do item.comp.interruptions = 1000 end
+        result = app:ask("BatchApplyStyle", { subtitleData = transcript(list), presetSettings = still })
+        same(result.failed, 0, "back to the still one")
+        same(driven(2), "", "which moves nothing again")
+        result = app:ask("BatchApplyStyle", { subtitleData = transcript(list), presetSettings = popping })
+        check(result.failed == 2 or result.error, "a script that never works is reported", result.failed)
+    end)
+
     scene("captions inside the frame", { timeline = {} }, function(app, world, tl)
         local long = ("a"):rep(42)
         local function sizes(index)
@@ -1167,6 +1193,46 @@ local function scenarios(sandbox)
         add(two, 0.12)
         world.no_pictures = nil
         same(place(10, 2), 0.12, "stay where they are when Resolve doesn't draw them")
+    end)
+
+    scene("captions in a vertical video", { timeline = {}, world = { frame = { 1080, 1920 } } }, function(app, world, tl)
+        local function place(index, n)
+            local template = tl.tracks.video[index].items[n].comp.tools.Template
+            local window = mock.draw(world, template).DataWindow
+            return template.__inputs.Center[2], window[2] / 1920, window[3] / 1080
+        end
+        local usual = { TextSize = 0.07, TextPosition = { 0.5, 0.12, 0 } }
+        local two = { { 1, 2, "uno" }, { 2, 3, "dos\ntres" } }
+        app:ask("AddSubtitles", add_request(two, { presetSettings = usual }))
+        local y, bottom = place(2, 2)
+        check(bottom > 0.35, "stay over what TikTok, Reels and Shorts cover", bottom)
+        same(place(2, 1), y, "all of them in the same place")
+        same(usual.TextPosition[2], 0.12, "without changing the style")
+        app:ask("BatchApplyStyle", { subtitleData = transcript(two), presetSettings = usual })
+        same(place(2, 2), y, "restyling comes to the same place")
+
+        app:ask("AddSubtitles", add_request(two, { presetSettings = { TextSize = 0.07, TextPosition = { 0.5, 0.2, 0 } } }))
+        same(place(3, 1), 0.2, "a style with a place of its own keeps it")
+        app:ask("AddSubtitles", add_request(two, { templateName = "Basic Template" }))
+        same(place(4, 1), 0.12, "and so does a title of the user")
+
+        local long = { { 1, 2, ("a"):rep(40) } }
+        local result = app:ask("AddSubtitles", add_request(long, { presetSettings = usual }))
+        local _, _, right = place(5, 1)
+        check(result.textFit and math.abs(right - 0.89) < 0.005, "a long line ends before the buttons", right)
+        world.no_pictures = true
+        result = app:ask("AddSubtitles", add_request(long, { presetSettings = usual }))
+        world.no_pictures = nil
+        _, _, right = place(6, 1)
+        check(result.textFit and right < 0.92, "also when Resolve doesn't draw it", right)
+
+        app:ask("OpenPresetEdit", { initialSettings = usual })
+        local edited = tl.tracks.video[7].items[1].comp.tools.Template
+        same(edited.__inputs.Center[2], y, "a style is edited where its captions go")
+        same(app:ask("SavePresetEdit", {}).settings.TextPosition[2], 0.12, "and saved for videos of any shape")
+        app:ask("OpenPresetEdit", { initialSettings = usual })
+        tl.tracks.video[7].items[1].comp.tools.Template:SetInput("Center", { 0.5, 0.6, 0 })
+        same(app:ask("SavePresetEdit", {}).settings.TextPosition[2], 0.6, "unless the user moved it")
     end)
 
     scene("a title that wraps its text", { timeline = {} }, function(app, world, tl)

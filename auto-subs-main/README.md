@@ -107,6 +107,10 @@ Every value can be changed in **Custom**. Chinese, Japanese, Korean and Thai hav
 limits and their own rules for breaking lines. The app never changes the words to make them
 fit.
 
+In a vertical video the Text+ titles go higher, so that the description and the buttons of
+TikTok, Reels and Shorts don't cover them. On the subtitle track, raise them yourself: select
+the track and change the position in the inspector.
+
 ## What to expect
 
 - **Parakeet's languages**: Bulgarian, Croatian, Czech, Danish, Dutch, English, Estonian, Finnish, French, German, Greek, Hungarian, Italian, Latvian, Lithuanian, Maltese, Polish, Portuguese, Romanian, Russian, Slovak, Slovenian, Spanish, Swedish and Ukrainian. They come out best.

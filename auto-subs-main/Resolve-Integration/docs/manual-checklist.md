@@ -74,7 +74,7 @@ seleccionados en… > Línea de tiempo con código de tiempo**.
 | C1 | Send captions of a video longer than an hour | A new track at the top. Play the first, one in the middle and the last: each appears with its first word |
 | C2 | Compare the tracks with the picture | Nothing moved, cut or switched. The locked track is still locked |
 | C3 | Use a style with a highlight and one that brings the words in one by one | Every word when it is said |
-| C4 | One, two and three lines, in a 1920x1080 and in a 1080x1920 timeline | The text keeps about 5 % to every edge |
+| C4 | One, two and three lines, in a 1920x1080 and in a 1080x1920 timeline | The text keeps about 5 % to every edge. In the vertical one it is over the last 35 % of the frame, and 11 % or more from the sides |
 | C5 | Captions in Spanish, Russian, Arabic, Japanese and with an emoji | No empty boxes. The app says when it changed the font |
 | C6 | Choose a Fusion title of your own from the media pool | It keeps its look and has the text |
 | C7 | Cancel halfway | The new track is gone, the rest is as before |

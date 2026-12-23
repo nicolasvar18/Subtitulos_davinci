@@ -56,7 +56,7 @@ solo si aceptas. Si se corta, sigue donde iba. Después ya no necesita internet.
 **Sin internet.** En otro computador, copia la carpeta de modelos de la app
 ([dónde está](AutoSubs-App/README.md#where-the-app-keeps-things)) o descarga los archivos
 desde Hugging Face. En el que no tiene internet, abre el selector de modelos y elige
-importar desde una carpeta. La app los reconoce por su contenido.
+**Importar de carpeta…** La app los reconoce por su contenido.
 
 ## Con DaVinci Resolve
 
@@ -105,6 +105,10 @@ lo detienes, quita solo lo que ella añadió.
 Todos los valores se pueden cambiar en **Personalizado**. El chino, el japonés, el coreano y
 el tailandés tienen sus propios límites y reglas para partir líneas. La app nunca cambia las
 palabras para que quepan.
+
+En un video vertical los títulos Text+ van más arriba, para que no los tapen la descripción
+y los botones de TikTok, Reels y Shorts. En la pista de subtítulos, súbelos tú: selecciona la
+pista y cambia la posición en el inspector.
 
 ## Qué esperar
 

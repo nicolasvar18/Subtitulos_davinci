@@ -84,6 +84,13 @@ and that needs help in three ways:
   rhythm of the sample. The answer of `AddSubtitles` counts those captions in
   `untimed`, and the app says so.
 
+Control scripts also get in the way of each other. When the level of the animation changes
+(the words one by one, or the whole line), Resolve runs `ApplyAnimationLevel` 30 to 330 ms
+later, while the script may be running `SetAnimations`. Each first takes away what the other
+is adding. On 21.0.4.5 the script then failed halfway or left the letters without their
+"pop in", in some captions of a restyled track and not in others. So `animate` looks whether
+the animations that are on really move the words, and does it again until they do.
+
 Values are written with the composition locked, and only those that change.
 Without that Resolve draws the caption again after every value, and a caption
 took 0.4 to 0.9 seconds instead of 0.1.
@@ -110,6 +117,24 @@ closer than that is lower on purpose, and there several lines may come as close 
 does. Restyling comes to the same place, because it starts from the `y` of the style.
 
 5 % on every side is the area that EBU R 95 calls safe for graphics.
+
+### Vertical videos
+
+Reels and Shorts put the description and the buttons over the bottom of the video. Meta and
+Google ask advertisers to leave the last 35 % of the frame free, and TikTok about as much,
+depending on how long the description is
+([a summary of the three](https://strikesocial.com/blog/maximize-ad-visibility-and-cut-through-the-noise-with-safe-zone-guides)).
+At the `y` of the built-in presets a caption would be under all that. So when the frame is
+taller than it is wide, `caption_style.lua` writes 0.4 instead of 0.12, and two lines of any of
+those presets end right above the 35 %.
+
+`caption_fit.lua` leaves 11 % free on each side there instead of 5, which is what TikTok asks
+for on the left. Its buttons on the right may take more, but keeping centred text away from
+all of them would make the letters a third smaller.
+
+A preset with another `y` keeps it, and so do the titles of the user. A style is edited where
+its captions go, and saved with 0.12 unless it was moved, so that it also works in a
+horizontal video.
 
 ### Fonts
 
