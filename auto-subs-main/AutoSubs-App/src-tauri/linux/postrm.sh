@@ -13,4 +13,14 @@ getent passwd | while IFS=: read -r _ _ _ _ _ home _; do
     rm -f "$home/.local/share/DaVinciResolve/Fusion/Scripts/Utility/AutoSubs.lua" \
         "$home/.config/autostart/com.autosubs.resolve-launcher.desktop" 2>/dev/null
 done
+# rpm deletes the files of a package, and leaves the folders it was not told about.
+delete_empty() {
+    [ -d "$1" ] && [ ! -L "$1" ] || return 0
+    for inside in "$1"/*; do
+        delete_empty "$inside"
+    done
+    rmdir "$1" 2>/dev/null
+}
+delete_empty /usr/lib/AutoSubs
+delete_empty /usr/lib/autosubs
 exit 0
