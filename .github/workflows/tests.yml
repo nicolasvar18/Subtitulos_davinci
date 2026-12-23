@@ -90,4 +90,4 @@ jobs:
             Windows) export PATH="$PWD/src-tauri/runtime:$PATH" ;;
           esac
           cd src-tauri
-          cargo test --locked --workspace --no-default-features --features ${{ matrix.preset }}
+          cargo test --locked --workspace --no-fail-fast --no-default-features --features ${{ matrix.preset }}

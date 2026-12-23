@@ -76,7 +76,8 @@ mod tests {
                     cmd: "reformat_subtitles".into(),
                     callback: CallbackFn(0),
                     error: CallbackFn(1),
-                    url: "tauri://localhost".parse().unwrap(),
+                    // Where the app's own pages are; any other address is not allowed to call it.
+                    url: if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" }.parse().unwrap(),
                     body: InvokeBody::Json(serde_json::json!({
                         "segments": segments, "options": options
                     })),
