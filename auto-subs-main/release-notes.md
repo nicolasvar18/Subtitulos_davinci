@@ -18,6 +18,11 @@
 - Improved captions of vertical videos: they go higher, clear of the description and the buttons of TikTok, Reels and Shorts.
 - Improved key terms: the names you list come out spelled your way when somebody says them, and nowhere else.
 - Improved conversations: when people interrupt each other, whoever was left without text is heard again alone.
+- Improved Parakeet on older Intel and AMD processors, where it got some words wrong.
+- Improved work with several timelines: the app asks before it adds subtitles to a timeline they were not made from.
+- Improved cancelling: it works at any moment, also while Resolve exports the audio.
+- Improved editing: every change is saved, also the last one before you close the app.
+- Improved importing SRT files: it takes the ones of other programs, whatever their encoding.
 - Improved downloads: the app asks first, carries on where it was and checks every file.
 - Improved error messages: what happened, what to do, and a button that copies the details without your files' names.
 
@@ -50,6 +55,11 @@
 - En los videos verticales los subtítulos van más arriba, para que no los tapen la descripción y los botones de TikTok, Reels y Shorts.
 - Los términos clave que escribes salen escritos así cuando alguien los dice, y en ningún otro sitio.
 - Cuando dos personas se interrumpen, a la que se quedaba sin texto se la escucha aparte.
+- Parakeet ya no se equivoca de más en procesadores Intel y AMD antiguos.
+- Si hay otra línea de tiempo abierta, la app pregunta antes de poner ahí los subtítulos.
+- Cancelar funciona en cualquier momento, también mientras Resolve exporta el audio.
+- Cada cambio que haces en los subtítulos se guarda, también el último antes de cerrar la app.
+- Se pueden importar los SRT de otros programas, sea cual sea su codificación.
 - Las descargas piden permiso, siguen donde iban y se comprueban.
 - Los errores dicen qué pasó y qué hacer, con un botón que copia los detalles sin los nombres de tus archivos.
 

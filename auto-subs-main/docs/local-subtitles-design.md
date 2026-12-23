@@ -75,7 +75,7 @@ A caption takes these from the segment most of it comes from, except what its ow
 
 - `translate` with `targetLanguage` only works when the model can do it itself: Whisper (not `large-v3-turbo` nor the `.en` ones) into English, Canary between its languages. Otherwise the text stays in the language spoken and `translationError` is `unsupported_pair`. The automatic model never translates.
 - `enableGpu` missing means the processor.
-- With `enableDiarize`, segments are cut where the speaker changes.
+- With `enableDiarize`, segments are cut where the speaker changes. `speaker_id` counts from 1 in the order in which the speakers first say something, without gaps, and `speakers` has one entry for each.
 
 ### Transcript fields
 
@@ -112,23 +112,26 @@ Failures are `code: sentence`. The codes for models are `models_missing`, `no_ne
 - The header is one line of JSON: `{ protocol: 2, id, bytes, created, timeoutSecs }` in a request and `{ protocol: 2, id, bytes, ok }` in an answer. `bytes` is the length of the body and tells a finished file from one that is being written. The body is cut into lines of 32 KB, because `ReadLine` returns at most 65535 bytes. Everything is ASCII.
 - Nothing in the folder is trusted or run as code. A request with another protocol gets `bridge_protocol`. An id that was handled before, a request whose timeout passed and a file that can't be read five times in a row are dropped. The app removes what older sessions left.
 - The script has 2 seconds to take a request. If it is still busy with another one the app waits up to a minute. `timeoutSecs` (180 by default) counts from the last sign of life, so progress keeps a long job going.
+- When the app gives up on a request that changes something, it leaves `cancel-<id>`, so the script doesn't do later what the app already called a failure.
 - Without `io` (21.1 and later) the script reads and writes with `fu:OpenFile`. If it can't write there, the same messages go to `Fusion.prefs` in base64.
 
 The command `resolve_bridge` returns the result as JSON text. When a request gets no result it fails with `{ code, message, detail? }`. A handler that could not do its work does answer: `{ error, code, detail }`.
 
-The event `resolve-progress` carries `{ id, func, stage, done, total }`. For `AddSubtitles` the stage is `place` and then `text`.
+The event `resolve-progress` carries `{ id, func, stage, done, total }`. For `AddSubtitles` the stage is `place` and then `text`; for `BatchApplyStyle`, `find` and then `style`.
 
-Three functions are answered by Rust, without Resolve: `CancelRequest { target? }` returns `{ cancelled }`, `DeleteExportedAudio { path }` returns `{ deleted }`, and `CleanExportedAudio { dir, olderThanHours, keep? }` returns `{ deleted }`, the number of files.
+Three functions are answered by Rust, without Resolve: `CancelRequest { target? }` stops the request that is running, if it is of the function `target`, and returns `{ cancelled }`, `DeleteExportedAudio { path }` returns `{ deleted }`, and `CleanExportedAudio { dir, olderThanHours, keep? }` returns `{ deleted }`, the number of files.
 
-`GetTimelineInfo` also returns `frameRate { num, den, dropFrame }`, `startFrame`, `endFrame`, `startTimecode`, `markIn`, `markOut` (timeline frames, both included), `subtitleTracks`, `resolveVersion`, `isStudio`.
+`GetTimelineInfo` also returns `frameRate { num, den, dropFrame }`, `startFrame`, `endFrame`, `startTimecode`, `markIn`, `markOut` (timeline frames, both included), `subtitleTracks`, `resolveVersion`, `isStudio` and `isEditingStyle`.
+
+`ExportAudio` and `AddSubtitles` take the `timelineId` the app means. When another timeline is open they do nothing and answer `timeline_changed`.
 
 ### Audio export
 
-`ExportAudio { inputTracks, outputDir, exportRange: "entire" | "inout", defaultRenderDir }` starts the render, `GetExportProgress` tells how it goes and how it ended, and `CancelExport` stops it.
+`ExportAudio { timelineId, inputTracks, outputDir, exportRange: "entire" | "inout", defaultRenderDir }` starts the render, `GetExportProgress` tells how it goes and how it ended, and `CancelExport` stops it. While it is still starting, `CancelRequest` stops it with `render_cancelled`.
 
 - `SetTrackEnable` returns true but does nothing on the Deliver page. Tracks are changed on the Edit page, checked with `GetIsTrackEnabled`, and then the export starts. Locked tracks work and stay locked.
 - WAV can only be chosen by loading the "Audio Only" preset. Both ends of the range are rendered.
-- What the user had is saved before the first render call, because even `GetRenderPresetList` opens the Deliver page, and also to `export-state.json`, so it comes back after a crash when the script starts again.
+- What the user had is saved before the first render call, because even `GetRenderPresetList` opens the Deliver page, and also to `export-state.json`, one entry for each project, so it comes back after a crash when the script starts again and that project is open. The export itself is lost then, and `GetExportProgress` answers `export_interrupted`.
 - The order for putting things back is: preset, format, location, name and range; then on the Edit page the marks, tracks and playhead; the user's page last. It is the same after success, failure and cancellation. `restored: false` and `notRestored` tell what would not come back.
 - Resolve can't go back to having no render location, and adding a job without one opens a message that blocks the script. A project without a location is left with `defaultRenderDir`.
 - An export whose percentage stands still for 3 minutes is stopped with `render_stalled`.
@@ -136,10 +139,11 @@ Three functions are answered by Rust, without Resolve: `CancelRequest { target? 
 
 ### Insert as Text+ (`AddSubtitles`, `mode: "textplus"`)
 
-- Always on a new video track. Speakers with a track of their own get one new track each, and captions that overlap go to a second one.
+- Always on a new video track. Speakers with a track of their own get one new track each.
+- Two captions of one track never overlap. The earlier one ends where the next one starts (`shortened`). If that leaves less than half a second to read it, as with two people who speak at once, both texts are shown together (`together`).
 - `duration = floor(endFrame * timelineFps / templateFps)`, exclusive end, exact rationals, `startFrame = 0`. The largest `endFrame` for a wanted duration is `ceil((want + 1) * tpl / tl) - 1`. A template slower than the timeline can't make every duration, so the bundled ones run at 60 fps. With a slower one captions end up to a frame early (`adjusted`), never late.
 - A clip over an occupied slot is dropped without an error, so captions never overlap and the track is read again afterwards, and once more after writing the text.
-- Returns `{ ok, trackIndex, trackName, tracks, requested, placed, mismatches: [{ index, wantStart, gotStart, wantDuration, gotDuration }], rolledBack, skippedCaptions: [{ index, reason }], shortened, adjusted, untimed, fontSwap?, textFit? }`. On a mismatch, an error or a cancellation the app's own tracks are removed and `rolledBack` tells whether that worked. A track on which somebody put something else meanwhile stays, without our clips.
+- Returns `{ ok, trackIndex, trackName, tracks, requested, placed, mismatches: [{ index, wantStart, gotStart, wantDuration, gotDuration }], rolledBack, skippedCaptions: [{ index, reason }], shortened, together, adjusted, untimed, fontSwap?, textFit? }`. On a mismatch, an error or a cancellation the app's own tracks are removed and `rolledBack` tells whether that worked. A track on which somebody put something else meanwhile stays, without our clips.
 - Tracks and clips can only be changed on the timeline that is open. When the user opens another one the insert stops with `timeline_changed`, and the first timeline is opened for a moment to undo it.
 - **Words**: every word gets the exact frame at which it is said. The macro finds the curve it writes that to by its English name, which fails in a translated Resolve, so the script gives it the real name. `untimed` counts captions whose words could not be timed.
 - **Inside the frame**: Text+ neither breaks nor shrinks a line that is too long. 42 characters in the default style need 1.05 frame widths. Resolve draws the widest captions first, and all of them get the size that leaves 5 % free on each side. A caption far wider than the others gets a size of its own. `textFit` is `{ from, to, own }`. When the tallest caption comes closer than 5 % to the top or bottom edge, all of them move away from it by the same amount. In a vertical video the sides are 11 % and the built-in styles go from 12 to 40 % of the height, clear of the description and buttons of TikTok, Reels and Shorts ([why](../Resolve-Integration/docs/caption-styles.md#vertical-videos)).
@@ -147,19 +151,23 @@ Three functions are answered by Rust, without Resolve: `CancelRequest { target? 
 
 ### Insert as native subtitles (`AddSubtitles`, `mode: "native"`)
 
-- Writes the SRT to `srtDir` (by default `<data folder>/com.autosubs/Subtitles`), imports it into the `AutoSubs` bin, adds a new subtitle track, turns it on, selects the clip and returns `{ ok, awaitingUser: true, clipName, binName, srtPath, trackIndex, trackName, requested, cues: [{ index, start, duration }], skippedCaptions, shortened }`.
+- Writes the SRT to `srtDir` (by default `<data folder>/com.autosubs/Subtitles`), imports it into the `AutoSubs` bin, adds a new subtitle track, turns it on, selects the clip and returns `{ ok, awaitingUser: true, timelineId, clipName, binName, srtPath, trackIndex, trackName, requested, cues: [{ index, start, duration }], skippedCaptions, shortened, together }`.
 - The user then right-clicks the clip and picks **Insert Selected Subtitles to... > Timeline Using Timecode** (Spanish: **Insertar subtítulos seleccionados en… > Línea de tiempo con código de tiempo**). Only the menu of the media pool has it.
 - Without a subtitle track Resolve inserts nothing and says nothing. With several, it writes to the highest enabled track and overwrites what is there. That is why the app adds and enables a new top track first.
-- `CheckNativeSubtitles({ trackIndex, cues })` reads the track and returns the same shape as Text+ (`placed`, `mismatches`, `extra`), or `{ ok: false, waiting: true }` while it is empty. `CancelNativeSubtitles` takes out the track and the clip, before or after the user inserted them.
+- `CheckNativeSubtitles` takes that answer back, reads the track and returns the same shape as Text+ (`placed`, `mismatches`, `extra`), or `{ ok: false, waiting: true }` while it is empty. `CancelNativeSubtitles` takes out the track and the clip, before or after the user inserted them. Both work when the script was started again meanwhile. A track that can't be told from one of the user stays, with `rolledBack: false`.
 - `MediaPool:AppendToTimeline` is never called with subtitle clips on 21.x: it can report success without inserting and, with clipInfo on 21.1.2, it can close Resolve.
 
-### Previews
+### Styles and previews
 
-`GeneratePreview` puts an example caption on a new track, hides the other video and subtitle tracks, exports the frame and takes it all away again. The still is taken on the Color page: on the Edit page Resolve exports whatever the viewer shows, which is the clip of the media pool the user clicked last.
+`OpenPresetEdit { initialSettings }` puts a caption on a track of its own for the user to change in Resolve's inspector. `SavePresetEdit { exportDir }` reads it, takes it out and returns `{ settings, previewPath?, previewError?, previewCode? }`; without an open caption it answers `style_not_open`. `CancelPresetEdit` only takes it out. A caption that the app or the script left open when it ended is found by its marker and taken out at the next look at the timeline (`isEditingStyle`).
+
+`BatchApplyStyle` gives another style to captions that are on the timeline, one after the other, and can be stopped with `restyle_cancelled`.
+
+`GeneratePreview` puts an example caption on a new track, hides the other video and subtitle tracks, exports the frame and takes it all away again. The still is taken on the Color page: on the Edit page Resolve exports whatever the viewer shows, which is the clip of the media pool the user clicked last. `tracks_left_off` means that a track it had hidden could not be shown again.
 
 ### Error codes
 
-`no_project`, `no_timeline`, `no_audio_track`, `track_toggle_failed`, `render_busy`, `render_failed`, `render_stalled`, `render_cancelled`, `locked_timeline`, `template_missing`, `insert_mismatch`, `insert_failed`, `insert_cancelled`, `timeline_changed`, `native_waiting`, `unknown_function`, `handler_failed`, `script_not_running`, `bridge_timeout`, `bridge_protocol`, `bridge_failed`.
+`no_project`, `no_timeline`, `no_audio_track`, `track_toggle_failed`, `render_busy`, `render_failed`, `render_stalled`, `render_cancelled`, `locked_timeline`, `template_missing`, `insert_mismatch`, `insert_failed`, `insert_cancelled`, `timeline_changed`, `native_waiting`, `export_interrupted`, `style_not_open`, `restyle_cancelled`, `tracks_left_off`, `request_cancelled`, `unknown_function`, `handler_failed`, `script_not_running`, `bridge_timeout`, `bridge_protocol`, `bridge_failed`.
 
 ## Fonts
 
