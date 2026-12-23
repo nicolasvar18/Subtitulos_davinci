@@ -114,7 +114,11 @@
         "description": "用于网站和网页播放器的字幕。"
       }
     },
-    "exportAsVtt": "导出为 VTT"
+    "exportAsVtt": "导出为 VTT",
+    "importFailed": {
+      "title": "无法导入该文件",
+      "empty": "其中没有字幕。请选择 SRT 文件。"
+    }
   },
   "actionBar": {
     "model": "模型",

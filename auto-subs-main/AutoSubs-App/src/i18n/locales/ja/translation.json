@@ -202,7 +202,11 @@
         "description": "Web サイトや Web プレーヤー向けの字幕です。"
       }
     },
-    "exportAsVtt": "VTT としてエクスポート"
+    "exportAsVtt": "VTT としてエクスポート",
+    "importFailed": {
+      "title": "ファイルを読み込めませんでした",
+      "empty": "字幕が含まれていません。SRT ファイルを選んでください。"
+    }
   },
   "gettingStarted": {
     "title": "AutoSubs へようこそ",

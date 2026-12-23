@@ -5,7 +5,7 @@ import { useAdobe } from '@/contexts/AdobeContext';
 import { useIntegration, type Integration } from '@/contexts/IntegrationContext';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { invoke } from '@tauri-apps/api/core';
-import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
+import { readFile, writeTextFile } from '@tauri-apps/plugin-fs';
 import { downloadDir, basename } from '@tauri-apps/api/path';
 import { toast } from "@ui-sdk/react/toast";
 import i18n from '@/i18n';
@@ -19,7 +19,8 @@ import {
   type TranscriptSourceType,
 } from '@/lib/file-utils';
 import { reformatSubtitles as rustReformatSubtitles } from '@/api/formatting-api';
-import { parseSrt } from '@/lib/srt-utils';
+import { errorText } from '@/lib/error-codes';
+import { decodeText, parseSrt } from '@/lib/srt-utils';
 import {
   buildSubtitleExportContent,
   subtitleExportDialogOptions,
@@ -124,7 +125,8 @@ export interface SubtitleDocumentContextType {
   captureDocumentSnapshot: (filename?: string | null) => Promise<SubtitleDocumentSnapshot | null>;
   restoreDocumentSnapshot: (snapshot: SubtitleDocumentSnapshot) => Promise<void>;
   exportSubtitlesAs: (format: SubtitleExportFormat, subtitles?: Subtitle[], speakers?: Speaker[]) => Promise<void>;
-  importSubtitles: (settings: Settings, fileInput: string | null, timelineId: string) => Promise<void>;
+  /** Ask for an SRT file and open it as a transcript. Says so when that can't be done. */
+  importSubtitles: () => Promise<void>;
   loadSubtitles: (audioInputMode: "file" | "timeline", fileInput: string | null, timelineId: string) => Promise<void>;
   openStoredSubtitleDocument: (filename: string, transcript: any) => void;
   closeDeletedSubtitleDocument: (filename: string) => void;
@@ -678,65 +680,37 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
     }
   }
 
-  async function importSubtitles(settings: Settings, fileInput: string | null, timelineId: string) {
+  async function importSubtitles() {
     try {
-      const transcriptPath = await open({
+      const path = await open({
         multiple: false,
         directory: false,
-        filters: [{
-          name: 'SRT Files',
-          extensions: ['srt']
-        }],
-        defaultPath: await downloadDir()
+        filters: [{ name: 'SRT', extensions: ['srt'] }],
+        defaultPath: await downloadDir().catch(() => undefined),
       });
+      if (!path) return;
 
-      if (!transcriptPath) {
-        console.log('Open was canceled');
+      const captions = parseSrt(decodeText(await readFile(path), i18n.language));
+      if (captions.length === 0) {
+        toast.error(i18n.t("importExport.importFailed.title"), { description: i18n.t("importExport.importFailed.empty") });
         return;
       }
-
-      // read srt file and convert to json using robust parser
-      const srtData = await readTextFile(transcriptPath);
-      const subtitles = parseSrt(srtData);
-      let transcript = { segments: subtitles };
-
-      // Save transcript to file in Transcripts directory
-      let filename = generateSubtitleDocumentFilename(
-        settings.audioInputMode === "file",
-        fileInput,
-        timelineId,
-        settings.audioInputMode === "file" ? undefined : timelineInfo?.name,
-      );
-      console.log("Saving transcript to:", filename);
-      // No speakers for imported subtitles.
-      // Content formatting is skipped here — imported SRTs lack word-level data.
-      // Users can apply formatting via the reformat flow after import.
-      let { segments } = await saveSubtitleDocument(transcript, filename, {
+      await flushPendingSubtitleSave();
+      const sourceFileName = await basename(path);
+      const filename = generateSubtitleDocumentFilename(true, path);
+      // Nothing is said of the audio, because an SRT has none: no speakers, no
+      // language, no word timings to lay it out again from, no path to play.
+      const { segments } = await saveSubtitleDocument({ segments: captions }, filename, {
         metadata: {
-          sourceType: getTranscriptSourceType(settings.audioInputMode, selectedIntegration),
-          displayName: settings.audioInputMode === "file"
-            ? (fileInput?.split(/[/\\]/).pop()?.replace(/\.[^/.\\]+$/, '') || 'transcript')
-            : timelineInfo?.name || 'transcript',
-          timelineId: settings.audioInputMode === "file" ? undefined : timelineId,
-          timelineName: settings.audioInputMode === "file" ? undefined : timelineInfo?.name,
-          sourceFilePath: settings.audioInputMode === "file" ? fileInput || undefined : undefined,
-          sourceFileName: settings.audioInputMode === "file" && fileInput
-            ? fileInput.split(/[/\\]/).pop() || undefined
-            : undefined,
-        }
+          sourceType: "standalone",
+          displayName: sourceFileName.replace(/\.[^.]+$/, ''),
+          sourceFileName,
+        },
       });
-      // SRTs carry no word timings to reformat from, no language and no format to record.
-      openDocument(
-        filename,
-        { segments },
-        settings.audioInputMode === "file"
-          ? fileInput?.split(/[/\\]/).pop() || null
-          : timelineInfo?.name || null,
-      );
+      openDocument(filename, { segments }, sourceFileName);
     } catch (error) {
-      console.error('Failed to open file', error);
-      // Error handling should be done by caller
-      throw error;
+      console.error('Importing the subtitles failed:', error);
+      toast.error(i18n.t("importExport.importFailed.title"), { description: errorText(error) || undefined });
     }
   }
 

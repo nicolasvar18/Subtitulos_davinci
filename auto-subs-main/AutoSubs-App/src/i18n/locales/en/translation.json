@@ -114,7 +114,11 @@
         "description": "Timed subtitles for websites and web players."
       }
     },
-    "exportAsVtt": "Export as VTT"
+    "exportAsVtt": "Export as VTT",
+    "importFailed": {
+      "title": "The file could not be imported",
+      "empty": "There are no subtitles in it. Choose an SRT file."
+    }
   },
   "actionBar": {
     "model": "Model",

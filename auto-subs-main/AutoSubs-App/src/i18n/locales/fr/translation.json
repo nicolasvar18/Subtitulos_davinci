@@ -114,7 +114,11 @@
         "description": "Sous-titres avec horodatage pour sites et lecteurs web."
       }
     },
-    "exportAsVtt": "Exporter en VTT"
+    "exportAsVtt": "Exporter en VTT",
+    "importFailed": {
+      "title": "Le fichier n’a pas pu être importé",
+      "empty": "Il ne contient aucun sous-titre. Choisissez un fichier SRT."
+    }
   },
   "actionBar": {
     "model": "Modèle",

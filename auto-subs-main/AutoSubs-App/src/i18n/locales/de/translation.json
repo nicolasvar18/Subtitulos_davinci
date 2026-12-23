@@ -114,7 +114,11 @@
         "description": "Untertitel mit Zeiten für Websites und Web-Player."
       }
     },
-    "exportAsVtt": "Als VTT exportieren"
+    "exportAsVtt": "Als VTT exportieren",
+    "importFailed": {
+      "title": "Die Datei konnte nicht importiert werden",
+      "empty": "Sie enthält keine Untertitel. Wähle eine SRT-Datei."
+    }
   },
   "actionBar": {
     "model": "Modell",

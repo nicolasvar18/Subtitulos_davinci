@@ -22,7 +22,6 @@ import { useSubtitleDocument } from "@/contexts/SubtitleDocumentContext";
 import { useResolve } from "@/contexts/ResolveContext";
 import { useAdobe } from "@/contexts/AdobeContext";
 import { useIntegration } from "@/contexts/IntegrationContext";
-import { useSettingsStore } from "@/stores/settings-store";
 import { useOutputPanelStore } from "@/stores/output-panel-store";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { useAudioPreview } from "@/contexts/AudioPreviewContext";
@@ -135,9 +134,7 @@ export function SubtitlesPane({
   const [historyOpen, setHistoryOpen] = React.useState(false);
   const sourceName = currentSubtitleDocumentSourceName?.trim() || null;
   const documentTitle = sourceName ?? t("subtitles.title");
-  const handleImport = () => {
-    void importSubtitles(useSettingsStore.getState(), null, "");
-  };
+  const handleImport = () => void importSubtitles().then(onTranscriptDocumentsRefresh);
   const hasSubtitles = subtitles.length > 0;
 
   // Reopening the viewer should always land on the transcript, never on a

@@ -177,3 +177,40 @@ test("there is nothing to move at the edges or from an empty caption", () => {
   assert.equal(moveEdgeWord(subtitles, 1, "next", "two"), null);
   assert.equal(moveEdgeWord(subtitles, 0, "next", "   "), null);
 });
+
+test("captions of two lines stay broken where they were", () => {
+  /** Two lines as the formatter gives them: the word that starts a line has no space. */
+  const twoLines = (id: number, start: number, first: string[], second: string[]): Subtitle => ({
+    id,
+    start,
+    end: start + first.length + second.length,
+    text: `${first.join(" ")}\n${second.join(" ")}`,
+    speaker_id: "1",
+    words: [...first, ...second].map((word, index) => ({
+      word: index === 0 || index === first.length ? word : ` ${word}`,
+      start: start + index,
+      end: start + index + 1,
+      line_number: index < first.length ? 0 : 1,
+    })),
+  });
+  const lines = (subtitle: Subtitle) => subtitle.words.map((word) => word.line_number);
+  const subtitles = [
+    twoLines(0, 0, ["No", "ha", "podido"], ["tomar", "nada", "para"]),
+    twoLines(1, 6, ["aliviar", "el"], ["dolor", "hoy"]),
+  ];
+
+  const down = moveEdgeWord(subtitles, 0, "next", subtitles[0].text);
+  assert.deepEqual(down?.subtitles.map((subtitle) => subtitle.text), ["No ha podido\ntomar nada", "para aliviar el\ndolor hoy"]);
+  assert.deepEqual(down?.subtitles.map(lines), [[0, 0, 0, 1, 1], [0, 0, 0, 1, 1]]);
+
+  const up = moveEdgeWord(subtitles, 1, "previous", subtitles[1].text);
+  assert.deepEqual(up?.subtitles.map((subtitle) => subtitle.text), ["No ha podido\ntomar nada para aliviar", "el\ndolor hoy"]);
+  // The line that loses its only word goes away.
+  const again = moveEdgeWord(up!.subtitles, 1, "previous", up!.subtitles[1].text);
+  assert.deepEqual(again?.subtitles.map((subtitle) => subtitle.text), ["No ha podido\ntomar nada para aliviar el", "dolor hoy"]);
+  assert.deepEqual(again?.subtitles.map(lines), [[0, 0, 0, 1, 1, 1, 1, 1], [0, 0]]);
+
+  // Also when the text was corrected and only the text can move.
+  const edited = moveEdgeWord(subtitles, 1, "previous", "quitar el\ndolor hoy");
+  assert.deepEqual(edited?.subtitles.map((subtitle) => subtitle.text), ["No ha podido\ntomar nada para quitar", "el\ndolor hoy"]);
+});

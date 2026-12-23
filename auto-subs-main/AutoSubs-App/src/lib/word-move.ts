@@ -1,4 +1,5 @@
 import type { Subtitle, Word } from '../types';
+import { wordLines } from './word-lines.ts';
 
 export type WordMoveDirection = 'previous' | 'next';
 
@@ -12,6 +13,19 @@ const splitIntoWords = (text: string) => {
     const trimmed = (text ?? '').trim();
     return trimmed ? trimmed.split(/\s+/g) : [];
 };
+
+/** The word at one end of a text, and what is left, with its line breaks. */
+function takeWord(text: string, fromEnd: boolean): { token: string; rest: string } {
+    const trimmed = (text ?? '').trim();
+    const token = (fromEnd ? /\S+$/ : /^\S+/).exec(trimmed)?.[0] ?? '';
+    return { token, rest: (fromEnd ? trimmed.slice(0, trimmed.length - token.length) : trimmed.slice(token.length)).trim() };
+}
+
+/** These words, on the lines they have in this text. */
+function onLines(text: string, words: Word[]): Word[] {
+    const lines = wordLines(text, words.map(word => word.word));
+    return words.map((word, index) => ({ ...word, line_number: lines[index] }));
+}
 
 const separated = (words: Word[], index: number) =>
     /^\s/.test(words[index].word) || words[index].line_number !== words[index - 1].line_number;
@@ -44,8 +58,8 @@ function edgeWordCount(words: Word[], token: string, fromEnd: boolean): number {
 /**
  * Move the first word of a caption to the end of the previous one, or the last
  * word to the start of the next one. The word's timing goes with it, so both
- * captions start and end where their words are spoken. A caption left empty is
- * removed. When the text no longer matches the word timings, only the text
+ * captions start and end where their words are spoken. The lines stay broken
+ * where they are. A caption left empty is removed. When the text no longer matches the word timings, only the text
  * moves and both captions keep their times.
  */
 export function moveEdgeWord(
@@ -60,13 +74,11 @@ export function moveEdgeWord(
     const target = subtitles[targetIndex];
     if (!current || !target) return null;
 
-    const tokens = splitIntoWords(currentText);
-    const token = toPrevious ? tokens.shift() : tokens.pop();
+    const { token, rest: remainingText } = takeWord(currentText, !toPrevious);
     if (!token) return null;
 
-    const remainingText = tokens.join(' ');
-    const targetTokens = splitIntoWords(target.text ?? '');
-    const targetText = (toPrevious ? [...targetTokens, token] : [token, ...targetTokens]).join(' ');
+    const oldTarget = (target.text ?? '').trim();
+    const targetText = (toPrevious ? [oldTarget, token] : [token, oldTarget]).filter(Boolean).join(' ');
     const next = [...subtitles];
 
     // Timings only describe the caption while its text is unedited. After a
@@ -98,13 +110,13 @@ export function moveEdgeWord(
         ? {
             ...target,
             text: targetText,
-            words: [...targetWords, ...(targetWords.length ? [spaced(moved[0]), ...moved.slice(1)] : moved)],
+            words: onLines(targetText, [...targetWords, ...(targetWords.length ? [spaced(moved[0]), ...moved.slice(1)] : moved)]),
             end: Math.max(Number(target.end), movedEnd),
         }
         : {
             ...target,
             text: targetText,
-            words: [...moved, ...targetWords.map((word, wordIndex) => (wordIndex === 0 ? spaced(word) : word))],
+            words: onLines(targetText, [...moved, ...targetWords.map((word, wordIndex) => (wordIndex === 0 ? spaced(word) : word))]),
             start: Math.min(Number(target.start), movedStart),
         };
     next[targetIndex] = updatedTarget;
@@ -114,12 +126,13 @@ export function moveEdgeWord(
         return { subtitles: next, selectedIndex: toPrevious ? index - 1 : index };
     }
 
+    const left = { ...current, text: remainingText, words: onLines(remainingText, remaining) };
     if (toPrevious) {
         const start = Math.max(edge, updatedTarget.end);
-        next[index] = { ...current, text: remainingText, words: remaining, start, end: Math.max(Number(current.end), start) };
+        next[index] = { ...left, start, end: Math.max(Number(current.end), start) };
     } else {
         const start = Number(current.start);
-        next[index] = { ...current, text: remainingText, words: remaining, end: Math.max(start, Math.min(edge, updatedTarget.start)) };
+        next[index] = { ...left, end: Math.max(start, Math.min(edge, updatedTarget.start)) };
     }
     return { subtitles: next, selectedIndex: index };
 }

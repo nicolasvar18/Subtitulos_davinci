@@ -114,7 +114,11 @@
         "description": "Subtítulos con tiempos para páginas y reproductores web."
       }
     },
-    "exportAsVtt": "Exportar como VTT"
+    "exportAsVtt": "Exportar como VTT",
+    "importFailed": {
+      "title": "No se pudo importar el archivo",
+      "empty": "No tiene subtítulos. Elige un archivo SRT."
+    }
   },
   "actionBar": {
     "model": "Modelo",

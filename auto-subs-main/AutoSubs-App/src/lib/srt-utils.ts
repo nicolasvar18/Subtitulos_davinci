@@ -98,65 +98,58 @@ export function generateVtt(subtitles: Subtitle[], options?: GenerateVttOptions)
     ].join('\n');
 }
 
-const SRT_TIMESTAMP =
-    /^(\d{2,}:\d{2}:\d{2},\d{3})\s*-->\s*(\d{2,}:\d{2}:\d{2},\d{3})$/;
+const LINE_ENDING = /\r\n|\r|\n/;
+// Programs write it in many ways: a point before the milliseconds, one digit for
+// the hours or none at all, and the place on screen after it.
+const CLOCK = String.raw`(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:[,.](\d{1,3}))?`;
+const TIMES = new RegExp(String.raw`^\s*${CLOCK}\s*-->\s*${CLOCK}(?:\s.*)?$`);
+/** What the app can't show: styles, and the place on screen as ASS writes it. */
+const MARKUP = /<\/?(?:b|i|u|s|font)(?:\s[^<>]*)?>|\{\\[^{}]*\}/gi;
 
-// Normalize Windows (CRLF) and old-Mac (CR) line endings so cue boundaries
-// and in-cue line breaks parse the same way on every platform.
-export function normalizeSrtLineEndings(srtData: string): string {
-    return srtData.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-}
+const toSeconds = ([hours, minutes, seconds, fraction]: Array<string | undefined>) =>
+    Number(hours ?? 0) * 3600 + Number(minutes) * 60 + Number(seconds) + Number((fraction ?? '0').padEnd(3, '0')) / 1000;
 
-// --- Helper function for robust SRT parsing ---
+/**
+ * The captions of an SRT file, in the order they are shown. Goes by the lines
+ * with times, so neither a missing blank line nor one inside a caption loses
+ * any text. Empty when there is no caption in it.
+ */
 export function parseSrt(srtData: string) {
-    const normalized = normalizeSrtLineEndings(srtData).trim();
-    if (!normalized) {
-        return [];
-    }
+    const lines = srtData.replace(/^\uFEFF/, '').split(LINE_ENDING);
+    const heads = lines.flatMap((line, at) => {
+        const match = TIMES.exec(line);
+        return match ? [{ at, start: toSeconds(match.slice(1, 5)), end: toSeconds(match.slice(5, 9)) }] : [];
+    });
+    const isNumber = (line: string | undefined) => /^\s*\d+\s*$/.test(line ?? '');
+    // Files can come without the number above the times. Then a number there is text.
+    const isNumbered = heads.length > 0 && isNumber(lines[heads[0].at - 1]);
 
-    const blocks = normalized.split(/\n{2,}/);
-    const segments: { id: string; start: number; end: number; text: string }[] = [];
-    let idx = 0;
-
-    for (const block of blocks) {
-        const lines = block.split("\n");
-        if (lines.length === 0) continue;
-
-        let lineIndex = 0;
-        // Cue index is optional; some exporters omit it or put the timestamp first.
-        if (/^\d+$/.test(lines[0].trim())) {
-            lineIndex = 1;
-        }
-
-        const timestampLine = lines[lineIndex]?.trim() ?? "";
-        const match = timestampLine.match(SRT_TIMESTAMP);
-        if (!match) continue;
-
-        const text = lines
-            .slice(lineIndex + 1)
-            .map((line) => line.trimEnd())
-            .join("\n")
-            .trim();
-        if (!text) continue;
-        segments.push({
-            id: idx.toString(),
-            start: srtTimeToSeconds(match[1]),
-            end: srtTimeToSeconds(match[2]),
-            text,
-        });
-        idx++;
-    }
-
-    return segments;
+    return heads
+        .map(({ at, start, end }, index) => {
+            const next = heads[index + 1]?.at ?? lines.length;
+            const text = lines
+                .slice(at + 1, isNumbered && isNumber(lines[next - 1]) && next - 1 > at ? next - 1 : next)
+                .map((line) => line.replace(MARKUP, '').trim())
+                .filter(Boolean)
+                .join('\n');
+            return { start, end: Math.max(start, end), text };
+        })
+        .filter(({ text }) => text)
+        .sort((a, b) => a.start - b.start)
+        .map((cue, index) => ({ id: String(index), ...cue }));
 }
 
-function srtTimeToSeconds(time: string) {
-    const [h, m, sMs] = time.split(':');
-    const [s, ms] = sMs.split(',');
-    return (
-        parseInt(h) * 3600 +
-        parseInt(m) * 60 +
-        parseInt(s) +
-        parseInt(ms) / 1000
-    );
+/** What programs of before Unicode wrote in, by the language of the interface. */
+const LEGACY_ENCODINGS: Record<string, string> = { ja: 'shift_jis', ko: 'euc-kr', ru: 'windows-1251', zh: 'gb18030' };
+
+/** The text of a file whose encoding nobody wrote down. */
+export function decodeText(bytes: Uint8Array, language = 'en'): string {
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
+    try {
+        // Text in another encoding is hardly ever valid UTF-8.
+        return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+        return new TextDecoder(LEGACY_ENCODINGS[language.split(/[-_]/)[0]] ?? 'windows-1252').decode(bytes);
+    }
 }
