@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
 // Import plugins
 use tauri_plugin_fs::init as fs_plugin;
-use tauri_plugin_process::init as process_plugin;
 use tauri_plugin_store::Builder as StoreBuilder;
 use tauri_plugin_clipboard_manager::init as clipboard_plugin;
 use tauri_plugin_opener::init as opener_plugin;
@@ -391,7 +390,6 @@ fn main() {
         .plugin(StoreBuilder::default().build())
         // Register each plugin
         .plugin(fs_plugin())
-        .plugin(process_plugin())
         .plugin(clipboard_plugin())
         .plugin(opener_plugin())
         .plugin(tauri_plugin_cli::init());

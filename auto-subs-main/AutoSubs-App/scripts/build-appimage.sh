@@ -33,8 +33,8 @@ if ! command -v pacman >/dev/null; then
 fi
 
 pacman -Syu --noconfirm --needed \
-  binutils curl dbus fakeroot file gtk3 hyphen-en hyphen-es librsvg mesa patchelf strace \
-  vulkan-icd-loader webkit2gtk-4.1 xorg-server-xvfb >/dev/null
+  binutils curl dbus fakeroot file gst-plugins-base gst-plugins-good gtk3 hyphen-en hyphen-es \
+  librsvg mesa patchelf strace vulkan-icd-loader webkit2gtk-4.1 xorg-server-xvfb >/dev/null
 
 work=$(mktemp -d)
 cd "$work"

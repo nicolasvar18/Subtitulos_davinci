@@ -122,7 +122,6 @@
       "identifier": "core:window:allow-set-theme"
     },
     "core:webview:allow-set-webview-zoom",
-    "process:default",
     "os:default",
     {
       "identifier": "opener:allow-open-path",
@@ -140,8 +139,7 @@
         { "url": "https://huggingface.co/*" },
         { "url": "https://creativecommons.org/licenses/*" },
         { "url": "https://www.apache.org/licenses/*" },
-        { "url": "https://openmdw.ai/license/*" },
-        { "url": "https://buymeacoffee.com/tmoroney" }
+        { "url": "https://openmdw.ai/license/*" }
       ]
     }
   ]
