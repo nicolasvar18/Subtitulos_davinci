@@ -30,9 +30,20 @@ const existingModelIds = [
   "gigaam-v3",
   "gigaam-multilingual",
   "omni-asr-1b-ctc",
+  "gigaam-v4-ctc",
+  "cohere-2-nano",
+  "cohere-2",
+  "auto",
 ];
 
 test("preserves model selections saved by earlier versions", () => {
   const modelIds = manifest.models.map((model) => model.id);
   assert.deepEqual(modelIds.slice(0, existingModelIds.length), existingModelIds);
+});
+
+test("the automatic model is made of models that exist", () => {
+  const auto = manifest.models.find((model) => model.id === "auto");
+  assert.ok(auto && "models" in auto.source);
+  assert.deepEqual(auto.source.models, ["parakeet", "base"]);
+  for (const id of auto.source.models) assert.ok(existingModelIds.includes(id));
 });

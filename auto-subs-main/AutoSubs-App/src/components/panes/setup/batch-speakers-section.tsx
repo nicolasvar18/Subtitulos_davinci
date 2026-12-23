@@ -3,9 +3,8 @@ import { FileAudio } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { ExpandableRow } from "@/components/panes/setup/setting-rows";
-import { useActiveEditor } from "@/components/shared/editor-picker";
 import { useSubtitleDocument } from "@/contexts/SubtitleDocumentContext";
-import { useTranscriptionRun } from "@/contexts/TranscriptionRunContext";
+import { useSpeakerTracks } from "@/hooks/use-speaker-tracks";
 import { useBatchStore } from "@/stores/batch-store";
 import { readSubtitleDocument, updateSubtitleDocument } from "@/lib/file-utils";
 import type { Speaker } from "@/types";
@@ -25,8 +24,7 @@ interface FileSpeakers {
 export function BatchSpeakersSection({ onOpenFile }: { onOpenFile: (filename: string) => void }) {
   const { t } = useTranslation();
   const { currentSubtitleDocumentFilename, updateSpeakers } = useSubtitleDocument();
-  const { timelineInfo } = useTranscriptionRun();
-  const { active: activeEditor } = useActiveEditor();
+  const offerTrack = useSpeakerTracks();
   // Select strings, not objects: a fresh object per read would never compare
   // equal and would re-render forever.
   const doneItemIds = useBatchStore(
@@ -40,7 +38,6 @@ export function BatchSpeakersSection({ onOpenFile }: { onOpenFile: (filename: st
     });
   }, [doneItemIds]);
   const [groups, setGroups] = React.useState<FileSpeakers[]>([]);
-  const tracks = activeEditor?.connected ? timelineInfo?.outputTracks : undefined;
   const fileKey = files.map((f) => f.filename).join("|");
 
   React.useEffect(() => {
@@ -106,7 +103,7 @@ export function BatchSpeakersSection({ onOpenFile }: { onOpenFile: (filename: st
                 <SpeakerEditor
                   speaker={speaker}
                   onChange={(updated) => handleChange(group.filename, index, updated)}
-                  tracks={tracks}
+                  offerTrack={offerTrack}
                 />
               </ExpandableRow>
             ))}

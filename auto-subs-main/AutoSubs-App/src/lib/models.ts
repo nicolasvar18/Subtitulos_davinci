@@ -115,6 +115,9 @@ export type ModelSort = "recommended" | "accuracy" | "speed";
  * arbitrary shuffle of everything sharing that score.
  */
 export function compareModels(a: Model, b: Model, language: string, sort: ModelSort = "recommended"): number {
+  // The default leads whatever the order, so new users find it first.
+  if (isAutoModel(a) !== isAutoModel(b)) return isAutoModel(a) ? -1 : 1;
+
   const proven = (m: Model) => (language !== "auto" && m.bestFor.includes(language) ? 1 : 0);
 
   const keys: Array<(m: Model) => number> =
@@ -143,6 +146,11 @@ export function sortedModelsForLanguage(
     .sort((a, b) => compareModels(a, b, language, sort));
 }
 
+/** Parakeet and Whisper base together, picked per section. It has no files of its own. */
+export const AUTO_MODEL_ID = "auto";
+
+export const isAutoModel = (model: Pick<Model, "value"> | undefined): boolean => model?.value === AUTO_MODEL_ID;
+
 export const models: Model[] = manifest.models.map((m) =>
   toModel(m.id, m.engine, m.ui, i18nBase(m.id))
 );
@@ -162,6 +170,16 @@ export function withImportedModels(imported: ImportedModel[], builtIn: Model[] =
  */
 export function modelLabel(model: Model, t: (key: string) => string): string {
   return model.importedPath ? model.label : t(model.label);
+}
+
+/** The voice detection model is part of every run and has no card of its own. */
+export const VAD_MODEL_ID = "silero-vad";
+
+/** The name of any model the backend can list, including the ones that only help a run. */
+export function modelNameById(id: string, t: (key: string) => string): string {
+  if (id === VAD_MODEL_ID) return t("models.vad.label");
+  const known = [...models, diarizeSortformerModel, diarizeModel, alignerModel].find((m) => m.value === id);
+  return known ? modelLabel(known, t) : id;
 }
 
 /**

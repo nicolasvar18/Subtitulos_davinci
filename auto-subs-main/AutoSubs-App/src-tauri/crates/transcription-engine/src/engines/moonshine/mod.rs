@@ -185,7 +185,7 @@ pub async fn transcribe_moonshine(
         .as_ref()
         .and_then(|a| a.keywords.clone())
         .unwrap_or_default();
-    let engine = crate::engines::onnx::load_with_directml_fallback(use_gpu, || {
+    let engine = crate::engines::onnx::load_on_device(use_gpu, || {
         MoonshineEngine::load_with_keywords(model_path, variant, &keywords)
     })?;
     if let Some(cb) = progress_callback {

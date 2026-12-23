@@ -1,5 +1,5 @@
 import * as React from "react"
-import { Captions, FileJson, FileText, LucideIcon, Palette, Users } from "lucide-react"
+import { Captions, FileJson, FileText, Globe, LucideIcon, Palette, Users } from "lucide-react"
 import { PillButton, Popover, PopoverContent, PopoverTitle, PopoverTrigger, Tooltip } from "@/components/kit"
 import { useTranslation } from "react-i18next"
 import type { SubtitleExportFormat } from "@/lib/export-file"
@@ -42,6 +42,13 @@ const EXPORT_FORMATS: ExportFormatConfig[] = [
         titleKey: 'importExport.exportFormats.srtColors.title',
         descriptionKey: 'importExport.exportFormats.srtColors.description',
         ariaLabelKey: 'importExport.exportAsSrtColors',
+    },
+    {
+        format: 'vtt',
+        icon: Globe,
+        titleKey: 'importExport.exportFormats.vtt.title',
+        descriptionKey: 'importExport.exportFormats.vtt.description',
+        ariaLabelKey: 'importExport.exportAsVtt',
     },
     {
         format: 'txt',

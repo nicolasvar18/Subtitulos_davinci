@@ -9,13 +9,7 @@ import { Toaster } from "@/components/kit";
 
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
 
-if (import.meta.env.DEV) {
-  import("./dev/region-overlay").then(({ installRegionOverlay }) => installRegionOverlay());
-}
-
-if (import.meta.env.DEV && window.location.hash === "#kit") {
-  import("./dev/kit-preview").then(({ KitPreview }) => root.render(<KitPreview />));
-} else {
+function renderApp() {
   root.render(
     <React.StrictMode>
       <GlobalProvider>
@@ -24,4 +18,19 @@ if (import.meta.env.DEV && window.location.hash === "#kit") {
       </GlobalProvider>
     </React.StrictMode>
   );
+}
+
+if (import.meta.env.DEV) {
+  import("./dev/region-overlay").then(({ installRegionOverlay }) => installRegionOverlay());
+}
+
+if (import.meta.env.DEV && window.location.hash === "#kit") {
+  import("./dev/kit-preview").then(({ KitPreview }) => root.render(<KitPreview />));
+} else if (import.meta.env.DEV && new URLSearchParams(window.location.search).has("mock")) {
+  import("./dev/mock-backend").then(({ installMockBackend }) => {
+    installMockBackend();
+    renderApp();
+  });
+} else {
+  renderApp();
 }

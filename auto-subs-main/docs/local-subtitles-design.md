@@ -16,6 +16,7 @@ What this fork adds to AutoSubs 3.11.0, and the interfaces between its parts. Re
 - `frame = timelineStartFrame + floor(seconds * num / den + 0.5)`. A cue's end is converted the same way; its duration is the difference. Never add rounded durations together.
 - SRT for Resolve's "using timecode" import: `ms = floor((frame + 0.3) * 1000 * den / num + 0.5)` with the absolute timeline frame. Resolve reads SRT time as real time; 28 of 28 cues landed on the exact frame at 23.976, 25, 29.97 DF and 30 fps, from 00:00:00:00 and 01:00:00:00.
 - Exported SRT/VTT files start at zero and use the cue times rounded (not floored) to milliseconds.
+- `frameRate: { num, den }` in the options of `transcribe_audio` and `reformat_subtitles` is the timeline's rate. With it, the gap a style leaves between captions is a whole number of frames (2 in Standard); without it, a time.
 
 ## Automatic model (`model: "auto"`)
 
@@ -29,6 +30,17 @@ Options, camelCase in the Tauri command:
 | `languageMode` | `"single"` (default, one language for the whole audio) or `"multi"` (decided per section) |
 | `allowedLanguages` | list of codes; empty means all |
 | `vad` | optional `{ startPadMs, endPadMs, minSilenceMs, threshold }` |
+
+### What it decides, in order
+
+1. **Voice or not.** Silero VAD finds the speech. A stretch counts as a voice when its probability reaches 0.95 for 128 ms in a row: people always get there, even with music as loud as they are, and instruments and noises stay below. A stretch of 1.5 s or more that never does is left out. A shorter one, such as a "no" in a pause, is transcribed, but its text only stays when the recogniser is sure of it.
+2. **Language**, from the audio, with the probabilities Whisper base gives to every language. One language takes a vote weighted by duration; several languages are decided in windows of about 10 s and smoothed with a cost for each change (Viterbi). Less than 3 s of speech never decides: it takes the language around it.
+3. **Recogniser**: Parakeet for its 25 languages, Whisper base with the language forced for the rest.
+4. **Second chance** for a phrase whose text does not fit (alphabet, language, confidence, speed, repetition, voice without text): Parakeet again with up to 8 s more on each side, then Whisper; or, in Whisper's languages, Whisper again with the phrase alone. The best one stays. Where Parakeet heard no words, Whisper needs a confidence of 0.75: it tends to fill silence with sentences such as "Thank you for watching!".
+   When a stretch was taken for another language but Parakeet's text is clearly in the one spoken before or after it, the text decides.
+5. **Times**: the start and end of each word come from the recogniser and are then moved to where the sound starts and ends.
+
+Whisper runs on four threads at most and the ONNX models on six, without spinning, so a busy computer (Resolve rendering) does not stop them. On a Mac the ONNX models always run on the processor: with CoreML, Parakeet was five times slower and took 5.5 GB instead of 1.7.
 
 ### Per segment metadata
 
@@ -48,21 +60,36 @@ Every segment and cue may carry `asr` (absent for transcripts made by other mode
 - `engine`: `parakeet` or `whisper-base`.
 - `confidence`: mean word confidence, 0 to 1.
 - `reason`: why that engine was used. `supported` (Parakeet knows the language), `unsupported` (language outside Parakeet's list), `parakeet_failed` (its text did not pass validation, Whisper won), `parakeet_kept` (validation failed twice and Whisper was not better), `parakeet_unavailable` (could not load), `manual` (engine or language forced for a section).
-- `review`: absent or empty when nothing looks wrong. Codes: `low_confidence`, `wrong_script`, `wrong_language`, `too_fast`, `too_slow`, `repeated`, `language_uncertain`.
+- `review`: absent or empty when nothing looks wrong. Codes: `low_confidence` (mean word confidence under 0.85 for Parakeet and 0.75 for Whisper base, where one word in three starts to be wrong), `wrong_script`, `wrong_language`, `too_fast`, `too_slow`, `repeated`, `language_uncertain`.
+
+A caption takes these from the segment most of it comes from, except what its own words can tell: `confidence` is theirs and decides `low_confidence`, and `too_fast` is added when the caption still reads at more than 1.35 times the limit of its style after all the time it could be given.
+
+### Other options
+
+- `translate` with `targetLanguage` only works when the model can do it itself: Whisper (not `large-v3-turbo` nor the `.en` ones) into English, Canary between its languages. Otherwise the text stays in the language spoken and `translationError` is `unsupported_pair`. The automatic model never translates.
+- `enableGpu` missing means the processor.
+- With `enableDiarize`, segments are cut where the speaker changes.
 
 ### Transcript fields
 
 - `detectedLanguages`: `[{ "language": "es", "confidence": 0.98, "seconds": 61.2 }]`, most speech first.
 - `reviewSpans`: `[{ "start": 12.1, "end": 13.4, "reason": "no_text" }]`, speech that no engine could write. The app never invents text for them; it shows them under the Review filter.
 - `warnings`: codes such as `parakeet_unavailable`.
-- `audioPath`: 16 kHz mono WAV kept for playback and for transcribing a section again. Session only.
+- `audioPath`: 16 kHz mono WAV kept for playback and for transcribing a section again. Every model returns it. It is removed when the app closes, and at the next start if the app was killed. The timeline audio exported from Resolve is removed as soon as it has been converted; files the user chose are never touched.
+- `segments: []` is a valid result: nobody speaks, and nothing is made up.
 
-### Section commands
+Progress labels, in order: `progressSteps.prepare.normalize`, `progressSteps.analyze.diarize` (if asked for), `progressSteps.analyze.vad`, `progressSteps.analyze.language`, `progressSteps.analyze.loading`, `progressSteps.transcribe`, `progressSteps.finish`.
 
-- `retranscribe_range({ audioPath, start, end, offset, options })` returns `{ segments, originalSegments, detectedLanguages, reviewSpans, warnings }` for that range. `options.lang` forces the language and `options.model` may be `auto`, `parakeet` or `base`.
-- `missing_models({ options })` returns `[{ id, sizeBytes, source, license }]`: what a run would have to download. The app asks before downloading.
-- `import_models_folder({ path })` returns `{ imported: [ids], skipped: [{ file, reason }] }`.
-- `delete_session_audio()` removes temporary audio.
+### Commands
+
+Failures are `code: sentence`. The codes for models are `models_missing`, `no_network`, `download_stalled`, `http_error`, `disk_full`, `bad_hash`, `cancelled`, `unknown_model`, `not_a_folder` and `io_error`; for sections, `audio_missing` and `bad_range`.
+
+- `missing_models({ options })` returns `[{ id, sizeBytes, source, license, licenseUrl, attribution, commercialUse }]`: what a run would have to download. The app asks before downloading.
+- `ensure_models({ request })` downloads only with `request.allowDownload`. Without it, and in `transcribe_audio` always, a missing model is `models_missing`.
+- `download_model({ model, progress })` downloads: pressing the button is the permission.
+- `import_models_folder({ path, progress })` returns `{ imported, alreadyInstalled, skipped: [{ file, reason }] }`.
+- `retranscribe_range({ audioPath, start, end, offset, options })` returns `{ segments, originalSegments, detectedLanguages, reviewSpans, warnings }`. Times are the transcript's, both ways, and `offset` is what they are ahead of the audio's. `options.lang` forces the language. With the models `parakeet` and `base` that engine writes the section whatever its language; `auto` chooses again. The 10 s around the section are heard with it but not written. A section with less than 3 s of speech and no fixed language takes the language of what is around it. It sends no progress events; `cancel_transcription` stops it.
+- `delete_session_audio()` removes the audio of every transcript.
 
 ## Resolve bridge
 

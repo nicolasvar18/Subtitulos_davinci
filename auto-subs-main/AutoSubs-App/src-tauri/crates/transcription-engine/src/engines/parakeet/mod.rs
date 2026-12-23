@@ -15,7 +15,7 @@ pub struct ParakeetEngine {
     model: ParakeetModel,
 }
 
-fn parakeet_segments_to_words(segments: &[TranscriptionSegment], base_offset: f64) -> Vec<WordTimestamp> {
+pub(crate) fn parakeet_segments_to_words(segments: &[TranscriptionSegment], base_offset: f64) -> Vec<WordTimestamp> {
     let mut words = Vec::new();
     let mut is_first_word = true;
 
@@ -36,7 +36,7 @@ fn parakeet_segments_to_words(segments: &[TranscriptionSegment], base_offset: f6
             text: w_text,
             start: base_offset + w.start as f64,
             end: base_offset + w.end as f64,
-            probability: None,
+            probability: w.confidence,
         });
 
         is_first_word = false;
@@ -46,7 +46,7 @@ fn parakeet_segments_to_words(segments: &[TranscriptionSegment], base_offset: f6
 }
 
 impl ParakeetEngine {
-    fn load_with_keywords(
+    pub(crate) fn load_with_keywords(
         model_path: &Path,
         keywords: &[String],
         abort: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
@@ -126,7 +126,7 @@ pub async fn transcribe_parakeet(
         .as_ref()
         .and_then(|a| a.keywords.clone())
         .unwrap_or_default();
-    let engine = crate::engines::onnx::load_with_directml_fallback(use_gpu, || {
+    let engine = crate::engines::onnx::load_on_device(use_gpu, || {
         ParakeetEngine::load_with_keywords(model_path, &keywords, abort_shared.clone())
     })?;
     if let Some(cb) = progress_callback {

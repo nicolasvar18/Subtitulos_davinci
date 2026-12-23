@@ -19,6 +19,7 @@ use ort::session::Session;
 use std::path::Path;
 
 use crate::vendor::accel::{get_ort_accelerator, OrtAccelerator};
+use crate::vendor::TranscribeError;
 
 /// Build the execution provider list based on the global accelerator preference.
 fn execution_providers() -> Vec<ort::ep::ExecutionProviderDispatch> {
@@ -125,9 +126,9 @@ fn execution_providers() -> Vec<ort::ep::ExecutionProviderDispatch> {
     eps
 }
 
-/// Returns true if the selected execution provider requires sequential execution
-/// and disabled memory patterns (DirectML, WebGPU).
-fn requires_sequential_session() -> bool {
+/// Returns true if the selected execution provider works only without memory
+/// patterns (DirectML, WebGPU).
+fn forbids_memory_pattern() -> bool {
     let pref = get_ort_accelerator();
     (pref == OrtAccelerator::DirectMl && cfg!(feature = "directml"))
         || (pref == OrtAccelerator::WebGpu && cfg!(any()))
@@ -142,11 +143,10 @@ fn is_xnnpack_active() -> bool {
 }
 
 /// Internal session builder with full control over threading and EP selection.
-fn build_session(
-    path: &Path,
-    intra_threads: Option<usize>,
-    parallel_execution: bool,
-) -> Result<Session, ort::Error> {
+///
+/// Operations run one after another, each on several threads: running several
+/// at once gains nothing here and DirectML does not allow it.
+fn build_session(path: &Path, intra_threads: usize) -> Result<Session, ort::Error> {
     let mut builder =
         Session::builder()?.with_optimization_level(GraphOptimizationLevel::Level3)?;
 
@@ -155,22 +155,15 @@ fn build_session(
         // force a single intra-op thread when XNNPACK is the active EP.
         builder = builder.with_intra_op_spinning(false)?;
         builder = builder.with_intra_threads(1)?;
-    } else if let Some(n) = intra_threads {
-        if n > 0 {
-            builder = builder.with_intra_threads(n)?;
-        }
+    } else {
+        // Waiting threads rest instead of spinning, which costs no speed and
+        // leaves the cores to other programs.
+        builder = builder.with_intra_op_spinning(false)?;
+        builder = builder.with_intra_threads(intra_threads.max(1))?;
     }
 
-    // DirectML and WebGPU require parallel_execution(false) and memory_pattern(false)
-    let use_parallel = if requires_sequential_session() {
-        false
-    } else {
-        parallel_execution
-    };
-
-    builder = builder.with_parallel_execution(use_parallel)?;
-
-    if requires_sequential_session() {
+    builder = builder.with_parallel_execution(false)?;
+    if forbids_memory_pattern() {
         builder = builder.with_memory_pattern(false)?;
     }
 
@@ -197,13 +190,20 @@ fn build_session(
 }
 
 /// Create an ONNX session with standard settings.
-pub fn create_session(path: &Path) -> Result<Session, ort::Error> {
-    build_session(path, None, true)
+///
+/// Three quarters of the cores and no more than six: past that these models get
+/// no faster, and Resolve is usually working at the same time.
+pub fn create_session(path: &Path) -> Result<Session, TranscribeError> {
+    let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+    create_session_with_threads(path, (cores * 3 / 4).clamp(1, 6))
 }
 
 /// Create an ONNX session with configurable thread count.
-pub fn create_session_with_threads(path: &Path, num_threads: usize) -> Result<Session, ort::Error> {
-    build_session(path, Some(num_threads), true)
+pub fn create_session_with_threads(path: &Path, num_threads: usize) -> Result<Session, TranscribeError> {
+    // Without this, `ort` would end the program when ONNX Runtime is a separate
+    // file and something is wrong with it.
+    diarize::runtime::prepare().map_err(|e| TranscribeError::Other(e.into()))?;
+    Ok(build_session(path, num_threads)?)
 }
 
 /// Resolve a model file path for the requested quantization level.

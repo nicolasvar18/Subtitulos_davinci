@@ -1,7 +1,9 @@
 //! Parakeet/Orukeet (NeMo TDT) ONNX inference, adapted from transcribe-rs 0.3.11
 //! (`src/onnx/parakeet`, MIT licensed, https://github.com/cjpais/transcribe-rs)
 //! so the decode loop can carry keyword biasing. Session setup and vocab
-//! loading still come from transcribe-rs; the greedy decode is unchanged, and
+//! loading still come from transcribe-rs. Both decoders follow the durations
+//! the TDT joint network predicts, which is what makes the word times usable,
+//! and report the log-probability of every token.
 //! [`decode_sequence_boosted`] adds a beam search fused with a
 //! [`crate::keyword_boost::KeywordGraph`] in the style of NeMo's GPU-PB
 //! (arXiv 2508.07014) `malsd_batch` decoder.
@@ -29,27 +31,68 @@ const MAX_TOKENS_PER_STEP: usize = 10;
 static DECODE_SPACE_RE: Lazy<Result<Regex, regex::Error>> =
     Lazy::new(|| Regex::new(r"\A\s|\s\B|(\s)\b"));
 
-// Timestamp types for hierarchical segmentation
+/// A token as the decoder emitted it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Emission {
+    token: i32,
+    /// Encoder frame it starts on.
+    frame: usize,
+    /// Encoder frames the model says it lasts. Zero when the next token starts
+    /// on the same frame.
+    frames: usize,
+    logp: f64,
+}
 
+/// An emission with its text and times in seconds.
 #[derive(Debug, Clone, PartialEq)]
 struct Token {
     text: String,
     t_start: f32,
     t_end: f32,
-    is_blank: bool,
+    logp: f64,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-struct Word {
-    text: String,
-    t_start: f32,
-    t_end: f32,
+/// The joint network's answer for one frame.
+struct Step {
+    token: i32,
+    logp: f64,
+    /// Frames the model wants to advance; zero stays on this one.
+    skip: usize,
+}
+
+/// Index of the largest value, the first one on a tie.
+fn argmax(values: &[f32]) -> usize {
+    let mut best = 0;
+    for (i, &v) in values.iter().enumerate() {
+        if v > values[best] {
+            best = i;
+        }
+    }
+    best
+}
+
+/// Split the joint output into vocabulary and duration logits. The duration
+/// classes of Parakeet TDT are 0 to 4 frames, so the class is the frame count.
+/// Models without duration logits always answer zero, which gives plain RNN-T
+/// stepping.
+fn split_logits(logits: &[f32], vocab_size: usize) -> (&[f32], usize) {
+    let (vocab, durations) = logits.split_at(vocab_size.min(logits.len()));
+    (vocab, if durations.is_empty() { 0 } else { argmax(durations) })
+}
+
+/// Frames to move after a step. Blank always moves on, and so does a frame that
+/// already produced as many tokens as allowed, so decoding always ends.
+fn frames_to_advance(is_blank: bool, skip: usize, emitted_here: usize) -> usize {
+    if skip == 0 && (is_blank || emitted_here >= MAX_TOKENS_PER_STEP) {
+        1
+    } else {
+        skip
+    }
 }
 
 struct TimestampedResult {
     text: String,
-    timestamps: Vec<f32>,
-    tokens: Vec<String>,
+    tokens: Vec<Token>,
 }
 
 pub struct ParakeetModel {
@@ -133,7 +176,7 @@ impl ParakeetModel {
         const LEAD_MS: u32 = 250;
         let padded = crate::audio::prepend_silence(samples, LEAD_MS);
         let timestamped_result = self.transcribe_samples_internal(padded)?;
-        let segments = convert_to_hierarchical_word_segments(&timestamped_result);
+        let segments = words_from_tokens(&timestamped_result.tokens);
 
         let mut result = TranscriptionResult {
             text: timestamped_result.text,
@@ -306,97 +349,91 @@ impl ParakeetModel {
         let boost = self.boost.take();
         let mut results = Vec::new();
         for (encodings, &encodings_len) in encoder_out.outer_iter().zip(encoder_out_lens.iter()) {
-            let (tokens, timestamps) = match &boost {
+            let emissions = match &boost {
                 Some(graph) => self.decode_sequence_boosted(
                     &encodings.view(),
                     encodings_len as usize,
                     graph,
-                )?,
-                None => self.decode_sequence(&encodings.view(), encodings_len as usize)?,
+                ),
+                None => self.decode_sequence(&encodings.view(), encodings_len as usize),
             };
-            let result = self.decode_tokens(tokens, timestamps);
-            results.push(result);
+            results.push(emissions.map(|e| self.decode_tokens(&e)));
         }
         self.boost = boost;
 
-        results.into_iter().next().ok_or_else(|| {
-            TranscribeError::Inference("No transcription result returned".to_string())
+        results.into_iter().next().unwrap_or_else(|| {
+            Err(TranscribeError::Inference("No transcription result returned".to_string()))
         })
     }
 
-    /// The untouched greedy TDT decode from transcribe-rs.
+    /// Greedy TDT decode: take the best token on each frame and move ahead by
+    /// the duration the model predicts for it.
     fn decode_sequence(
         &mut self,
         encodings: &ArrayViewD<f32>,
         encodings_len: usize,
-    ) -> Result<(Vec<i32>, Vec<usize>), TranscribeError> {
-        let mut prev_state = self.create_decoder_state()?;
-        let mut tokens = Vec::new();
-        let mut timestamps = Vec::new();
-
+    ) -> Result<Vec<Emission>, TranscribeError> {
+        let mut state = self.create_decoder_state()?;
+        let mut emissions: Vec<Emission> = Vec::new();
         let mut t = 0;
-        let mut emitted_tokens = 0;
+        let mut emitted_here = 0;
 
         while t < encodings_len {
-            let encoder_step = encodings.slice(ndarray::s![t, ..]);
-            let encoder_step_dyn = encoder_step.to_owned().into_dyn();
-            let (probs, new_state) =
-                self.decode_step(tokens.last().copied().unwrap_or(self.blank_idx), &prev_state, &encoder_step_dyn.view())?;
+            let frame = encodings.slice(ndarray::s![t, ..]).to_owned().into_dyn();
+            let last = emissions.last().map_or(self.blank_idx, |e| e.token);
+            let (logits, new_state) = self.decode_step(last, &state, &frame.view())?;
+            let step = self.read_step(&logits)?;
 
-            let vocab_logits_slice = probs
-                .as_slice()
-                .ok_or_else(|| TranscribeError::Inference("Logits not contiguous".to_string()))?;
-
-            let vocab_logits = if probs.len() > self.vocab_size {
-                &vocab_logits_slice[..self.vocab_size]
-            } else {
-                vocab_logits_slice
-            };
-
-            let token = vocab_logits
-                .iter()
-                .enumerate()
-                .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
-                .map(|(idx, _)| idx as i32)
-                .unwrap_or(self.blank_idx);
-
-            if token != self.blank_idx {
-                prev_state = new_state;
-                tokens.push(token);
-                timestamps.push(t);
-                emitted_tokens += 1;
+            let is_blank = step.token == self.blank_idx;
+            if !is_blank {
+                state = new_state;
+                emitted_here += 1;
+                emissions.push(Emission {
+                    token: step.token,
+                    frame: t,
+                    frames: step.skip,
+                    logp: step.logp,
+                });
             }
-
-            if token == self.blank_idx || emitted_tokens == MAX_TOKENS_PER_STEP {
-                t += 1;
-                emitted_tokens = 0;
+            let advance = frames_to_advance(is_blank, step.skip, emitted_here);
+            if advance > 0 {
+                t += advance;
+                emitted_here = 0;
             }
         }
 
-        Ok((tokens, timestamps))
+        Ok(emissions)
+    }
+
+    fn read_step(&self, logits: &ArrayD<f32>) -> Result<Step, TranscribeError> {
+        let logits = logits
+            .as_slice()
+            .ok_or_else(|| TranscribeError::Inference("Logits not contiguous".to_string()))?;
+        let (vocab, skip) = split_logits(logits, self.vocab_size);
+        let token = argmax(vocab);
+        Ok(Step { token: token as i32, logp: log_softmax(vocab)[token], skip })
     }
 
     /// Beam-search TDT decode fused with the keyword graph — the CPU/Rust
     /// counterpart of NeMo's `malsd_batch` + GPU-PB.
     ///
     /// Each hypothesis carries its own decoder states, emitted tokens, and
-    /// boosting-tree position. Per encoder frame, hypotheses expand over their
-    /// top-`beam_size` tokens: a blank advances the hypothesis to the next
-    /// frame; a non-blank re-enters the decoder (TDT emits up to
-    /// `MAX_TOKENS_PER_STEP` tokens per frame). Ranking is
+    /// boosting-tree position. Per encoder frame, the hypotheses standing on it
+    /// expand over their top-`beam_size` tokens and move ahead by the duration
+    /// the model predicts; one that stays on the frame re-enters the decoder,
+    /// up to `MAX_TOKENS_PER_STEP` times. Ranking is
     /// `model log-softmax + alpha * graph bonus`, mirroring the fused LM score.
     fn decode_sequence_boosted(
         &mut self,
         encodings: &ArrayViewD<f32>,
         encodings_len: usize,
         graph: &KeywordGraph,
-    ) -> Result<(Vec<i32>, Vec<usize>), TranscribeError> {
+    ) -> Result<Vec<Emission>, TranscribeError> {
         const BEAM: usize = DEFAULT_BEAM_SIZE;
         let alpha = self.boost_alpha as f64;
 
         struct Hyp {
-            tokens: Vec<i32>,
-            timestamps: Vec<usize>,
+            emissions: Vec<Emission>,
             state: DecoderState,
             /// Sum of log-softmax over emitted tokens and blanks.
             score: f64,
@@ -455,9 +492,17 @@ impl ParakeetModel {
         }
 
         let initial_state = self.create_decoder_state()?;
-        let mut beam = vec![Hyp {
-            tokens: Vec::new(),
-            timestamps: Vec::new(),
+        /// Keep the best `BEAM` hypotheses, best first.
+        fn prune(hyps: &mut Vec<Hyp>, alpha: f64) {
+            hyps.sort_by(|a, b| b.rank(alpha).total_cmp(&a.rank(alpha)));
+            hyps.truncate(BEAM);
+        }
+
+        // Hypotheses waiting on a later frame. Everything that reaches the end
+        // of the audio collects in the last bucket.
+        let mut waiting: std::collections::BTreeMap<usize, Vec<Hyp>> = Default::default();
+        waiting.insert(0, vec![Hyp {
+            emissions: Vec::new(),
             state: initial_state,
             score: 0.0,
             boost: 0.0,
@@ -467,7 +512,7 @@ impl ParakeetModel {
             // Parakeet's BPE pieces carry the word-start marker inside the
             // piece, so hypotheses start at the root.
             trie: graph.initial_state(None),
-        }];
+        }]);
 
         for t in 0..encodings_len {
             // The boosted loop can issue dozens of decoder calls per frame;
@@ -475,22 +520,18 @@ impl ParakeetModel {
             if t % 16 == 0 && self.abort.as_ref().map(|a| a()).unwrap_or(false) {
                 return Err(TranscribeError::Inference("Transcription cancelled".to_string()));
             }
-            let encoder_step = encodings.slice(ndarray::s![t, ..]);
-            let encoder_step_dyn = encoder_step.to_owned().into_dyn();
+            let Some(mut active) = waiting.remove(&t) else { continue };
+            prune(&mut active, alpha);
+            let encoder_step_dyn = encodings.slice(ndarray::s![t, ..]).to_owned().into_dyn();
 
-            // Hypotheses that pick blank, plus any still emitting when the
-            // per-frame token cap is hit, carry into the next frame.
-            let mut advanced: Vec<Hyp> = Vec::new();
-            let mut active = beam;
-
-            for _round in 0..MAX_TOKENS_PER_STEP {
+            for round in 1..=MAX_TOKENS_PER_STEP {
                 if active.is_empty() {
                     break;
                 }
                 let mut next_active: Vec<Hyp> = Vec::new();
                 for hyp in active.into_iter() {
                     let (probs, new_state) = self.decode_step(
-                        hyp.tokens.last().copied().unwrap_or(self.blank_idx),
+                        hyp.emissions.last().map_or(self.blank_idx, |e| e.token),
                         &hyp.state,
                         &encoder_step_dyn.view(),
                     )?;
@@ -498,12 +539,12 @@ impl ParakeetModel {
                     let logits_slice = probs
                         .as_slice()
                         .ok_or_else(|| TranscribeError::Inference("Logits not contiguous".to_string()))?;
-                    let vocab_logits: &[f32] = if probs.len() > self.vocab_size {
-                        &logits_slice[..self.vocab_size]
-                    } else {
-                        logits_slice
-                    };
+                    let (vocab_logits, skip) = split_logits(logits_slice, self.vocab_size);
                     let log_probs = log_softmax(vocab_logits);
+                    let mut place = |hyp: Hyp, is_blank: bool| match frames_to_advance(is_blank, skip, round) {
+                        0 => next_active.push(hyp),
+                        n => waiting.entry((t + n).min(encodings_len)).or_default().push(hyp),
+                    };
 
                     // Candidates: the raw top-BEAM tokens plus blank plus
                     // every token the keyword graph can advance on from this
@@ -553,9 +594,8 @@ impl ParakeetModel {
 
                     for (token, logp) in top {
                         if token == self.blank_idx {
-                            advanced.push(Hyp {
-                                tokens: hyp.tokens.clone(),
-                                timestamps: hyp.timestamps.clone(),
+                            place(Hyp {
+                                emissions: hyp.emissions.clone(),
                                 state: hyp.state.clone(),
                                 score: hyp.score + logp,
                                 boost: hyp.boost,
@@ -563,7 +603,7 @@ impl ParakeetModel {
                                 commits: hyp.commits.clone(),
                                 bonus: hyp.bonus,
                                 trie: hyp.trie,
-                            });
+                            }, true);
                         } else {
                             // `boost` tracks the current keyword path score
                             // (negative deltas refund it on divergence). A
@@ -579,13 +619,10 @@ impl ParakeetModel {
                             if completed {
                                 commits.push((trie, boost));
                             }
-                            let mut tokens = hyp.tokens.clone();
-                            tokens.push(token);
-                            let mut timestamps = hyp.timestamps.clone();
-                            timestamps.push(t);
-                            next_active.push(Hyp {
-                                tokens,
-                                timestamps,
+                            let mut emissions = hyp.emissions.clone();
+                            emissions.push(Emission { token, frame: t, frames: skip, logp });
+                            place(Hyp {
+                                emissions,
                                 state: new_state.clone(),
                                 score: hyp.score + logp,
                                 boost,
@@ -593,71 +630,50 @@ impl ParakeetModel {
                                 commits,
                                 bonus: bonus_rank,
                                 trie,
-                            });
+                            }, false);
                         }
                     }
                 }
                 active = next_active;
-                if active.len() > BEAM {
-                    active.sort_by(|a, b| {
-                        b.rank(alpha).partial_cmp(&a.rank(alpha)).unwrap_or(std::cmp::Ordering::Equal)
-                    });
-                    active.truncate(BEAM);
-                }
+                prune(&mut active, alpha);
             }
-
-            advanced.extend(active);
-            advanced.sort_by(|a, b| {
-                b.rank(alpha).partial_cmp(&a.rank(alpha)).unwrap_or(std::cmp::Ordering::Equal)
-            });
-            advanced.truncate(BEAM);
-            beam = advanced;
         }
 
-        let best = beam
-            .into_iter()
-            .max_by(|a, b| a.rank(alpha).partial_cmp(&b.rank(alpha)).unwrap_or(std::cmp::Ordering::Equal))
-            .expect("beam is never empty");
-
-        Ok((best.tokens, best.timestamps))
+        // Every hypothesis moves forward on every frame it stands on, so all of
+        // them have reached the end by now.
+        waiting
+            .into_values()
+            .flatten()
+            .max_by(|a, b| a.rank(alpha).total_cmp(&b.rank(alpha)))
+            .map(|best| best.emissions)
+            .ok_or_else(|| TranscribeError::Inference("No decoding hypothesis left".to_string()))
     }
 
-    fn decode_tokens(&self, ids: Vec<i32>, timestamps: Vec<usize>) -> TimestampedResult {
-        let tokens: Vec<String> = ids
+    fn decode_tokens(&self, emissions: &[Emission]) -> TimestampedResult {
+        const FRAME_SECS: f32 = WINDOW_SIZE * SUBSAMPLING_FACTOR as f32;
+        let tokens: Vec<Token> = emissions
             .iter()
-            .filter_map(|&id| {
-                let idx = id as usize;
-                if idx < self.vocab.len() {
-                    Some(self.vocab[idx].clone())
-                } else {
-                    None
-                }
+            .filter_map(|e| {
+                Some(Token {
+                    text: self.vocab.get(e.token as usize)?.clone(),
+                    t_start: FRAME_SECS * e.frame as f32,
+                    t_end: FRAME_SECS * (e.frame + e.frames) as f32,
+                    logp: e.logp,
+                })
             })
             .collect();
 
+        let joined: String = tokens.iter().map(|t| t.text.as_str()).collect();
         let text = match &*DECODE_SPACE_RE {
             Ok(regex) => regex
-                .replace_all(&tokens.join(""), |caps: &regex::Captures| {
-                    if caps.get(1).is_some() {
-                        " "
-                    } else {
-                        ""
-                    }
+                .replace_all(&joined, |caps: &regex::Captures| {
+                    if caps.get(1).is_some() { " " } else { "" }
                 })
                 .to_string(),
-            Err(_) => tokens.join(""),
+            Err(_) => joined,
         };
 
-        let float_timestamps: Vec<f32> = timestamps
-            .iter()
-            .map(|&t| WINDOW_SIZE * SUBSAMPLING_FACTOR as f32 * t as f32)
-            .collect();
-
-        TimestampedResult {
-            text,
-            timestamps: float_timestamps,
-            tokens,
-        }
+        TimestampedResult { text, tokens }
     }
 }
 
@@ -674,117 +690,121 @@ fn log_softmax(logits: &[f32]) -> Vec<f64> {
         .collect()
 }
 
-// ---- Timestamp conversion (verbatim from transcribe-rs) ----
+// ---- Tokens to words ----
 
-fn convert_to_hierarchical_word_segments(
-    timestamped_result: &TimestampedResult,
-) -> Vec<TranscriptionSegment> {
-    if timestamped_result.tokens.is_empty() || timestamped_result.timestamps.is_empty() {
-        return Vec::new();
-    }
+/// Shortest word the times may describe, one feature frame.
+const MIN_WORD_SECS: f32 = WINDOW_SIZE;
 
-    let tokens = create_tokens_from_timestamped_result(timestamped_result);
-    let words = group_tokens_into_words(&tokens);
-
-    words
-        .iter()
-        .filter(|w| !w.text.trim().is_empty())
-        .map(|w| TranscriptionSegment {
-            start: w.t_start,
-            end: w.t_end,
-            text: w.text.clone(),
-        })
-        .collect()
-}
-
-fn create_tokens_from_timestamped_result(timestamped_result: &TimestampedResult) -> Vec<Token> {
-    timestamped_result
-        .tokens
-        .iter()
-        .zip(timestamped_result.timestamps.iter())
-        .enumerate()
-        .map(|(i, (token_text, &timestamp))| {
-            let t_end = timestamped_result
-                .timestamps
-                .get(i + 1)
-                .copied()
-                .unwrap_or(timestamp + 0.05);
-
-            Token {
-                text: token_text.clone(),
-                t_start: timestamp,
-                t_end,
-                is_blank: token_text.trim().is_empty(),
-            }
-        })
-        .collect()
-}
-
-fn group_tokens_into_words(tokens: &[Token]) -> Vec<Word> {
-    let mut words = Vec::new();
-    let mut current_word_tokens = Vec::new();
-
+/// Group word pieces into words. A piece starts a word when it carries the
+/// word-start marker (a leading space once the vocabulary is loaded).
+fn words_from_tokens(tokens: &[Token]) -> Vec<TranscriptionSegment> {
+    let mut groups: Vec<Vec<&Token>> = Vec::new();
+    // Numbers come as a space on its own followed by the digits.
+    let mut after_space = false;
     for token in tokens {
-        if token.is_blank {
-            continue;
+        let starts_word = token.text.starts_with([' ', '\u{2581}']);
+        match groups.last_mut() {
+            Some(group) if after_space || !starts_word => group.push(token),
+            _ => groups.push(vec![token]),
         }
-
-        let starts_new_word = token.text.starts_with(' ')
-            || token.text.starts_with("▁")
-            || (current_word_tokens.is_empty() && !token.text.trim().is_empty());
-
-        if starts_new_word && !current_word_tokens.is_empty() {
-            let word = create_word_from_tokens(&current_word_tokens);
-            if !word.text.is_empty() {
-                words.push(word);
-            }
-            current_word_tokens.clear();
-        }
-
-        current_word_tokens.push(token.clone());
+        after_space = token.text.trim_matches([' ', '\u{2581}']).is_empty();
     }
 
-    if !current_word_tokens.is_empty() {
-        let word = create_word_from_tokens(&current_word_tokens);
-        if !word.text.is_empty() {
-            words.push(word);
-        }
-    }
-
-    words
-}
-
-fn create_word_from_tokens(tokens: &[Token]) -> Word {
-    if tokens.is_empty() {
-        return Word {
-            text: String::new(),
-            t_start: 0.0,
-            t_end: 0.0,
-        };
-    }
-
-    let t_start = tokens.first().unwrap().t_start;
-    let t_end = tokens.last().unwrap().t_end;
-
-    let text = tokens
+    groups
         .iter()
-        .map(|t| {
-            if t.text.starts_with("▁") {
-                t.text.strip_prefix("▁").unwrap_or(&t.text)
-            } else if t.text.starts_with(' ') {
-                t.text.strip_prefix(' ').unwrap_or(&t.text)
-            } else {
-                &t.text
+        .filter_map(|group| {
+            let text: String = group
+                .iter()
+                .map(|t| t.text.strip_prefix([' ', '\u{2581}']).unwrap_or(&t.text))
+                .collect();
+            let text = text.trim().to_string();
+            if text.is_empty() {
+                return None;
             }
+            // Punctuation is written after the word was spoken, often well into
+            // the pause, so it does not count for the end or the confidence.
+            let is_spoken = |t: &&&Token| t.text.chars().any(char::is_alphanumeric);
+            let last = group.iter().rfind(is_spoken).or(group.last())?;
+            let start = group.first()?.t_start;
+            let spoken: Vec<f64> = group.iter().filter(is_spoken).map(|t| t.logp).collect();
+            let confidence = if spoken.is_empty() {
+                group.iter().map(|t| t.logp).sum::<f64>() / group.len() as f64
+            } else {
+                spoken.iter().sum::<f64>() / spoken.len() as f64
+            };
+            Some(TranscriptionSegment {
+                start,
+                end: last.t_end.max(start + MIN_WORD_SECS),
+                text,
+                confidence: Some(confidence.exp() as f32),
+            })
         })
-        .collect::<String>()
-        .trim()
-        .to_string();
-
-    Word {
-        text,
-        t_start,
-        t_end,
-    }
+        .collect()
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn token(text: &str, start: f32, end: f32, p: f64) -> Token {
+        Token { text: text.into(), t_start: start, t_end: end, logp: p.ln() }
+    }
+
+    #[test]
+    fn duration_logits_follow_the_vocabulary() {
+        let logits = [0.1, 0.9, 0.2, /* durations */ 0.0, 0.1, 0.7, 0.2, 0.0];
+        let (vocab, skip) = split_logits(&logits, 3);
+        assert_eq!((argmax(vocab), skip), (1, 2));
+        // A model without duration logits steps like a plain transducer.
+        assert_eq!(split_logits(&logits[..3], 3).1, 0);
+    }
+
+    #[test]
+    fn decoding_always_moves_on() {
+        assert_eq!(frames_to_advance(true, 0, 0), 1);
+        assert_eq!(frames_to_advance(true, 4, 0), 4);
+        assert_eq!(frames_to_advance(false, 0, 1), 0);
+        assert_eq!(frames_to_advance(false, 3, 1), 3);
+        assert_eq!(frames_to_advance(false, 0, MAX_TOKENS_PER_STEP), 1);
+    }
+
+    #[test]
+    fn a_number_is_a_word_of_its_own() {
+        let words = words_from_tokens(&[
+            token(" by", 0.0, 0.16, 0.9),
+            token(" ", 0.24, 0.32, 0.9),
+            token("2", 0.32, 0.40, 0.9),
+            token("5", 0.40, 0.48, 0.9),
+            token(" to", 0.56, 0.64, 0.9),
+        ]);
+        assert_eq!(words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), ["by", "25", "to"]);
+        assert_eq!((words[1].start, words[1].end), (0.24, 0.48));
+    }
+
+    #[test]
+    fn a_word_ends_with_its_last_spoken_piece() {
+        let words = words_from_tokens(&[
+            token(" ho", 0.08, 0.24, 0.9),
+            token("la", 0.24, 0.40, 0.4),
+            token(",", 1.20, 1.52, 0.1),
+            token(" mundo", 1.60, 1.92, 0.8),
+        ]);
+        assert_eq!(words.len(), 2);
+        assert_eq!((words[0].text.as_str(), words[0].start, words[0].end), ("hola,", 0.08, 0.40));
+        assert!((words[0].confidence.unwrap() - 0.6).abs() < 1e-3, "geometric mean of 0.9 and 0.4");
+        assert_eq!((words[1].start, words[1].end), (1.60, 1.92));
+    }
+
+    #[test]
+    fn a_word_is_never_shorter_than_a_frame() {
+        let words = words_from_tokens(&[token(" a", 0.5, 0.5, 0.9), token(" b", 0.5, 0.58, 0.9)]);
+        assert!(words.iter().all(|w| w.end > w.start), "{words:?}");
+    }
+
+    #[test]
+    fn punctuation_on_its_own_still_becomes_a_word() {
+        let words = words_from_tokens(&[token(" ...", 0.1, 0.2, 0.5)]);
+        assert_eq!(words[0].text, "...");
+        assert!(words_from_tokens(&[]).is_empty());
+    }
+}

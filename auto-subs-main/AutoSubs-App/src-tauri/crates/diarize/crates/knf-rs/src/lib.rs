@@ -3,7 +3,7 @@ use ndarray::Array2;
 
 pub fn compute_fbank(samples: &[f32]) -> Result<Array2<f32>> {
     if samples.is_empty() {
-        bail!("The samples array is empty. No features to compute.")
+        bail!("The samples array is empty. No features to compute.");
     }
 
     // Scale samples by 32768 to match WeSpeaker's preprocessing
@@ -40,7 +40,7 @@ pub fn compute_fbank(samples: &[f32]) -> Result<Array2<f32>> {
     }
 
     if frames_array.is_empty() {
-        bail!("The frames array is empty. No features to compute.")
+        bail!("The frames array is empty. No features to compute.");
     }
 
     let mean = frames_array.mean_axis(ndarray::Axis(0)).context("mean")?;

@@ -1,5 +1,6 @@
 import * as React from "react";
 import { Play, Pause, VolumeX, Loader2 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { invoke } from "@tauri-apps/api/core";
 import { IconButton, Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/kit";
@@ -63,6 +64,7 @@ export function MediaPlayer({
   onDurationChange,
   compact = false,
 }: MediaPlayerProps) {
+  const { t } = useTranslation();
   const mediaRef = React.useRef<HTMLMediaElement>(null);
   const containerRef = React.useRef<HTMLDivElement>(null);
   const seekRef = React.useRef<HTMLDivElement>(null);
@@ -176,7 +178,7 @@ export function MediaPlayer({
 
   const [isPlaying, setIsPlaying] = React.useState(false);
   const [isLoading, setIsLoading] = React.useState(true);
-  const [error, setError] = React.useState<string | null>(null);
+  const [failed, setFailed] = React.useState(false);
   const [duration, setDuration] = React.useState(0);
   const [, setVolume] = React.useState(1);
   const [, setIsMuted] = React.useState(false);
@@ -284,7 +286,7 @@ export function MediaPlayer({
 
     const onReadyEnough = () => {
       setIsLoading(false);
-      setError(null);
+      setFailed(false);
       hasClearedLoadingRef.current = true;
       if (!hasCalledOnReadyRef.current) {
         hasCalledOnReadyRef.current = true;
@@ -307,7 +309,7 @@ export function MediaPlayer({
     };
     const onError = () => {
       setIsLoading(false);
-      setError("Failed to load media");
+      setFailed(true);
     };
     const onDuration = () => {
       durationRef.current = media.duration;
@@ -330,7 +332,7 @@ export function MediaPlayer({
       onReadyEnough();
     } else if (media.error) {
       setIsLoading(false);
-      setError("Failed to load media");
+      setFailed(true);
     }
 
     rAFRef.current = requestAnimationFrame(updateProgress);
@@ -507,7 +509,7 @@ export function MediaPlayer({
     [togglePlay, toggleMute],
   );
 
-  const ready = !isLoading && !error;
+  const ready = !isLoading && !failed;
   // Drop refs to bars from an earlier, longer waveform, or progress would be
   // measured against bars that are no longer drawn.
   waveformBarsRef.current.length = peaks?.length ?? 0;
@@ -539,7 +541,7 @@ export function MediaPlayer({
       onKeyDown={handleKeyDown}
       tabIndex={0}
       role="application"
-      aria-label={isVideo ? "Video player" : "Audio player"}
+      aria-label={t(isVideo ? "player.video" : "player.audio")}
     >
       {type === "audio" ? (
         <audio
@@ -580,10 +582,10 @@ export function MediaPlayer({
               <Loader2 className="size-5 animate-spin text-muted-foreground/60" />
             </div>
           )}
-          {error && (
+          {failed && (
             <div className="flex h-full flex-col items-center justify-center gap-1">
               <VolumeX className="size-4 text-destructive/70" />
-              <span className="text-xs text-muted-foreground">{error}</span>
+              <span className="px-4 text-center text-xs text-muted-foreground">{t("player.failed")}</span>
             </div>
           )}
           {ready && (
@@ -634,7 +636,7 @@ export function MediaPlayer({
               className={cn("k-btn", compact ? "h-9 px-3" : "h-11 px-4")}
               data-variant="outline"
               data-mono=""
-              aria-label="Playback speed"
+              aria-label={t("player.speed")}
               disabled={!ready}
             >
               {formatRate(playbackRate)}
@@ -648,7 +650,7 @@ export function MediaPlayer({
             </MenuContent>
           </Menu>
           <IconButton
-            label={isPlaying ? "Pause" : "Play"}
+            label={t(isPlaying ? "player.pause" : "player.play")}
             tooltip={false}
             variant="ink"
             onClick={togglePlay}

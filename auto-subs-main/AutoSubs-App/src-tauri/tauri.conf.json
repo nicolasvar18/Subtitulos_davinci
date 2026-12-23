@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2.0.0",
   "productName": "AutoSubs",
-  "version": "3.11.0",
+  "version": "4.0.0",
   "identifier": "com.autosubs",
   "build": {
     "beforeDevCommand": "npm run dev:frontend",
@@ -12,11 +12,30 @@
   "app": {
     "windows": [],
     "security": {
-      "csp": null,
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' asset: http://asset.localhost data:",
+        "media-src": "'self' asset: http://asset.localhost",
+        "font-src": "'self' data:",
+        "connect-src": "'self' ipc: http://ipc.localhost",
+        "worker-src": "'none'",
+        "frame-src": "'none'",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "form-action": "'none'",
+        "frame-ancestors": "'none'"
+      },
+      "dangerousDisableAssetCspModification": [
+        "style-src"
+      ],
       "assetProtocol": {
         "enable": true,
         "scope": [
           "$APPLOCALDATA/caption-previews/**",
+          "$APPLOCALDATA/Audio/**",
+          "$VIDEO/AutoSubs/**",
           "$DESKTOP/**",
           "$DOCUMENT/**",
           "$DOWNLOAD/**",
@@ -44,18 +63,25 @@
       "resources/"
     ],
     "macOS": {
-      "minimumSystemVersion": "13.3"
+      "minimumSystemVersion": "13.3",
+      "signingIdentity": "-"
     },
     "linux": {
       "deb": {
         "desktopTemplate": "./linux/autosubs.desktop",
         "postInstallScript": "./linux/postinst.sh",
+        "postRemoveScript": "./linux/postrm.sh",
         "depends": [
-          "ffmpeg"
+          "libvulkan1"
+        ],
+        "recommends": [
+          "gstreamer1.0-plugins-base",
+          "gstreamer1.0-plugins-good"
         ],
         "files": {
           "/opt/resolve/Fusion/Scripts/Utility/AutoSubs.lua": "gen-resolve-linux/AutoSubs.lua",
           "/etc/xdg/autostart/com.autosubs.resolve-launcher.desktop": "gen-resolve-linux/com.autosubs.resolve-launcher.desktop",
+          "/usr/lib/autosubs/libonnxruntime.so": "runtime/libonnxruntime.so",
           "/usr/lib/autosubs/resources/AutoSubs.lua": "resources/AutoSubs.lua",
           "/usr/lib/autosubs/resources/modules": "resources/modules/"
         }
@@ -63,18 +89,20 @@
       "rpm": {
         "desktopTemplate": "./linux/autosubs.desktop",
         "postInstallScript": "./linux/postinst.sh",
+        "postRemoveScript": "./linux/postrm.sh",
         "epoch": 0,
         "release": "1",
         "depends": [
-          "webkit2gtk4.1",
-          "openssl",
-          "libappindicator-gtk3",
-          "librsvg2",
-          "ffmpeg"
+          "libvulkan.so.1()(64bit)"
+        ],
+        "recommends": [
+          "gstreamer1-plugins-base",
+          "gstreamer1-plugins-good"
         ],
         "files": {
           "/opt/resolve/Fusion/Scripts/Utility/AutoSubs.lua": "gen-resolve-linux/AutoSubs.lua",
           "/etc/xdg/autostart/com.autosubs.resolve-launcher.desktop": "gen-resolve-linux/com.autosubs.resolve-launcher.desktop",
+          "/usr/lib/autosubs/libonnxruntime.so": "runtime/libonnxruntime.so",
           "/usr/lib/autosubs/resources/AutoSubs.lua": "resources/AutoSubs.lua",
           "/usr/lib/autosubs/resources/modules": "resources/modules/"
         }
@@ -82,26 +110,11 @@
     },
     "windows": {
       "nsis": {
-        "template": "./windows/custom_installer.nsi",
         "installerHooks": "./windows/hooks.nsi",
-        "installerIcon": "icons/icon.ico"
-      },
-      "certificateThumbprint": "4913cafc886d055b1634b0e191ede45034563b4a",
-      "timestampUrl": "http://time.certum.pl",
-      "digestAlgorithm": "sha256",
-      "signCommand": {
-        "cmd": "powershell.exe",
-        "args": [
-          "-NoProfile",
-          "-ExecutionPolicy",
-          "Bypass",
-          "-File",
-          "./windows/sign.ps1",
-          "%1"
-        ]
+        "installerIcon": "icons/icon.ico",
+        "languages": ["English", "Spanish", "French", "German", "Japanese", "Korean", "Russian", "SimpChinese"]
       }
-    },
-    "createUpdaterArtifacts": true
+    }
   },
   "plugins": {
     "cli": {
@@ -117,12 +130,21 @@
         {
           "name": "model",
           "short": "m",
-          "description": "Transcription model: a Whisper size (tiny, base, small, medium, large-v3, large-v3-turbo, plus .en variants), parakeet, or a moonshine variant (moonshine-tiny, moonshine-base, ...). Downloaded automatically if missing. Default: small. See --list-models.",
+          "description": "Transcription model: auto, a Whisper size (tiny, base, small, medium, large-v3, large-v3-turbo, plus .en variants), parakeet, or a moonshine variant (moonshine-tiny, moonshine-base, ...). Default: auto, which detects the language and picks Parakeet or Whisper base. See --list-models.",
           "takesValue": true
         },
         {
           "name": "list-models",
           "description": "List the available transcription models and exit."
+        },
+        {
+          "name": "download",
+          "description": "Download the models that are missing. Without it a missing model is an error."
+        },
+        {
+          "name": "import-models",
+          "description": "Copy the models found in this folder, for computers without internet, and exit.",
+          "takesValue": true
         },
         {
           "name": "install-resolve-scripts",
@@ -147,12 +169,21 @@
           "takesValue": true
         },
         {
+          "name": "multi-language",
+          "description": "The speakers change language: detect it for each stretch of speech (model auto)."
+        },
+        {
+          "name": "languages",
+          "description": "Languages to choose from when detecting, separated by commas, e.g. es,en (model auto).",
+          "takesValue": true
+        },
+        {
           "name": "translate",
-          "description": "Translate the transcript to English."
+          "description": "Translate with the model itself: Whisper into English, Canary between its languages."
         },
         {
           "name": "target-language",
-          "description": "Target language code for translation.",
+          "description": "Target language code for --translate. Default: en.",
           "takesValue": true
         },
         {
@@ -175,11 +206,11 @@
         },
         {
           "name": "gpu",
-          "description": "Force GPU acceleration on."
+          "description": "Use the graphics card."
         },
         {
           "name": "no-gpu",
-          "description": "Disable GPU acceleration (CPU only)."
+          "description": "Use only the processor (default)."
         },
         {
           "name": "no-dtw",
@@ -188,6 +219,16 @@
         {
           "name": "no-vad",
           "description": "Disable Speech Detection (VAD); use if words are missed."
+        },
+        {
+          "name": "style",
+          "description": "How the text is split into subtitles: standard (default), youtube, vertical, broadcast, or film.",
+          "takesValue": true
+        },
+        {
+          "name": "frame-rate",
+          "description": "Frame rate of the video, such as 23.976 or 25, to leave whole frames between subtitles.",
+          "takesValue": true
         },
         {
           "name": "density",
@@ -223,12 +264,6 @@
           "description": "Custom prompt to guide transcription.",
           "takesValue": true
         }
-      ]
-    },
-    "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFENjNBQjZFRkVCQTQxQTkKUldTcFFiciticXRqcmZtTlRWRzdnSHhBMFVNZkxvOGFRZThXdXFNQjFzakxqNDF0bUFyWkhwckUK",
-      "endpoints": [
-        "https://github.com/tmoroney/auto-subs/releases/latest/download/latest.json"
       ]
     }
   }

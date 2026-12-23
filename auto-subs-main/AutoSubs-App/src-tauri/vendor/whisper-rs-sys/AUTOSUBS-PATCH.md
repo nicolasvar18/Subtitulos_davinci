@@ -1,8 +1,8 @@
-# AutoSubs patch to whisper-rs-sys 0.15.0 (vendored whisper.cpp 1.8.3)
+# AutoSubs patches to whisper-rs-sys 0.15.0 (vendored whisper.cpp 1.8.3)
 
-## What
+## 1. No crash on very short DTW windows
 
-One guard added in `whisper.cpp/src/whisper.cpp`, inside
+One guard in `whisper.cpp/src/whisper.cpp`, inside
 `whisper_exp_compute_token_level_timestamps_dtw`, right after the three
 `WHISPER_ASSERT`s at the top of the function:
 
@@ -11,8 +11,6 @@ if (n_frames/2 <= medfilt_width) {
     return;
 }
 ```
-
-## Why
 
 whisper.cpp calls this function with
 `n_frames = min(3000, seek_delta, seek_end - seek)` mel frames for the current
@@ -26,13 +24,26 @@ Skipping DTW in that window is safe: tokens default to `t_dtw = -1` and the
 transcription engine treats `t_dtw < 0` as "no DTW anchor" and falls back to
 whisper.cpp's native token timestamps (`t0`/`t1`) for that window.
 
-## Upstream status
-
 Unguarded on whisper.cpp master as of 2026-10 (same assert in
 `median_filter`, same `n_frames` formula at the call site).
+
+## 2. Windows computers without a graphics driver
+
+`vulkan-1.dll` comes with graphics drivers, not with Windows. A program linked to it
+the usual way doesn't start without it: virtual machines, servers, remote desktops.
+`.cargo/config.toml` makes the program load it on first use (`/DELAYLOAD`), and
+`ggml_vk_instance_init` in `whisper.cpp/ggml/src/ggml-vulkan/ggml-vulkan.cpp` checks
+that it is there. Without it, `ggml_backend_vk_reg` finds no Vulkan and Whisper runs on
+the processor.
+
+## 3. A build for other computers is never mixed with one for this computer
+
+`build.rs` runs again when `GGML_NATIVE` or `GGML_CPU_ARM_ARCH` changes. Otherwise an
+installer could carry a library made before with every instruction of the computer that
+builds it, which ends with an error on an older one.
 
 ## Removal
 
 Delete this directory and the `[patch.crates-io] whisper-rs-sys` entry in
 `AutoSubs-App/src-tauri/Cargo.toml` once whisper-rs-sys ships a whisper.cpp
-that guards the median filter.
+that guards the median filter, unless patches 2 and 3 are still needed.

@@ -16,6 +16,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { downloadDir } from "@tauri-apps/api/path";
 import { toast } from "@ui-sdk/react/toast";
+import { errorLine } from "@/lib/explain-error";
 import { cn } from "@/lib/utils";
 import { PresetThumbnail } from "@/components/panes/output/preset-thumbnail";
 import type { CaptionPresetActions } from "@/components/panes/output/use-caption-presets";
@@ -63,8 +64,8 @@ export function PresetGallery({
       if (!target) return;
       await writeTextFile(target, json);
       toast.success(t("captions.preset.export"));
-    } catch (err: any) {
-      toast.error(err?.message ?? "Export failed");
+    } catch (err) {
+      toast.error(errorLine(err, t, t("errorDialog.exportFailed")));
     }
   }
 
@@ -72,8 +73,8 @@ export function PresetGallery({
     try {
       await navigator.clipboard.writeText(JSON.stringify(preset, null, 2));
       toast.success(t("captions.preset.copied"));
-    } catch (err: any) {
-      toast.error(err?.message ?? "Copy failed");
+    } catch (err) {
+      toast.error(errorLine(err, t, t("errorDialog.copyFailed")));
     }
   }
 

@@ -23,11 +23,11 @@ const STEP_ORDER = [
   'prepare.vad',
   'prepare.diarize',
   'prepare.aligner',
-  'analyze.vad',
   'analyze.diarize',
+  'analyze.vad',
+  'analyze.language',
   'analyze.loading',
   'transcribe',
-  'translate',
   'refine',
   'finish',
 ] as const;
@@ -41,8 +41,10 @@ const STEP_ORDER = [
 function predictedSteps(settings: ProgressSettings): string[] {
   const steps: string[] = [];
   if (settings.audioInputMode === 'timeline') steps.push('prepare.export');
-  steps.push('prepare.normalize', 'analyze.vad');
+  steps.push('prepare.normalize');
   if (settings.enableDiarize) steps.push('analyze.diarize');
+  steps.push('analyze.vad');
+  if (settings.detectsLanguage) steps.push('analyze.language');
   steps.push('analyze.loading', 'transcribe');
   if (settings.enableForcedAlignment) steps.push('refine');
   steps.push('finish');
@@ -61,10 +63,10 @@ interface ProcessingStep {
 }
 
 interface ProgressSettings {
-  targetLanguage: string;
-  language: string;
   enableForcedAlignment: boolean;
   enableDiarize: boolean;
+  /** The language is found from the audio in a step of its own. */
+  detectsLanguage: boolean;
   audioInputMode: 'file' | 'timeline';
 }
 
@@ -93,10 +95,9 @@ interface StepState {
 
 function defaultSettings(): ProgressSettings {
   return {
-    targetLanguage: 'en',
-    language: 'auto',
     enableForcedAlignment: false,
     enableDiarize: false,
+    detectsLanguage: false,
     audioInputMode: 'file',
   };
 }
@@ -114,9 +115,9 @@ function stepIdFromEvent(label?: string, type?: string): string | null {
   return type ? type.toLowerCase() : null;
 }
 
-function stepTitle(id: string, targetLanguage: string): string {
+function stepTitle(id: string): string {
   const key = `progressSteps.${id}`;
-  const translated = i18n.t(key, id === 'translate' ? { language: targetLanguage } : undefined);
+  const translated = i18n.t(key);
   if (translated !== key) return translated;
   // Unknown step: fall back to the coarse group name so we never render a raw key.
   const group = id.split('.')[0];
@@ -299,7 +300,7 @@ export function ProgressProvider({ children }: { children: React.ReactNode }) {
 
         return {
           id,
-          title: stepTitle(id, settings.targetLanguage),
+          title: stepTitle(id),
           detail:
             id === 'analyze.diarize' && speakerCount !== null
               ? i18n.t('progressSteps.speakersFound', {

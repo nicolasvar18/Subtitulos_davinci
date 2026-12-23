@@ -433,6 +433,7 @@ impl SenseVoiceModel {
                     start: start_t,
                     end: end_t,
                     text: token.clone(),
+                    confidence: None,
                 });
             }
             Some(segs)

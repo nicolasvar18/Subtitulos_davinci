@@ -57,12 +57,8 @@ fn setup_params(options: &TranscribeOptions) -> FullParams<'_, '_> {
         params.set_language(Some(lang));
     }
 
-    // Set translation options (Whisper built-in to English).
-    // Whisper can only natively translate to English, so we activate it only
-    // when use_native_translation is requested and the target is "en".
-    if options.use_native_translation.unwrap_or(false)
-        && options.translate_target.as_deref() == Some("en")
-    {
+    // Whisper translates into English only.
+    if options.translate_target.as_deref() == Some("en") {
         params.set_translate(true);
     }
 
@@ -150,7 +146,7 @@ pub fn create_context(
 ) -> Result<WhisperContext> {
     tracing::debug!("open model...");
     if !model_path.exists() {
-        bail!("whisper file doesn't exist")
+        bail!("whisper file doesn't exist");
     }
     let mut ctx_params = WhisperContextParameters::default();
 
@@ -209,7 +205,7 @@ pub fn create_context(
     }));
     match ctx_unwind_result {
         Err(error) => {
-            bail!("create whisper context crash: {:?}", error)
+            bail!("create whisper context crash: {:?}", error);
         }
         Ok(ctx_result) => {
             let ctx = ctx_result?;
@@ -258,7 +254,7 @@ fn strip_embedded_control_markers(s: &str) -> String {
     result
 }
 
-fn get_token_timestamps(seg: &WhisperSegment) -> Vec<WordTimestamp> {
+pub(crate) fn get_token_timestamps(seg: &WhisperSegment) -> Vec<WordTimestamp> {
     #[derive(Clone)]
     struct Tok {
         text: String,
@@ -536,8 +532,7 @@ pub async fn run_transcription_pipeline(
             }
         
             // Choose word timestamps strategy and apply offset where needed in one place
-            let translated = options.use_native_translation.unwrap_or(false)
-                && options.translate_target.as_deref() == Some("en");
+            let translated = options.translate_target.as_deref() == Some("en");
             let word_timestamps: Vec<WordTimestamp> = if translated {
                 // Interpolated times are already absolute via approx_* (which include base_offset)
                 interpolate_word_timestamps(&text, approx_start, approx_end)

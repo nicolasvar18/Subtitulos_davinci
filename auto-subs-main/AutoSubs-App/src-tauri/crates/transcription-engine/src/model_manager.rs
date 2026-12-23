@@ -1,284 +1,668 @@
-use crate::manifest::{self, Engine as MEngine, FileEntry, FileSpec, ModelEntry, Source};
-use crate::types::{LabeledProgressFn, ProgressType};
-use eyre::{bail, eyre, Context, Result};
-use hf_hub::api::tokio::{ApiBuilder, Progress as HubProgress};
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Instant, SystemTime};
-use tokio_util::sync::CancellationToken;
+//! Finds, downloads, imports and deletes the models listed in the manifest.
+//!
+//! Nothing is downloaded unless the manager was built with
+//! [`ModelManager::with_downloads`]: without it, a missing model is an error that
+//! lists what a download would fetch, so the app can ask first. A file is only
+//! used after its size and SHA-256 matched the manifest, whether it was
+//! downloaded, imported or left by an earlier version.
+//!
+//! New files go to `<cache>/<engine>/<model>-<pin>/`. Earlier versions used a
+//! Hugging Face cache (`models--owner--name/`) or folders without a pin. Those
+//! are still read where the content matches, and are only removed when the user
+//! deletes the model.
+
+mod download;
+mod error;
+mod import;
+mod verify;
+
+pub use error::{MissingModel, ModelError};
+pub use import::{ImportReport, SkipReason, SkippedFile};
+
+use crate::engine::EngineConfig;
+use crate::manifest::{self, AuxModel, Engine as MEngine, ModelEntry, ModelLicense, PinnedFile, Source};
+use crate::types::{DiarizeBackend, LabeledProgressFn, ProgressType, TranscribeOptions};
+use download::{Downloader, Timing};
+use eyre::Result;
 use once_cell::sync::Lazy;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use verify::{Cancel, HashIndex, hex, is_cancelled};
 
-const WHISPER_REPO_ID: &str = "ggerganov/whisper.cpp";
-// Diarization repo/files/id now come from the manifest (`manifest::diarize()`).
+const DEFAULT_ENDPOINT: &str = "https://huggingface.co";
+/// Models that were downloaded as a part of the automatic mode and never on their own.
+const AUTO_PARTS_FILE: &str = "auto-parts.json";
+/// Whether this build runs Whisper's encoder through Core ML when it's there.
+const USES_COREML: bool = cfg!(all(target_os = "macos", feature = "coreml"));
 
-// Number of automatic retries (with exponential backoff + HTTP Range resume, handled
-// internally by hf-hub) for transient network errors while downloading a model.
-const HUB_DOWNLOAD_MAX_RETRIES: usize = 3;
+const LABEL_ASR: &str = "progressSteps.prepare.asr";
+const LABEL_VAD: &str = "progressSteps.prepare.vad";
+const LABEL_DIARIZE: &str = "progressSteps.prepare.diarize";
+const LABEL_ALIGNER: &str = "progressSteps.prepare.aligner";
 
-// How long `download_with_stall_watchdog` waits without any download progress
-// before giving up and reporting a stall (see its doc comment for rationale).
-const STALL_TIMEOUT_SECS: u64 = 90;
+/// Every model of the manifest that has files.
+static CATALOG: Lazy<Arc<[Bundle]>> = Lazy::new(|| {
+    let models = manifest::MANIFEST.models.iter().filter_map(Bundle::of_model);
+    let aux = [manifest::vad(), manifest::diarize(), manifest::diarize_sortformer(), manifest::aligner()];
+    models.chain(aux.map(Bundle::of_aux)).collect()
+});
 
-// Global download state to ensure only one download runs at a time
-static ACTIVE_DOWNLOAD: Lazy<Mutex<Option<Arc<CancellationToken>>>> = Lazy::new(|| Mutex::new(None));
-
-// Lightweight async progress adapter for hf-hub. It only records byte counters into
-// shared atomics; the actual percentage callback + cancellation handling happens on
-// the polling side, which is free to hold borrowed closures.
 #[derive(Clone)]
-struct ChannelProgress {
-    current: Arc<AtomicUsize>,
-    total: Arc<AtomicUsize>,
-    // Set once hf-hub's `init` callback fires, i.e. once the HTTP response headers have
-    // actually been received. Lets the polling side tell "still establishing the
-    // connection" apart from "connected but no data flowing", so the stall-timeout clock
-    // can be reset to give a full, fresh budget for genuine data stalls instead of also
-    // being consumed by slow connection setup.
-    connected: Arc<AtomicBool>,
-}
-
-impl HubProgress for ChannelProgress {
-    async fn init(&mut self, size: usize, _filename: &str) {
-        self.total.store(size, Ordering::Relaxed);
-        self.current.store(0, Ordering::Relaxed);
-        self.connected.store(true, Ordering::Relaxed);
-    }
-
-    async fn update(&mut self, size: usize) {
-        self.current.fetch_add(size, Ordering::Relaxed);
-    }
-
-    async fn finish(&mut self) {
-        // intentionally no-op; caller will manage final 100% emission if needed
-    }
-}
-
 pub struct ModelManager {
     cache_dir: PathBuf,
+    catalog: Arc<[Bundle]>,
+    allow_download: bool,
+    endpoint: String,
+    timing: Timing,
+}
+
+/// Where the parts of the automatic model are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutoModelPaths {
+    /// Folder with the Parakeet files.
+    pub parakeet_dir: PathBuf,
+    /// Whisper base, for language detection and for what Parakeet can't do.
+    pub whisper_model: PathBuf,
+    pub vad_model: PathBuf,
+}
+
+/// What deleting a model did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct DeleteReport {
+    pub deleted: Vec<String>,
+    /// Parts of the automatic model that the user also has on their own.
+    pub kept: Vec<String>,
 }
 
 impl ModelManager {
+    /// A manager that never downloads.
     pub fn new(cache_dir: PathBuf) -> Self {
-        Self { cache_dir }
+        // A mirror for places where Hugging Face is blocked. It can't change what
+        // is installed: every file must match its hash.
+        let endpoint = std::env::var("HF_ENDPOINT").ok().filter(|url| !url.trim().is_empty());
+        Self {
+            cache_dir,
+            catalog: CATALOG.clone(),
+            allow_download: false,
+            endpoint: endpoint.as_deref().unwrap_or(DEFAULT_ENDPOINT).trim().trim_end_matches('/').to_string(),
+            timing: Timing::default(),
+        }
     }
 
-    fn model_cache_dir(&self) -> Result<PathBuf> {
-        let dir = self.cache_dir.clone();
-        if !dir.exists() {
-            fs::create_dir_all(&dir).context("Failed to create model cache directory")?;
-        }
-        Ok(dir)
+    /// Sets whether missing models may be downloaded. Pass `true` only after the
+    /// user agreed to it.
+    pub fn with_downloads(mut self, allow: bool) -> Self {
+        self.allow_download = allow;
+        self
     }
 
+    // ---- Making models available ----
 
-    // ---- Public API ----
-    pub async fn ensure_whisper_model(
-        &self,
-        model: &str,
-        progress: Option<&LabeledProgressFn>,
-        is_cancelled: Option<&(dyn Fn() -> bool + Send + Sync)>,
-    ) -> Result<PathBuf> {
-        // Early cancellation
-        if let Some(is_cancelled) = is_cancelled {
-            if is_cancelled() {
-                self.cleanup_stale_locks().ok();
-                bail!("Model download cancelled");
-            }
-        }
-
-        let filename = format!("ggml-{model}.bin");
-
-        // On macOS with CoreML feature, main model is 0-70%; otherwise 0-100%
-        #[cfg(feature = "coreml")]
-        let needs_coreml = cfg!(target_os = "macos");
-        #[cfg(not(feature = "coreml"))]
-        let needs_coreml = false;
-
-        let model_path = if needs_coreml {
-            // 0..70 for main model
-            self.ensure_hub_model(
-                "ggerganov/whisper.cpp",
-                &filename,
-                progress,
-                is_cancelled,
-                0.0,
-                70.0,
-                "progressSteps.prepare.asr",
-            )
-            .await?
-        } else {
-            self.ensure_hub_model(
-                "ggerganov/whisper.cpp",
-                &filename,
-                progress,
-                is_cancelled,
-                0.0,
-                100.0,
-                "progressSteps.prepare.asr",
-            )
-            .await?
-        };
-
-        // If enabled, fetch CoreML encoder as well (zip then extract)
-        #[cfg(feature = "coreml")]
-        {
-            if cfg!(target_os = "macos") {
-                let coreml_file = format!("ggml-{}-encoder.mlmodelc.zip", model);
-
-                // Fast path: if the extracted CoreML encoder directory already exists in cache,
-                // skip downloading the zip entirely.
-                let extracted_name = coreml_file.trim_end_matches(".zip");
-                if let Ok(cache_root) = self.model_cache_dir() {
-                    let base = cache_root
-                        .join("models--ggerganov--whisper.cpp")
-                        .join("snapshots");
-                    if base.exists() {
-                        if let Ok(entries) = fs::read_dir(&base) {
-                            for entry in entries.flatten() {
-                                let snap = entry.path();
-                                if !snap.is_dir() { continue; }
-                                let extracted_path = snap.join(extracted_name);
-                                if extracted_path.exists() {
-                                    // Do NOT emit progress here to avoid starting progress
-                                    // when everything is already cached.
-                                    return Ok(model_path);
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 70..90 for the CoreML archive download. If it fails (e.g., network), log and continue
-                // with the main model instead of failing the entire operation.
-                let coreml_zip_path = match self
-                    .ensure_hub_model(
-                        "ggerganov/whisper.cpp",
-                        &coreml_file,
-                        progress,
-                        is_cancelled,
-                        70.0,
-                        20.0,
-                        "progressSteps.prepare.asr",
-                    )
-                    .await
-                {
-                    Ok(p) => p,
-                    Err(e) => {
-                        tracing::warn!(
-                            "Warning: CoreML encoder download failed ({}). Proceeding without CoreML encoder.",
-                            e
-                        );
-                        if let Some(cb) = progress { cb(100, ProgressType::Prepare, "progressSteps.prepare.asr"); }
-                        return Ok(model_path);
-                    }
-                };
-
-                // Progress at 90% (download done, start extracting)
-                if let Some(cb) = progress { cb(90, ProgressType::Prepare, "progressSteps.prepare.asr"); }
-
-                // Extract to same directory as the cached zip
-                let extract_dir = coreml_zip_path
-                    .parent()
-                    .ok_or_else(|| eyre!("Failed to get parent directory for CoreML zip"))?;
-                let extracted_name = coreml_file.trim_end_matches(".zip");
-                let extracted_path = extract_dir.join(extracted_name);
-
-                if !extracted_path.exists() {
-                    let file = fs::File::open(&coreml_zip_path)
-                        .context("Failed to open CoreML zip")?;
-                    let mut archive = zip::ZipArchive::new(file)
-                        .context("Failed to read CoreML zip archive")?;
-
-                    let total = archive.len() as u64;
-                    let mut count = 0u64;
-                    for i in 0..archive.len() {
-                        let mut file = archive.by_index(i).context("Failed to access zip entry")?;
-                        let outpath = match file.enclosed_name() {
-                            Some(path) => extract_dir.join(path),
-                            None => continue,
-                        };
-                        if (&*file.name()).ends_with('/') {
-                            fs::create_dir_all(&outpath).ok();
-                        } else {
-                            if let Some(p) = outpath.parent() { fs::create_dir_all(p).ok(); }
-                            let mut outfile = fs::File::create(&outpath)
-                                .context("Failed to create extracted file")?;
-                            std::io::copy(&mut file, &mut outfile)
-                                .context("Failed to extract file")?;
-                        }
-                        count += 1;
-                        if let Some(cb) = progress {
-                            let pct = 90.0 + (count as f32 / total as f32) * 10.0;
-                            cb(pct as i32, ProgressType::Prepare, "progressSteps.prepare.asr");
-                        }
-                    }
-
-                    // After extraction, delete the zip and its blob target (if symlinked)
-                    let _ = remove_snapshot_file_and_blob(&coreml_zip_path);
-                }
-
-                // Final completion
-                if let Some(cb) = progress { cb(100, ProgressType::Prepare, "progressSteps.prepare.asr"); }
-            }
-        }
-
-        Ok(model_path)
-    }
-
-
-    /// Generic entry point: ensure the model described by a manifest entry is
-    /// present in the cache, downloading if needed, and return the directory (or
-    /// model dir) to hand to the engine loader.
+    /// Makes a model available and returns what its loader takes: the model file
+    /// for Whisper, the folder for every other engine. For the automatic model
+    /// that is the Parakeet folder; see [`ensure_auto_model`](Self::ensure_auto_model)
+    /// for all of its parts.
     ///
-    /// Dispatches on the manifest `source` to one of three strategies:
-    /// whisper-ggml (single `.bin` + optional CoreML); an hf-hub snapshot of
-    /// repo-relative files kept in place (Parakeet, Cohere, and other engines
-    /// whose loader reads one repo's flat layout); or a flattened per-model
-    /// directory that downloads each file to a chosen name and (optionally) from
-    /// a different repo (Moonshine, Canary's cross-repo `nemo128.onnx`).
+    /// Reports progress only if something is downloaded.
     pub async fn ensure_model(
         &self,
         entry: &ModelEntry,
         progress: Option<&LabeledProgressFn>,
-        is_cancelled: Option<&(dyn Fn() -> bool + Send + Sync)>,
+        is_cancelled: Cancel<'_>,
     ) -> Result<PathBuf> {
-        match &entry.source {
-            Source::WhisperGgml { model } => {
-                self.ensure_whisper_model(model, progress, is_cancelled).await
+        if entry.is_composite() {
+            return Ok(self.ensure_parts(entry, progress, is_cancelled).await?.swap_remove(0));
+        }
+        let bundle = self.bundle(&entry.id)?.clone();
+        let folder = self.ensure(vec![bundle.clone()], progress, is_cancelled).await?.swap_remove(0);
+        // From here on it's a model of its own, not just a part of `auto`.
+        self.set_auto_part(&entry.id, false);
+        Ok(bundle.loader_path(folder))
+    }
+
+    /// Makes everything the automatic model needs available.
+    pub async fn ensure_auto_model(
+        &self,
+        progress: Option<&LabeledProgressFn>,
+        is_cancelled: Cancel<'_>,
+    ) -> Result<AutoModelPaths> {
+        let entry =
+            manifest::get(manifest::DEFAULT_MODEL_ID).ok_or_else(|| unknown(manifest::DEFAULT_MODEL_ID))?;
+        let mut paths = self.ensure_parts(entry, progress, is_cancelled).await?.into_iter();
+        match (paths.next(), paths.next(), paths.next()) {
+            (Some(parakeet_dir), Some(whisper_model), Some(vad_model)) => {
+                Ok(AutoModelPaths { parakeet_dir, whisper_model, vad_model })
             }
-            Source::Hf { repo, files } => {
-                if let Some((subdir, _base, key)) = Self::flat_layout(entry) {
-                    self.ensure_hf_flat(subdir, &key, repo, files, progress, is_cancelled, "progressSteps.prepare.asr").await
-                } else {
-                    let paths: Vec<&str> = files.iter().map(|f| f.path()).collect();
-                    self.ensure_hf_snapshot(repo, &paths, progress, is_cancelled, "progressSteps.prepare.asr").await
+            _ => Err(unknown(manifest::DEFAULT_MODEL_ID).into()),
+        }
+    }
+
+    /// Makes any model of the manifest available by id, including the voice
+    /// detection, speaker and alignment models that [`missing_models`](Self::missing_models)
+    /// can list.
+    pub async fn ensure_by_id(
+        &self,
+        id: &str,
+        progress: Option<&LabeledProgressFn>,
+        is_cancelled: Cancel<'_>,
+    ) -> Result<PathBuf> {
+        if let Some(entry) = manifest::get(id) {
+            return self.ensure_model(entry, progress, is_cancelled).await;
+        }
+        let bundle = self.bundle(id)?.clone();
+        let folder = self.ensure(vec![bundle.clone()], progress, is_cancelled).await?.swap_remove(0);
+        Ok(bundle.loader_path(folder))
+    }
+
+    /// Makes a whisper.cpp model available by its name (`base`, `large-v3-turbo`).
+    pub async fn ensure_whisper_model(
+        &self,
+        model: &str,
+        progress: Option<&LabeledProgressFn>,
+        is_cancelled: Cancel<'_>,
+    ) -> Result<PathBuf> {
+        let entry = whisper_entry(model).ok_or_else(|| unknown(model))?;
+        self.ensure_model(entry, progress, is_cancelled).await
+    }
+
+    /// Makes the voice-activity model available and returns its file.
+    pub async fn ensure_vad_model(
+        &self,
+        progress: Option<&LabeledProgressFn>,
+        is_cancelled: Cancel<'_>,
+    ) -> Result<PathBuf> {
+        self.ensure_by_id(&manifest::vad().id, progress, is_cancelled).await
+    }
+
+    /// Makes the lighter speaker models available: `(segmentation, embedding)`.
+    pub async fn ensure_diarize_models(
+        &self,
+        progress: Option<&LabeledProgressFn>,
+        is_cancelled: Cancel<'_>,
+    ) -> Result<(PathBuf, PathBuf)> {
+        let model = manifest::diarize();
+        let folder = self.ensure_by_id(&model.id, progress, is_cancelled).await?;
+        match model.files().as_slice() {
+            [segmentation, embedding] => Ok((folder.join(&segmentation.dest), folder.join(&embedding.dest))),
+            _ => Err(unknown(&model.id).into()),
+        }
+    }
+
+    /// Makes the default speaker model available and returns its file.
+    pub async fn ensure_diarize_sortformer_model(
+        &self,
+        progress: Option<&LabeledProgressFn>,
+        is_cancelled: Cancel<'_>,
+    ) -> Result<PathBuf> {
+        self.ensure_by_id(&manifest::diarize_sortformer().id, progress, is_cancelled).await
+    }
+
+    /// Makes the forced-alignment model available and returns its folder, which
+    /// keeps the layout of its repo (`onnx/model_int8.onnx`, `vocab.json`, …).
+    pub async fn ensure_aligner_model(
+        &self,
+        progress: Option<&LabeledProgressFn>,
+        is_cancelled: Cancel<'_>,
+    ) -> Result<PathBuf> {
+        self.ensure_by_id(&manifest::aligner().id, progress, is_cancelled).await
+    }
+
+    /// The parts of a composite entry in the order of the manifest, then the
+    /// voice-activity model.
+    async fn ensure_parts(
+        &self,
+        entry: &ModelEntry,
+        progress: Option<&LabeledProgressFn>,
+        cancel: Cancel<'_>,
+    ) -> Result<Vec<PathBuf>, ModelError> {
+        let bundles = self.parts(entry)?;
+        if self.allow_download {
+            // Marked before the download, so a cancelled or killed one counts too.
+            for bundle in self.missing_of(bundles.clone()).await? {
+                if entry.components().iter().any(|part| part.id == bundle.id) {
+                    self.set_auto_part(&bundle.id, true);
                 }
+            }
+        }
+        let folders = self.ensure(bundles.clone(), progress, cancel).await?;
+        Ok(bundles.iter().zip(folders).map(|(bundle, folder)| bundle.loader_path(folder)).collect())
+    }
+
+    /// The folder of each bundle, after downloading what is missing.
+    async fn ensure(
+        &self,
+        bundles: Vec<Bundle>,
+        progress: Option<&LabeledProgressFn>,
+        cancel: Cancel<'_>,
+    ) -> Result<Vec<PathBuf>, ModelError> {
+        if is_cancelled(cancel) {
+            return Err(ModelError::Cancelled);
+        }
+        let missing = self.missing_of(bundles.clone()).await?;
+        if !missing.is_empty() {
+            if !self.allow_download {
+                let manager = self.clone();
+                let models = blocking(move || missing.iter().map(|b| manager.describe(b)).collect()).await?;
+                return Err(ModelError::ModelsMissing { models });
+            }
+            self.download(missing, progress, cancel).await?;
+        }
+        let manager = self.clone();
+        blocking(move || {
+            bundles
+                .iter()
+                .map(|bundle| manager.installed(bundle).unwrap_or_else(|| manager.folder(bundle)))
+                .collect()
+        })
+        .await
+    }
+
+    async fn missing_of(&self, bundles: Vec<Bundle>) -> Result<Vec<Bundle>, ModelError> {
+        let manager = self.clone();
+        blocking(move || bundles.into_iter().filter(|b| manager.installed(b).is_none()).collect()).await
+    }
+
+    async fn download(
+        &self,
+        bundles: Vec<Bundle>,
+        progress: Option<&LabeledProgressFn>,
+        cancel: Cancel<'_>,
+    ) -> Result<(), ModelError> {
+        let root = self.cache_dir.as_path();
+        fs::create_dir_all(root).map_err(|e| ModelError::io("create", root, &e))?;
+        download::remove_abandoned_parts(root);
+
+        let label = bundles[0].label;
+        let manager = self.clone();
+        let planned = bundles.clone();
+        let wanted = blocking(move || manager.reuse_copies(&planned)).await??;
+        let encoders: Vec<_> =
+            bundles.iter().filter_map(|b| b.coreml.clone().map(|zip| (zip, self.folder(b)))).collect();
+
+        let transfers = wanted.iter().map(|(file, _)| file).chain(encoders.iter().map(|(zip, _)| zip));
+        let total: u64 = transfers.clone().map(|f| f.size).sum();
+        let left: u64 = transfers.map(|f| f.size - download::saved_bytes(root, f)).sum();
+        // The encoder is unpacked next to its archive.
+        let unpacked: u64 = encoders.iter().map(|(zip, _)| zip.size).sum();
+        download::check_space(root, left + unpacked)?;
+
+        let downloader = Downloader::new(root, &self.endpoint, &self.timing)?;
+        let mut last = -1;
+        let mut report = |bytes: u64| {
+            let percent = (bytes * 100 / total.max(1)) as i32;
+            if percent != last {
+                last = percent;
+                if let Some(progress) = progress {
+                    progress(percent, ProgressType::Prepare, label);
+                }
+            }
+        };
+        let mut before = 0;
+        for (file, dest) in &wanted {
+            downloader.fetch(file, dest, cancel, &mut |bytes| report(before + bytes)).await?;
+            before += file.size;
+        }
+        for (zip, folder) in &encoders {
+            let archive = download::partials_dir(root).join(&zip.dest);
+            let result = downloader.fetch(zip, &archive, cancel, &mut |bytes| report(before + bytes)).await;
+            before += zip.size;
+            match result {
+                Ok(()) => {
+                    let (archive, folder) = (archive.clone(), folder.clone());
+                    if let Err(e) = blocking(move || unpack_encoder(&archive, &folder)).await? {
+                        tracing::warn!("Could not unpack {}: {e}. Whisper runs without it.", zip.dest);
+                    }
+                    let _ = fs::remove_file(download::partials_dir(root).join(&zip.dest));
+                }
+                Err(ModelError::Cancelled) => return Err(ModelError::Cancelled),
+                Err(e) => tracing::warn!("Could not download {}: {e}. Whisper runs without it.", zip.dest),
+            }
+        }
+        report(total);
+        Ok(())
+    }
+
+    /// Puts files that an earlier version already has into the current folder and
+    /// returns the ones left to download.
+    fn reuse_copies(&self, bundles: &[Bundle]) -> Result<Vec<(PinnedFile, PathBuf)>, ModelError> {
+        let index = self.index();
+        let mut wanted = Vec::new();
+        for bundle in bundles {
+            for file in &bundle.files {
+                let dest = self.folder(bundle).join(&file.dest);
+                if index.matches(&dest, file.size, &file.sha256) {
+                    continue;
+                }
+                match self.find_copy(bundle, file) {
+                    Some(copy) => {
+                        link_or_copy(&copy, &dest).map_err(|e| ModelError::io("write", &dest, &e))?;
+                        index.remember(&dest, file.sha256.clone());
+                    }
+                    None => wanted.push((file.clone(), dest)),
+                }
+            }
+        }
+        Ok(wanted)
+    }
+
+    // ---- What is there and what is missing ----
+
+    /// What a run with these options would have to download. Empty when it can start.
+    ///
+    /// Paths already set in `config` count as available, as they do in a run.
+    pub fn missing_models(
+        &self,
+        options: &TranscribeOptions,
+        config: &EngineConfig,
+    ) -> Result<Vec<MissingModel>, ModelError> {
+        let mut needed: Vec<Bundle> = Vec::new();
+        let mut wants_vad = options.enable_vad.unwrap_or(true) && config.vad_model_path.is_none();
+        if config.asr_model_path.is_none() {
+            let entry = manifest::get(&options.model).ok_or_else(|| unknown(&options.model))?;
+            if entry.is_composite() {
+                needed.extend(self.parts(entry)?);
+                wants_vad = false; // Already in the list.
+            } else {
+                needed.push(self.bundle(&entry.id)?.clone());
+            }
+        }
+        if wants_vad {
+            needed.push(self.bundle(&manifest::vad().id)?.clone());
+        }
+        if options.enable_diarize.unwrap_or(false) {
+            match DiarizeBackend::resolve(options.diarize_backend, options.max_speakers) {
+                DiarizeBackend::Sortformer if config.diarize_sortformer_model_path.is_none() => {
+                    needed.push(self.bundle(&manifest::diarize_sortformer().id)?.clone());
+                }
+                DiarizeBackend::Pyannote
+                    if config.diarize_segment_model_path.is_none()
+                        || config.diarize_embedding_model_path.is_none() =>
+                {
+                    needed.push(self.bundle(&manifest::diarize().id)?.clone());
+                }
+                DiarizeBackend::Sortformer | DiarizeBackend::Pyannote => {}
+            }
+        }
+        if options.enable_forced_alignment.unwrap_or(false) && config.aligner_model_dir.is_none() {
+            needed.push(self.bundle(&manifest::aligner().id)?.clone());
+        }
+        Ok(needed.iter().filter(|b| self.installed(b).is_none()).map(|b| self.describe(b)).collect())
+    }
+
+    /// Ids of the installed models, sorted. The automatic model is listed when
+    /// all of its parts are there. The voice-activity model isn't listed: nobody
+    /// picks or deletes it.
+    pub fn list_cached_models(&self) -> Result<Vec<String>> {
+        let mut ids: BTreeSet<String> =
+            self.catalog.iter().filter(|b| self.installed(b).is_some()).map(|b| b.id.clone()).collect();
+        let has_vad = ids.remove(&manifest::vad().id);
+        for entry in manifest::MANIFEST.models.iter().filter(|e| e.is_composite()) {
+            if has_vad && entry.components().iter().all(|part| ids.contains(&part.id)) {
+                ids.insert(entry.id.clone());
+            }
+        }
+        Ok(ids.into_iter().collect())
+    }
+
+    fn describe(&self, bundle: &Bundle) -> MissingModel {
+        let index = self.index();
+        let folder = self.folder(bundle);
+        let files = bundle.files.iter().filter(|f| {
+            !index.matches(&folder.join(&f.dest), f.size, &f.sha256) && self.find_copy(bundle, f).is_none()
+        });
+        let encoder = bundle.coreml.as_ref().map_or(0, |zip| zip.size);
+        let main = &bundle.files[0];
+        MissingModel {
+            id: bundle.id.clone(),
+            size_bytes: files.map(|f| f.size).sum::<u64>() + encoder,
+            source: format!("{DEFAULT_ENDPOINT}/{}/tree/{}", main.repo, main.revision),
+            license: bundle.license.spdx.clone(),
+            license_url: bundle.license.url.clone(),
+            attribution: bundle.license.attribution.clone(),
+            commercial_use: bundle.license.commercial_use,
+        }
+    }
+
+    /// The folder that holds every file of a model, checked.
+    fn installed(&self, bundle: &Bundle) -> Option<PathBuf> {
+        let index = self.index();
+        self.folders(bundle).into_iter().find(|folder| {
+            let path = |f: &PinnedFile| folder.join(&f.dest);
+            // Sizes first: no need to hash 600 MB when a small file is missing.
+            bundle.files.iter().all(|f| fs::metadata(path(f)).is_ok_and(|m| m.len() == f.size))
+                && bundle.files.iter().all(|f| index.matches(&path(f), f.size, &f.sha256))
+        })
+    }
+
+    fn bundle(&self, id: &str) -> Result<&Bundle, ModelError> {
+        self.catalog.iter().find(|bundle| bundle.id == id).ok_or_else(|| unknown(id))
+    }
+
+    /// What a composite entry needs: its parts, then the voice-activity model. The
+    /// parts go without the Core ML encoder, whose first load takes longer than
+    /// detecting a language does.
+    fn parts(&self, entry: &ModelEntry) -> Result<Vec<Bundle>, ModelError> {
+        let ids = entry.components().into_iter().map(|part| part.id.as_str());
+        ids.chain([manifest::vad().id.as_str()])
+            .map(|id| Ok(Bundle { coreml: None, ..self.bundle(id)?.clone() }))
+            .collect()
+    }
+
+    fn folder(&self, bundle: &Bundle) -> PathBuf {
+        bundle.folder(&self.cache_dir)
+    }
+
+    fn index(&self) -> HashIndex<'_> {
+        HashIndex::new(&self.cache_dir)
+    }
+
+    /// Every folder that may hold the whole model, the current one first.
+    fn folders(&self, bundle: &Bundle) -> Vec<PathBuf> {
+        let mut folders = vec![self.folder(bundle), self.cache_dir.join(bundle.subdir).join(&bundle.base)];
+        // A snapshot keeps the names of the repo.
+        let repo = &bundle.files[0].repo;
+        if bundle.files.iter().all(|f| f.repo == *repo && f.dest == f.path) {
+            folders.extend(self.snapshots(repo));
+        }
+        folders
+    }
+
+    fn find_copy(&self, bundle: &Bundle, file: &PinnedFile) -> Option<PathBuf> {
+        let index = self.index();
+        let same_name = self.folders(bundle).into_iter().map(|folder| folder.join(&file.dest));
+        let in_repo = self.snapshots(&file.repo).into_iter().map(|folder| folder.join(&file.path));
+        same_name.chain(in_repo).find(|path| index.matches(path, file.size, &file.sha256))
+    }
+
+    /// Snapshot folders of a repo in the Hugging Face cache of earlier versions.
+    fn snapshots(&self, repo: &str) -> Vec<PathBuf> {
+        subfolders(&self.hub_repo(repo).join("snapshots"))
+    }
+
+    fn hub_repo(&self, repo: &str) -> PathBuf {
+        self.cache_dir.join(format!("models--{}", repo.replace('/', "--")))
+    }
+
+    // ---- Deleting ----
+
+    /// Deletes a model and frees its disk space.
+    ///
+    /// The automatic model only removes the parts that were downloaded for it and
+    /// never downloaded, imported or used on their own. The voice-activity model
+    /// stays: every model uses it and it takes less than 1 MB.
+    pub fn delete_model(&self, id: &str) -> Result<DeleteReport, ModelError> {
+        let mut report = DeleteReport::default();
+        if let Some(entry) = manifest::get(id).filter(|e| e.is_composite()) {
+            let parts = self.auto_parts();
+            for part in entry.components() {
+                let bundle = self.bundle(&part.id)?;
+                if !parts.contains(&part.id) {
+                    if self.installed(bundle).is_some() {
+                        report.kept.push(part.id.clone());
+                    }
+                } else if self.remove(bundle)? {
+                    report.deleted.push(part.id.clone());
+                }
+                self.set_auto_part(&part.id, false);
+            }
+            return Ok(report);
+        }
+        let bundle = self.bundle(id)?;
+        if self.remove(bundle)? {
+            report.deleted.push(bundle.id.clone());
+        }
+        self.set_auto_part(&bundle.id, false);
+        Ok(report)
+    }
+
+    /// Deletes a model by id. Returns whether anything was removed.
+    pub fn delete_cached_model(&self, id: &str) -> bool {
+        match self.delete_model(id) {
+            Ok(report) => !report.deleted.is_empty(),
+            Err(e) => {
+                tracing::warn!("Could not delete model '{id}': {e}");
+                false
             }
         }
     }
 
-    /// Decide whether a model uses the flattened per-model directory layout, and
-    /// if so where it lives: `Some((subdir, base, key))` → `<cache>/<subdir>/<key>`.
-    ///
-    /// A model needs flattening when any file is renamed/nested or comes from a
-    /// different repo. Moonshine keeps its historical `moonshine/<variant>` path;
-    /// everything else is keyed by `<engine>/<id>`. `base` is the key before any
-    /// pin hash is appended; sibling dirs named `<base>-<sha256>` are superseded
-    /// pins of the same model left behind by earlier manifest revisions.
-    fn flat_layout(entry: &ModelEntry) -> Option<(&'static str, String, String)> {
-        let Source::Hf { repo, files } = &entry.source else {
-            return None;
-        };
-        let needs_flatten = files.iter().any(|f| f.is_renamed() || f.repo().is_some() || f.revision() != "main");
-        if !needs_flatten {
-            return None;
+    pub fn delete_whisper_model(&self, model: &str) -> Result<()> {
+        let entry = whisper_entry(model).ok_or_else(|| unknown(model))?;
+        if self.delete_model(&entry.id)?.deleted.is_empty() {
+            eyre::bail!("No files found for model '{model}'");
         }
+        Ok(())
+    }
+
+    /// Removes every copy of a model, including those of earlier versions.
+    fn remove(&self, bundle: &Bundle) -> Result<bool, ModelError> {
+        for file in bundle.files.iter().chain(&bundle.coreml) {
+            download::remove_part(&self.cache_dir, file);
+        }
+        let mut folders = vec![self.folder(bundle), self.cache_dir.join(bundle.subdir).join(&bundle.base)];
+        // Folders of the same model with an older pin.
+        folders.extend(
+            subfolders(&self.cache_dir.join(bundle.subdir)).into_iter().filter(|f| bundle.is_older_pin(f)),
+        );
+        let repo = &bundle.files[0].repo;
+        let shared = self.catalog.iter().any(|other| other.id != bundle.id && other.files[0].repo == *repo);
+        let mut removed = false;
+        if shared {
+            removed |= self.remove_from_snapshots(bundle)?;
+        } else {
+            folders.push(self.hub_repo(repo));
+        }
+        for folder in folders {
+            match fs::remove_dir_all(&folder) {
+                Ok(()) => {
+                    removed = true;
+                    tracing::info!("Deleted {}", folder.display());
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(ModelError::io("delete", &folder, &e)),
+            }
+        }
+        Ok(removed)
+    }
+
+    /// Removes one model from a repo whose snapshots hold several, such as the
+    /// Whisper sizes. A blob goes with the last link to it.
+    fn remove_from_snapshots(&self, bundle: &Bundle) -> Result<bool, ModelError> {
+        let repo = self.hub_repo(&bundle.files[0].repo);
+        let mut blobs = Vec::new();
+        let mut removed = false;
+        let mut remove = |path: PathBuf| {
+            let Ok(metadata) = fs::symlink_metadata(&path) else { return Ok(()) };
+            if metadata.is_symlink() {
+                blobs.extend(fs::canonicalize(&path).ok());
+            }
+            let result = if metadata.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
+            removed = true;
+            result.map_err(|e| ModelError::io("delete", &path, &e))
+        };
+        for snapshot in subfolders(&repo.join("snapshots")) {
+            for file in &bundle.files {
+                remove(snapshot.join(&file.path))?;
+            }
+            if let Some(encoder) = &bundle.encoder {
+                remove(snapshot.join(encoder))?;
+                remove(snapshot.join(format!("{encoder}.zip")))?;
+            }
+        }
+        let links = linked_files(&repo.join("snapshots"));
+        for blob in blobs {
+            // Only ever a file of this cache, whatever the link pointed to.
+            let ours = fs::canonicalize(repo.join("blobs")).is_ok_and(|blobs| blob.starts_with(blobs));
+            if ours && !links.contains(&blob) {
+                fs::remove_file(&blob).map_err(|e| ModelError::io("delete", &blob, &e))?;
+            }
+        }
+        if removed && links.is_empty() {
+            fs::remove_dir_all(&repo).map_err(|e| ModelError::io("delete", &repo, &e))?;
+        }
+        Ok(removed)
+    }
+
+    fn auto_parts(&self) -> BTreeSet<String> {
+        fs::read(self.cache_dir.join(AUTO_PARTS_FILE))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<AutoParts>(&bytes).ok())
+            .unwrap_or_default()
+            .parts
+    }
+
+    fn set_auto_part(&self, id: &str, is_part: bool) {
+        let mut parts = self.auto_parts();
+        let changed = if is_part { parts.insert(id.to_string()) } else { parts.remove(id) };
+        if !changed {
+            return;
+        }
+        let saved = fs::create_dir_all(&self.cache_dir)
+            .and_then(|()| verify::write_json(&self.cache_dir, AUTO_PARTS_FILE, &AutoParts { parts }));
+        // Without the note the model counts as the user's own and is kept.
+        if let Err(e) = saved {
+            tracing::warn!("Could not save {AUTO_PARTS_FILE}: {e}");
+        }
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct AutoParts {
+    parts: BTreeSet<String>,
+}
+
+/// The files of one installable model and where they go.
+#[derive(Debug, Clone)]
+struct Bundle {
+    id: String,
+    /// Progress step its download is reported as.
+    label: &'static str,
+    subdir: &'static str,
+    /// Folder name without the pin.
+    base: String,
+    files: Vec<PinnedFile>,
+    license: ModelLicense,
+    /// Archive with the Core ML encoder, downloaded along with a Whisper model on
+    /// builds that can use it.
+    coreml: Option<PinnedFile>,
+    /// Folder name of the unpacked Core ML encoder, which may be there on any build.
+    encoder: Option<String>,
+    /// Whether the loader takes the single file rather than the folder.
+    single_file: bool,
+}
+
+impl Bundle {
+    /// `None` for a composite entry, which has no files of its own.
+    fn of_model(entry: &ModelEntry) -> Option<Self> {
+        let license = entry.license.clone()?;
         let (subdir, base) = match entry.engine {
             MEngine::Moonshine => {
-                let variant = entry.moonshine_variant.clone().unwrap_or_else(|| entry.id.clone());
-                ("moonshine", variant)
+                ("moonshine", entry.moonshine_variant.clone().unwrap_or_else(|| entry.id.clone()))
             }
             MEngine::Canary => ("canary", entry.id.clone()),
             MEngine::Gigaam => ("gigaam", entry.id.clone()),
@@ -288,1532 +672,149 @@ impl ModelManager {
             MEngine::OmniAsr => ("omni_asr", entry.id.clone()),
             MEngine::Whisper => ("whisper", entry.id.clone()),
         };
-        let mut key = base.clone();
-        if files.iter().any(|file| file.revision() != "main") {
-            use sha2::{Digest, Sha256};
-            // Readiness, download and deletion all resolve through this key.
-            // Pin or file-layout changes therefore cannot reuse stale weights.
-            // Existing unpinned models retain their historical cache paths.
-            let mut digest = Sha256::new();
-            for file in files {
-                for value in [file.repo().unwrap_or(repo), file.path(), file.dest(), file.revision()] {
-                    digest.update((value.len() as u64).to_le_bytes());
-                    digest.update(value.as_bytes());
-                }
-            }
-            key.push('-');
-            key.push_str(&format!("{:x}", digest.finalize()));
-        }
-        Some((subdir, base, key))
+        let encoder = entry.coreml_encoder();
+        Some(Self {
+            id: entry.id.clone(),
+            label: LABEL_ASR,
+            subdir,
+            base,
+            files: entry.files(),
+            license,
+            encoder: encoder.as_ref().map(|zip| zip.dest.trim_end_matches(".zip").to_string()),
+            coreml: encoder.filter(|_| USES_COREML),
+            single_file: matches!(entry.source, Source::WhisperGgml { .. }),
+        })
     }
 
-    /// Whether `name` is a superseded pin of `base` — `<base>-<64 hex>`, the
-    /// shape `flat_layout` produces for manifest files pinned to a non-main
-    /// revision. The full-length hex suffix keeps a sibling model whose id
-    /// merely starts with `<base>-` (e.g. Moonshine's `tiny` vs `tiny-ar`)
-    /// from matching.
-    fn is_stale_flat_dir(name: &str, base: &str) -> bool {
-        let Some(suffix) = name.strip_prefix(base).and_then(|s| s.strip_prefix('-')) else {
-            return false;
+    fn of_aux(model: &AuxModel) -> Self {
+        let (label, subdir) = if model.id == manifest::vad().id {
+            (LABEL_VAD, "vad")
+        } else if model.id == manifest::aligner().id {
+            (LABEL_ALIGNER, "aligner")
+        } else {
+            (LABEL_DIARIZE, "diarize")
         };
-        suffix.len() == 64 && suffix.bytes().all(|b| b.is_ascii_hexdigit())
+        let files = model.files();
+        Self {
+            id: model.id.clone(),
+            label,
+            subdir,
+            base: model.id.clone(),
+            single_file: files.len() == 1,
+            files,
+            license: model.license.clone(),
+            coreml: None,
+            encoder: None,
+        }
     }
 
-    /// Remove superseded pin dirs for a flat-layout model — siblings of the
-    /// current key named `<base>-<sha256>`, written under earlier manifest
-    /// revisions. Best-effort: failures are logged, never fatal. Returns true
-    /// if anything was removed.
-    ///
-    /// Only invoked on explicit user deletion: another process sharing this
-    /// cache (e.g. an older app version or the CLI running a different manifest)
-    /// may still be loading from a superseded pin, so reclaiming them
-    /// automatically during `ensure` could pull active files out from under it.
-    fn remove_stale_flat_dirs(&self, subdir: &str, base: &str, keep: &str) -> bool {
-        let parent = match self.model_cache_dir() {
-            Ok(dir) => dir.join(subdir),
-            Err(_) => return false,
-        };
-        let Ok(entries) = fs::read_dir(&parent) else { return false };
-        let mut removed = false;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_dir() {
-                continue;
-            }
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else { continue };
-            if name == keep || !Self::is_stale_flat_dir(name, base) {
-                continue;
-            }
-            match fs::remove_dir_all(&path) {
-                Ok(()) => {
-                    removed = true;
-                    tracing::info!("Removed superseded model cache: {}", path.display());
-                }
-                Err(e) => tracing::warn!(
-                    "Failed to remove superseded model cache {}: {}",
-                    path.display(),
-                    e
-                ),
-            }
+    /// `<cache>/<subdir>/<base>-<pin>`. The pin covers where each file comes from
+    /// and what it is called, so a changed entry never mixes with older files.
+    /// The voice-activity model keeps the plain folder it always had: its file
+    /// name carries the version.
+    fn folder(&self, root: &Path) -> PathBuf {
+        if self.id == manifest::vad().id {
+            return root.join(self.subdir);
         }
-        removed
-    }
-
-    /// Download a set of repo-relative files from a HF repo into the hf-hub
-    /// snapshot cache and return the snapshot directory containing all of them.
-    /// Files keep their repo names. Used by Parakeet and the other NeMo/ONNX
-    /// engines whose loaders read a flat directory of known filenames.
-    async fn ensure_hf_snapshot(
-        &self,
-        repo_id: &str,
-        required_files: &[&str],
-        progress: Option<&LabeledProgressFn>,
-        is_cancelled: Option<&(dyn Fn() -> bool + Send + Sync)>,
-        label: &str,
-    ) -> Result<PathBuf> {
-        // Early cancellation
-        if let Some(is_cancelled) = is_cancelled {
-            if is_cancelled() {
-                self.cleanup_stale_locks().ok();
-                bail!("Model download cancelled");
-            }
-        }
-
-        // Fast path: find a snapshot dir that already contains all required files.
-        if let Some(snapshot_dir) = self.find_cached_snapshot_with_files(repo_id, required_files)? {
-            if required_files
-                .iter()
-                .all(|f| validate_model_file(&snapshot_dir.join(f)).is_ok())
-            {
-                return Ok(snapshot_dir);
-            }
-        }
-
-        // Download required files sequentially so we can show progress.
-        // ensure_hub_model handles caching and no-ops if everything is cached.
-        let total = required_files.len() as f32;
-        for (idx, filename) in required_files.iter().enumerate() {
-            let offset = (idx as f32 / total) * 100.0;
-            let scale = (1.0 / total) * 100.0;
-            let _ = self
-                .ensure_hub_model(
-                    repo_id,
-                    filename,
-                    progress,
-                    is_cancelled,
-                    offset,
-                    scale,
-                    label,
-                )
-                .await?;
-        }
-
-        // After downloading, locate a snapshot that contains everything.
-        if let Some(snapshot_dir) = self.find_cached_snapshot_with_files(repo_id, required_files)? {
-            for f in required_files {
-                let p = snapshot_dir.join(f);
-                validate_model_file(&p)
-                    .with_context(|| format!("Model validation failed for '{f}' from '{repo_id}'"))?;
-            }
-            if let Some(cb) = progress {
-                cb(100, ProgressType::Prepare, label);
-            }
-            return Ok(snapshot_dir);
-        }
-
-        bail!("Failed to locate model snapshot for '{}' after download", repo_id);
-    }
-
-    /// Download a set of files into a flat per-model directory
-    /// (`<cache>/<subdir>/<key>`), honoring per-file rename/flatten and per-file
-    /// repo overrides. Files default to `default_repo` unless a `FileSpec`
-    /// specifies its own. Used by Moonshine (nested layout + shared tokenizer)
-    /// and Canary (cross-repo `nemo128.onnx` preprocessor).
-    async fn ensure_hf_flat(
-        &self,
-        subdir: &str,
-        key: &str,
-        default_repo: &str,
-        files: &[FileSpec],
-        progress: Option<&LabeledProgressFn>,
-        is_cancelled: Option<&(dyn Fn() -> bool + Send + Sync)>,
-        label: &str,
-    ) -> Result<PathBuf> {
-        if let Some(is_cancelled) = is_cancelled {
-            if is_cancelled() {
-                bail!("Model download cancelled");
-            }
-        }
-
-        let cache_root = self.model_cache_dir()?;
-        let model_dir = cache_root.join(subdir).join(key);
-        if !model_dir.exists() {
-            fs::create_dir_all(&model_dir).context("Failed to create model directory")?;
-        }
-
-        // Fast path: all destination files present and valid.
-        if files.iter().all(|f| {
-            let p = model_dir.join(f.dest());
-            p.exists() && validate_model_file(&p).is_ok()
-        }) {
-            return Ok(model_dir);
-        }
-
-        let hf_endpoint =
-            std::env::var("HF_ENDPOINT").unwrap_or_else(|_| "https://huggingface.co".to_string());
-        let hf_endpoint = hf_endpoint.trim_end_matches('/');
-
-        let total = files.len() as f32;
-        for (idx, file) in files.iter().enumerate() {
-            if let Some(is_cancelled) = is_cancelled {
-                if is_cancelled() {
-                    bail!("Model download cancelled");
-                }
-            }
-
-            let dest = model_dir.join(file.dest());
-            if dest.exists() && validate_model_file(&dest).is_ok() {
-                continue;
-            }
-
-            let offset = (idx as f32 / total) * 100.0;
-            let scale = (1.0 / total) * 100.0;
-            if let Some(cb) = progress {
-                cb(offset as i32, ProgressType::Prepare, label);
-            }
-
-            let repo = file.repo().unwrap_or(default_repo);
-            let url = format!("{}/{}/resolve/{}/{}", hf_endpoint, repo, file.revision(), file.path());
-            let mut last_pct = offset as i32;
-            download_to_with(&dest, &url, is_cancelled, |done, size| {
-                let (Some(cb), Some(size)) = (progress, size.filter(|&s| s > 0)) else {
-                    return;
-                };
-                let pct = (offset + scale * (done as f32 / size as f32).min(1.0)) as i32;
-                if pct != last_pct {
-                    last_pct = pct;
-                    cb(pct, ProgressType::Prepare, label);
-                }
-            })
-            .await?;
-            validate_model_file(&dest).with_context(|| {
-                format!("Model validation failed for '{}' from '{repo}'", file.dest())
-            })?;
-
-            if let Some(cb) = progress {
-                cb((offset + scale) as i32, ProgressType::Prepare, label);
-            }
-        }
-
-        if let Some(cb) = progress {
-            cb(100, ProgressType::Prepare, label);
-        }
-
-        Ok(model_dir)
-    }
-
-    /// Ensure the Parakeet model is available. Thin shim over the manifest +
-    /// generic [`ensure_model`](Self::ensure_model); kept for current callers.
-    pub async fn ensure_parakeet_v3_model(
-        &self,
-        progress: Option<&LabeledProgressFn>,
-        is_cancelled: Option<&(dyn Fn() -> bool + Send + Sync)>,
-    ) -> Result<PathBuf> {
-        let entry = manifest::get("parakeet")
-            .ok_or_else(|| eyre!("'parakeet' is missing from the model manifest"))?;
-        self.ensure_model(entry, progress, is_cancelled).await
-    }
-
-    /// Ensure a Moonshine model is available. Thin shim over the manifest +
-    /// generic [`ensure_model`](Self::ensure_model); kept for current callers.
-    pub async fn ensure_moonshine_model(
-        &self,
-        model: &str,
-        progress: Option<&LabeledProgressFn>,
-        is_cancelled: Option<&(dyn Fn() -> bool + Send + Sync)>,
-    ) -> Result<PathBuf> {
-        let entry =
-            manifest::get(model).ok_or_else(|| eyre!("Unknown Moonshine model: {}", model))?;
-        self.ensure_model(entry, progress, is_cancelled).await
-    }
-
-    /// Ensure the Silero VAD model exists locally. If not, download via hf-hub.
-    /// Download the Silero VAD model (`ggml-silero-v5.1.2.bin` from `ggml-org/whisper-vad`).
-    ///
-    /// This uses a direct, timeout-bounded reqwest download instead of the blocking
-    /// hf-hub/ureq path. The blocking path has no read timeout, so a stalled connection
-    /// (proxy/firewall/AV interfering with the HF CDN) hangs the whole transcription
-    /// indefinitely with no error — see issue #530. An async download can be wrapped in
-    /// `tokio::time::timeout` and aborted cleanly, turning a silent hang into a
-    /// recoverable error.
-    pub async fn ensure_vad_model(
-        &self,
-        progress: Option<&LabeledProgressFn>,
-        is_cancelled: Option<&(dyn Fn() -> bool + Send + Sync)>,
-    ) -> Result<PathBuf> {
-        const VAD_TIMEOUT_SECS: u64 = 120;
-
-        let hf_endpoint = std::env::var("HF_ENDPOINT")
-            .unwrap_or_else(|_| "https://huggingface.co".to_string());
-        let hf_endpoint = hf_endpoint.trim_end_matches('/');
-        let vad = manifest::vad();
-        let vad_url = format!(
-            "{}/{}/resolve/main/{}",
-            hf_endpoint, vad.repo, vad.file
-        );
-
-        if let Some(is_cancelled) = is_cancelled {
-            if is_cancelled() { bail!("Cancelled"); }
-        }
-
-        let dest = self
-            .model_cache_dir()?
-            .join("vad")
-            .join(&vad.file);
-
-        // Fast path: already downloaded and valid — don't touch the network.
-        if dest.exists() && validate_model_file(&dest).is_ok() {
-            return Ok(dest);
-        }
-
-        if let Some(cb) = progress {
-            cb(0, ProgressType::Prepare, "progressSteps.prepare.vad");
-        }
-
-        match tokio::time::timeout(
-            std::time::Duration::from_secs(VAD_TIMEOUT_SECS),
-            download_to_with(&dest, &vad_url, is_cancelled, |_, _| {}),
-        )
-        .await
-        {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => {
-                bail!("Failed to download Silero VAD model: {}", e);
-            }
-            Err(_) => {
-                bail!(
-                    "Timed out downloading Silero VAD model after {}s (network stalled). \
-                     Check your connection / proxy / firewall and try again.",
-                    VAD_TIMEOUT_SECS
-                );
-            }
-        }
-
-        validate_model_file(&dest)
-            .with_context(|| format!("Silero VAD model validation failed: {}", dest.display()))?;
-
-        if let Some(cb) = progress {
-            cb(100, ProgressType::Prepare, "progressSteps.prepare.vad");
-        }
-        Ok(dest)
-    }
-
-    /// Ensure the speaker-diarization bundle (segmentation + embedding models)
-    /// is cached, returning `(segmentation_path, embedding_path)`. Repo and
-    /// filenames come from the manifest (`manifest::diarize()`).
-    pub async fn ensure_diarize_models(
-        &self,
-        progress: Option<&LabeledProgressFn>,
-        is_cancelled: Option<&(dyn Fn() -> bool + Send + Sync)>,
-    ) -> Result<(PathBuf, PathBuf)> {
-        if let Some(is_cancelled) = is_cancelled { if is_cancelled() { bail!("Cancelled"); } }
-
-        let d = manifest::diarize();
-        let seg_file = d
-            .files
-            .first()
-            .ok_or_else(|| eyre!("diarize manifest is missing the segmentation file"))?;
-        let emb_file = d
-            .files
-            .get(1)
-            .ok_or_else(|| eyre!("diarize manifest is missing the embedding file"))?;
-
-        let files: Vec<&str> = d.files.iter().map(|s| s.as_str()).collect();
-        // Validate (not just check existence) so a stale/corrupt/partial diarize
-        // file left by an interrupted download isn't treated as "already cached",
-        // which would suppress the final 100% progress callback after a re-download.
-        let had_cached_diarize_bundle = match self.find_cached_snapshot_with_files(&d.repo, &files) {
-            Ok(Some(snapshot_dir)) => files.iter().all(|f| validate_model_file(&snapshot_dir.join(f)).is_ok()),
-            _ => false,
-        };
-
-        // Segmentation model: 0..50% of the diarize download progress.
-        let seg_path = self
-            .ensure_hub_model(&d.repo, seg_file, progress, is_cancelled, 0.0, 50.0, "progressSteps.prepare.diarize")
-            .await?;
-
-        if let Some(is_cancelled) = is_cancelled { if is_cancelled() { bail!("Cancelled"); } }
-
-        // Embedding model: 50..100%.
-        let emb_path = self
-            .ensure_hub_model(&d.repo, emb_file, progress, is_cancelled, 50.0, 50.0, "progressSteps.prepare.diarize")
-            .await?;
-
-        if !had_cached_diarize_bundle {
-            if let Some(cb) = progress { cb(100, ProgressType::Prepare, "progressSteps.prepare.diarize"); }
-        }
-        Ok((seg_path, emb_path))
-    }
-
-    /// Ensure the Sortformer diarization model (a single ONNX file) is cached and return
-    /// its path. Repo and filename come from the manifest (`manifest::diarize_sortformer()`).
-    pub async fn ensure_diarize_sortformer_model(
-        &self,
-        progress: Option<&LabeledProgressFn>,
-        is_cancelled: Option<&(dyn Fn() -> bool + Send + Sync)>,
-    ) -> Result<PathBuf> {
-        if let Some(is_cancelled) = is_cancelled { if is_cancelled() { bail!("Cancelled"); } }
-
-        let d = manifest::diarize_sortformer();
-        let layout = Self::sortformer_layout()?;
-        let dir = self
-            .ensure_hf_flat(
-                layout.subdir,
-                &layout.key,
-                &d.repo,
-                &layout.files,
-                progress,
-                is_cancelled,
-                "progressSteps.prepare.diarize",
-            )
-            .await?;
-        Ok(dir.join(layout.files[0].dest()))
-    }
-
-    /// Where the Sortformer model lives: `<cache>/diarize/<id>-<sha256>`, keyed by
-    /// repo, path and pinned revision the same way `flat_layout` keys pinned ASR
-    /// models, so a revision bump downloads fresh weights instead of reusing old ones.
-    fn sortformer_layout() -> Result<SortformerLayout> {
-        use sha2::{Digest, Sha256};
-
-        let d = manifest::diarize_sortformer();
-        let revision = d.revision.clone().unwrap_or_else(|| "main".to_string());
-        let files: Vec<FileSpec> = d
-            .files
-            .iter()
-            .map(|path| {
-                FileSpec::Detailed(FileEntry {
-                    path: path.clone(),
-                    dest: None,
-                    repo: None,
-                    revision: Some(revision.clone()),
-                })
-            })
-            .collect();
-        if files.is_empty() {
-            bail!("sortformer manifest entry is missing its model file");
-        }
-
         let mut digest = Sha256::new();
-        for file in &files {
-            for value in [d.repo.as_str(), file.path(), file.dest(), file.revision()] {
+        for file in &self.files {
+            for value in [&file.repo, &file.path, &file.dest, &file.revision] {
                 digest.update((value.len() as u64).to_le_bytes());
                 digest.update(value.as_bytes());
             }
         }
-        Ok(SortformerLayout {
-            subdir: "diarize",
-            base: d.id.clone(),
-            key: format!("{}-{:x}", d.id, digest.finalize()),
-            files,
-        })
+        root.join(self.subdir).join(format!("{}-{}", self.base, hex(&digest.finalize())))
     }
 
-    pub async fn ensure_aligner_model(
-        &self,
-        progress: Option<&LabeledProgressFn>,
-        is_cancelled: Option<&(dyn Fn() -> bool + Send + Sync)>,
-    ) -> Result<PathBuf> {
-        let aligner = manifest::aligner();
-        let files: Vec<&str> = aligner.files.iter().map(FileSpec::path).collect();
-        self.ensure_hf_snapshot(
-            &aligner.repo,
-            &files,
-            progress,
-            is_cancelled,
-            "progressSteps.prepare.aligner",
-        )
-        .await
+    /// Whether a folder is `<base>-<64 hex digits>`. The full length keeps a model
+    /// whose name only starts the same (Moonshine's `tiny` and `tiny-ar`) out.
+    fn is_older_pin(&self, folder: &Path) -> bool {
+        let name = folder.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        name.strip_prefix(&self.base)
+            .and_then(|rest| rest.strip_prefix('-'))
+            .is_some_and(|pin| pin.len() == 64 && pin.bytes().all(|b| b.is_ascii_hexdigit()))
     }
 
-    pub fn delete_whisper_model(&self, model: &str) -> Result<()> {
-        let cache_dir = self.model_cache_dir()?;
-        if !cache_dir.exists() { return Ok(()); }
-
-        let patterns = vec![
-            format!("ggml-{}.bin", model),
-            format!("ggml-{}-encoder.mlmodelc", model),
-            format!("ggml-{}-encoder.mlmodelc.zip", model),
-        ];
-
-        let mut stack = vec![cache_dir];
-        let mut deleted_any = false;
-        while let Some(dir) = stack.pop() {
-            for entry in fs::read_dir(&dir).context("Failed to read cache dir")? {
-                let entry = entry?;
-                let path = entry.path();
-                if path.is_dir() {
-                    stack.push(path);
-                    continue;
-                }
-                if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
-                    if patterns.iter().any(|p| p == name) {
-                        // Only remove the symlink, not the blob file
-                        // This allows the blob to be reused if the model is downloaded again
-                        if path.exists() {
-                            let _ = fs::remove_file(&path);
-                            deleted_any = true;
-                            tracing::info!("Removed model symlink: {}", path.display());
-                        }
-                    }
-                }
-            }
-        }
-
-        if !deleted_any {
-            bail!("No files found for model '{}'", model);
-        }
-        Ok(())
-    }
-
-    /// Delete a flat per-model directory (`<cache>/<subdir>/<key>`) together
-    /// with any superseded pin dirs (`<base>-<sha256>`) left behind by earlier
-    /// manifest revisions — unreachable through the current key, they would
-    /// otherwise be orphaned on disk.
-    fn delete_flat_dir(&self, subdir: &str, base: &str, key: &str) -> Result<()> {
-        let model_dir = self.model_cache_dir()?.join(subdir).join(key);
-
-        // Delete the requested pin on its own first: a failure on a stale
-        // sibling (e.g. a file locked by another process) must not block it.
-        let mut removed = false;
-        if model_dir.is_dir() {
-            fs::remove_dir_all(&model_dir).with_context(|| {
-                format!("Failed to delete model directory: {}", model_dir.display())
-            })?;
-            removed = true;
-            tracing::info!("Deleted model: {}", model_dir.display());
-        }
-
-        removed |= self.remove_stale_flat_dirs(subdir, base, key);
-
-        if !removed {
-            bail!("Model '{}/{}' not found in cache", subdir, key);
-        }
-        Ok(())
-    }
-
-    /// Delete the entire hf-hub cache directory (`models--{owner}--{repo}`) for a
-    /// Hugging Face repo. Used for Parakeet and the other snapshot-cached engines.
-    fn delete_hf_repo(&self, repo_id: &str) -> Result<()> {
-        let cache_dir = self.model_cache_dir()?;
-        let mut parts = repo_id.splitn(2, '/');
-        let owner = parts.next().unwrap_or("");
-        let repo = parts.next().unwrap_or("");
-        let repo_dir = cache_dir.join(format!("models--{owner}--{repo}"));
-        if !repo_dir.exists() {
-            bail!("Model '{}' not found in cache", repo_id);
-        }
-
-        fs::remove_dir_all(&repo_dir)
-            .with_context(|| format!("Failed to delete model directory: {}", repo_dir.display()))?;
-        tracing::info!("Deleted model repo: {}", repo_dir.display());
-        Ok(())
-    }
-
-    pub fn delete_diarize_model(&self) -> Result<()> {
-        self.delete_hf_repo(&manifest::diarize().repo)
-    }
-
-    pub fn delete_diarize_sortformer_model(&self) -> Result<()> {
-        let layout = Self::sortformer_layout()?;
-        self.delete_flat_dir(layout.subdir, &layout.base, &layout.key)
-    }
-
-    pub fn cleanup_stale_locks(&self) -> Result<()> {
-        let root = self.model_cache_dir()?;
-        if !root.exists() { return Ok(()); }
-
-        let mut stack = vec![root];
-        while let Some(dir) = stack.pop() {
-            // Use symlink_metadata to avoid following dangling symlinks when classifying entries.
-            let read = match fs::read_dir(&dir) {
-                Ok(r) => r,
-                Err(e) => {
-                    tracing::warn!("Failed to read {}: {}", dir.display(), e);
-                    continue;
-                }
-            };
-            for entry in read {
-                let entry = match entry { Ok(e) => e, Err(_) => continue };
-                let path = entry.path();
-                let md = match fs::symlink_metadata(&path) { Ok(m) => m, Err(_) => continue };
-                let ft = md.file_type();
-
-                if ft.is_symlink() {
-                    // Remove dangling snapshot symlinks whose blob target no longer exists.
-                    // These commonly remain after a partial/cancelled download and cause
-                    // hf-hub to fail fast on Windows when it tries to reuse them.
-                    let target_exists = fs::metadata(&path).is_ok();
-                    if !target_exists {
-                        if let Err(e) = fs::remove_file(&path) {
-                            tracing::warn!("Failed to remove dangling symlink {}: {}", path.display(), e);
-                        }
-                    }
-                    continue;
-                }
-
-                if ft.is_dir() {
-                    stack.push(path);
-                    continue;
-                }
-
-                if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
-                    // Preserve `.part` files (including hf-hub's `.sync.part`) so partial
-                    // downloads can resume across retries instead of restarting from 0.
-                    if name.ends_with(".lock") || name.ends_with(".incomplete") {
-                        if let Err(e) = fs::remove_file(&path) {
-                            // Log but don't fail - some files might be in use
-                            tracing::warn!("Failed to remove {}: {}", path.display(), e);
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// List all cached models, driven by the manifest.
-    /// Returns the ids of models whose files are present in the cache
-    /// (e.g. "tiny", "parakeet", "moonshine-tiny"), plus the diarization model.
-    pub fn list_cached_models(&self) -> Result<Vec<String>> {
-        let cache_dir = self.model_cache_dir()?;
-        if !cache_dir.exists() { return Ok(vec![]); }
-
-        let mut models = std::collections::HashSet::new();
-
-        for entry in &manifest::MANIFEST.models {
-            let present = match &entry.source {
-                Source::WhisperGgml { model } => {
-                    let filename = format!("ggml-{model}.bin");
-                    // Validate (not just existence) so a stale/corrupt/partial file left by
-                    // a previous interrupted download isn't reported as cached — otherwise
-                    // the UI hides the "Download" step and a fresh download silently starts
-                    // once transcription begins, with no visible progress.
-                    match self.find_cached_snapshot_with_files(WHISPER_REPO_ID, &[filename.as_str()]) {
-                        Ok(Some(snapshot_dir)) => validate_model_file(&snapshot_dir.join(&filename)).is_ok(),
-                        _ => false,
-                    }
-                }
-                Source::Hf { repo, files } => {
-                    if let Some((subdir, _base, key)) = Self::flat_layout(entry) {
-                        let dir = cache_dir.join(subdir).join(key);
-                        // Validate (not just existence) so partial/too-small files
-                        // left by an interrupted download aren't reported as cached.
-                        // Mirrors the fast-path check used in `ensure_hf_flat`.
-                        files.iter().all(|f| validate_model_file(&dir.join(f.dest())).is_ok())
-                    } else {
-                        // Validate every file (not just check existence) for the same reason
-                        // as above.
-                        let paths: Vec<&str> = files.iter().map(|f| f.path()).collect();
-                        match self.find_cached_snapshot_with_files(repo, &paths) {
-                            Ok(Some(snapshot_dir)) => {
-                                paths.iter().all(|p| validate_model_file(&snapshot_dir.join(p)).is_ok())
-                            }
-                            _ => false,
-                        }
-                    }
-                }
-            };
-            if present {
-                models.insert(entry.id.clone());
-            }
-        }
-
-        let diarize = manifest::diarize();
-        let diarize_files: Vec<&str> = diarize.files.iter().map(|s| s.as_str()).collect();
-        // Validate (not just check existence), for the same reason as the model loop above:
-        // a stale/corrupt/partial diarization file left by an interrupted download must not
-        // be reported as cached.
-        if let Ok(Some(snapshot_dir)) = self.find_cached_snapshot_with_files(&diarize.repo, &diarize_files) {
-            if diarize_files.iter().all(|f| validate_model_file(&snapshot_dir.join(f)).is_ok()) {
-                models.insert(diarize.id.clone());
-            }
-        }
-
-        if let (Ok(layout), Ok(cache_dir)) = (Self::sortformer_layout(), self.model_cache_dir()) {
-            let dir = cache_dir.join(layout.subdir).join(&layout.key);
-            if layout.files.iter().all(|f| validate_model_file(&dir.join(f.dest())).is_ok()) {
-                models.insert(manifest::diarize_sortformer().id.clone());
-            }
-        }
-
-        let aligner = manifest::aligner();
-        let aligner_files: Vec<&str> = aligner.files.iter().map(FileSpec::path).collect();
-        // Same validation as diarize: partial/corrupt aligner files must not be reported
-        // as cached, otherwise the UI keeps prompting to download a model that exists.
-        if let Ok(Some(snapshot_dir)) = self.find_cached_snapshot_with_files(&aligner.repo, &aligner_files) {
-            if aligner_files.iter().all(|f| validate_model_file(&snapshot_dir.join(f)).is_ok()) {
-                models.insert(aligner.id.clone());
-            }
-        }
-
-        let mut result: Vec<String> = models.into_iter().collect();
-        result.sort(); // Sort for consistent ordering
-        Ok(result)
-    }
-
-    /// Delete a cached model by id. Routing is driven by the manifest.
-    /// Returns true if successfully deleted, false if it doesn't exist or fails.
-    pub fn delete_cached_model(&self, model_name: &str) -> bool {
-        if model_name == manifest::diarize().id {
-            return self.delete_diarize_model().is_ok();
-        }
-        if model_name == manifest::diarize_sortformer().id {
-            return self.delete_diarize_sortformer_model().is_ok();
-        }
-        if model_name == manifest::aligner().id {
-            return self.delete_hf_repo(&manifest::aligner().repo).is_ok();
-        }
-        match manifest::get(model_name) {
-            Some(entry) => match &entry.source {
-                Source::WhisperGgml { model } => self.delete_whisper_model(model).is_ok(),
-                Source::Hf { repo, .. } => {
-                    if let Some((subdir, base, key)) = Self::flat_layout(entry) {
-                        self.delete_flat_dir(subdir, &base, &key).is_ok()
-                    } else {
-                        self.delete_hf_repo(repo).is_ok()
-                    }
-                }
-            },
-            // Unknown id: best-effort whisper symlink removal (legacy behavior).
-            None => self.delete_whisper_model(model_name).is_ok(),
-        }
-    }
-
-    /// Setup for a new download: cancel previous download and create new token.
-    fn setup_new_download(&self) -> Result<Arc<CancellationToken>> {
-        // Take the previous token and release the lock immediately — we must not hold a
-        // std::sync::MutexGuard across any blocking work.
-        let old_token = ACTIVE_DOWNLOAD.lock().unwrap().take();
-
-        // Cancel and cleanup previous download if it exists
-        if let Some(old_token) = old_token {
-            old_token.cancel();
-            self.cleanup_stale_locks().ok();
-        }
-
-        // Create new token for this download
-        let new_token = Arc::new(CancellationToken::new());
-        *ACTIVE_DOWNLOAD.lock().unwrap() = Some(new_token.clone());
-        Ok(new_token)
-    }
-
-    /// Downloads a model file from HuggingFace Hub with caching and progress support.
-    /// 
-    /// This function ensures only one download runs at a time by:
-    /// 1. Cancelling any previous download
-    /// 2. Cleaning up partial files from cancelled downloads
-    /// 3. Creating a new cancellation token for this download
-    async fn ensure_hub_model(
-        &self,
-        repo_id: &str,
-        filename: &str,
-        progress: Option<&LabeledProgressFn>,
-        is_cancelled: Option<&(dyn Fn() -> bool + Send + Sync)>,
-        offset: f32,
-        scale: f32,
-        label: &str,
-    ) -> Result<PathBuf> {
-        // Setup: Cancel old download, create new token, cleanup partial files
-        let cancel_token = self.setup_new_download()?;
-        
-        // Early cancellation
-        if let Some(is_cancelled) = is_cancelled {
-            if is_cancelled() {
-                self.cleanup_stale_locks().ok();
-                cancel_token.cancel();
-                bail!("Download cancelled");
-            }
-        }
-
-        // Clean up any stale locks and partial files before starting
-        self.cleanup_stale_locks().ok();
-
-        let cache_dir = self.model_cache_dir()?;
-
-        // Fast path: if a valid cached file exists under snapshots, return it immediately to avoid
-        // hitting the network. We do this conservatively and validate before returning.
-        // If a cached file exists but fails validation (corrupted/partial from a previous run or
-        // a prior install), purge it before handing control to hf-hub so we don't trip on stale
-        // snapshot symlinks / blobs (a common cause of immediate download failures on Windows).
-        if let Some(cached) = self.find_cached_file(repo_id, filename)? {
-            match validate_model_file(&cached) {
-                Ok(()) => {
-                    // Do NOT emit progress here; caller requested to only start progress
-                    // reporting if a download actually occurs.
-                    return Ok(cached);
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        "Cached '{}' from '{}' is invalid ({}); removing before re-download",
-                        filename, repo_id, e
-                    );
-                    let _ = remove_snapshot_file_and_blob(&cached);
-                    self.cleanup_stale_locks().ok();
-                }
-            }
-        }
-
-        // Check cancellation again before starting download
-        if let Some(is_cancelled) = is_cancelled {
-            if is_cancelled() {
-                self.cleanup_stale_locks().ok();
-                bail!("Download cancelled before starting");
-            }
-        }
-
-        // from_env() reads HF_ENDPOINT (custom HuggingFace mirror) and HF_HOME from the
-        // environment. with_cache_dir() overrides HF_HOME so our own cache location is used.
-        // We keep retrying the async download helper itself to preserve the previous
-        // transient-failure behavior without the sync API's background-thread workaround.
-        let api = ApiBuilder::from_env()
-            .with_cache_dir(cache_dir)
-            .build()
-            .with_context(|| format!("Failed to build hf-hub API for repo '{repo_id}'"))?;
-
-        let mut last_error = None;
-        let mut success = None;
-        for attempt in 0..=HUB_DOWNLOAD_MAX_RETRIES {
-            match self
-                .download_with_stall_watchdog(
-                    &api, repo_id, filename, progress, is_cancelled, offset, scale, label, &cancel_token,
-                )
-                .await
-            {
-                Ok(path) => {
-                    success = Some(path);
-                    break;
-                }
-                Err(e) => {
-                    last_error = Some(e);
-                    // A cancelled download won't succeed on retry — stop immediately
-                    // instead of burning the remaining attempts (each of which would
-                    // just re-run cleanup and bail again at the cancellation guard).
-                    if cancel_token.is_cancelled() {
-                        last_error = Some(eyre!("Model download cancelled"));
-                        break;
-                    }
-                    if attempt < HUB_DOWNLOAD_MAX_RETRIES {
-                        self.cleanup_stale_locks().ok();
-                        // Give transient network blips a moment to clear before resuming,
-                        // but abort the wait immediately if the user cancels.
-                        let backoff = std::time::Duration::from_millis(500 * (1u64 << attempt));
-                        tokio::select! {
-                            _ = cancel_token.cancelled() => {
-                                last_error = Some(eyre!("Model download cancelled"));
-                                break;
-                            }
-                            _ = tokio::time::sleep(backoff) => {}
-                        }
-                    }
-                }
-            }
-        }
-        let path = match success {
-            Some(path) => path,
-            None => {
-                // `download_with_stall_watchdog` already attaches the
-                // "Failed to download '{filename}' from '{repo_id}'" context, so
-                // propagate its error as-is rather than double-wrapping the prefix.
-                let err = last_error
-                    .take()
-                    .expect("download loop should always capture an error before failing");
-                return Err(err);
-            }
-        };
-
-        // Validate the downloaded/cached file; if invalid, remove and retry once
-        if let Err(e) = validate_model_file(&path) {
-            tracing::warn!(
-                "Model file validation failed after initial retrieval ({}). Attempting one re-download...",
-                e
-            );
-            let _ = remove_snapshot_file_and_blob(&path);
-            self.cleanup_stale_locks().ok();
-
-            let path2 = self
-                .download_with_stall_watchdog(
-                    &api, repo_id, filename, progress, is_cancelled, offset, scale, label, &cancel_token,
-                )
-                .await
-                .with_context(|| format!("Failed to re-download '{filename}' from '{repo_id}'"))?;
-            validate_model_file(&path2)
-                .with_context(|| format!("Model validation failed for '{filename}' from '{repo_id}'"))?;
-
-            if let Some(cb) = progress { cb((offset + scale) as i32, ProgressType::Prepare, label); }
-            return Ok(path2);
-        }
-
-        if let Some(cb) = progress { cb((offset + scale) as i32, ProgressType::Prepare, label); }
-        Ok(path)
-    }
-
-    /// Runs an async hf-hub download while polling for progress/cancellation/stalls
-    /// from the caller. Polling with a stall timeout turns a silent hang into a clear,
-    /// recoverable error.
-    async fn download_with_stall_watchdog(
-        &self,
-        api: &hf_hub::api::tokio::Api,
-        repo_id: &str,
-        filename: &str,
-        progress: Option<&LabeledProgressFn>,
-        is_cancelled: Option<&(dyn Fn() -> bool + Send + Sync)>,
-        offset: f32,
-        scale: f32,
-        label: &str,
-        cancel_token: &Arc<CancellationToken>,
-    ) -> Result<PathBuf> {
-        const POLL_INTERVAL_MS: u64 = 500;
-
-        let current = Arc::new(AtomicUsize::new(0));
-        let total = Arc::new(AtomicUsize::new(0));
-        let connected = Arc::new(AtomicBool::new(false));
-        let cp = ChannelProgress { current: current.clone(), total: total.clone(), connected: connected.clone() };
-        let repo = api.model(repo_id.to_string());
-        let download = repo.download_with_progress(filename, cp);
-        tokio::pin!(download);
-
-        let mut last_seen = 0usize;
-        let mut last_progress_at = Instant::now();
-        let mut was_connected = false;
-        let mut interval = tokio::time::interval(std::time::Duration::from_millis(POLL_INTERVAL_MS));
-
-        loop {
-            if let Some(is_cancelled) = is_cancelled {
-                if is_cancelled() {
-                    cancel_token.cancel();
-                    bail!("Download cancelled");
-                }
-            }
-            if cancel_token.is_cancelled() {
-                bail!("Download cancelled");
-            }
-
-            tokio::select! {
-                res = &mut download => {
-                    let path = res.with_context(|| format!("Failed to download '{filename}' from '{repo_id}'"))?;
-                    return Ok(path);
-                }
-                _ = interval.tick() => {
-                    // The connection may take a while to establish (slow DNS/TLS/proxy),
-                    // which is not itself a "stall" in the data-transfer sense. Reset the
-                    // clock the moment we observe the connection has actually come up
-                    // (hf-hub's `init` callback firing) so a slow connection start doesn't
-                    // eat into the budget meant for genuine mid-transfer stalls. Connection
-                    // establishment itself is still bounded by the same timeout, counted
-                    // from the time the download future was created.
-                    if !was_connected && connected.load(Ordering::Relaxed) {
-                        was_connected = true;
-                        last_progress_at = Instant::now();
-                    }
-
-                    let cur = current.load(Ordering::Relaxed);
-                    let tot = total.load(Ordering::Relaxed);
-                    if cur != last_seen {
-                        last_seen = cur;
-                        last_progress_at = Instant::now();
-                        if let Some(cb) = progress {
-                            let pct = if tot == 0 {
-                                offset
-                            } else {
-                                offset + (cur as f32 / tot as f32) * scale
-                            };
-                            cb(pct as i32, ProgressType::Prepare, label);
-                        }
-                    }
-                    if last_progress_at.elapsed().as_secs() > STALL_TIMEOUT_SECS {
-                        bail!(
-                            "Timed out downloading '{}' from '{}': no progress for {}s (network stalled). \
-                             Check your connection / proxy / firewall and try again.",
-                            filename, repo_id, STALL_TIMEOUT_SECS
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    // Attempt to locate a cached file in the hf-hub cache layout without performing any network requests.
-    // Cache layout: <cache_root>/models--{owner}--{repo}/snapshots/<rev>/{filename}
-    // If a symlink is missing but the blob exists, recreate the symlink.
-    fn find_cached_file(&self, repo_id: &str, filename: &str) -> Result<Option<PathBuf>> {
-        let cache_root = self.model_cache_dir()?;
-        let mut parts = repo_id.splitn(2, '/');
-        let owner = parts.next().unwrap_or("");
-        let repo = parts.next().unwrap_or("");
-        if owner.is_empty() || repo.is_empty() {
-            return Ok(None);
-        }
-        let base = cache_root.join(format!("models--{owner}--{repo}")).join("snapshots");
-        if !base.exists() { return Ok(None); }
-
-        // IMPORTANT: snapshots are revision-hash directories and fs::read_dir order is arbitrary.
-        // If we return the first match, we can accidentally use an older model even after a newer
-        // revision has been downloaded (same filename). Instead, pick the most recently modified
-        // candidate.
-        let mut best: Option<(SystemTime, PathBuf)> = None;
-        for entry in fs::read_dir(&base).context("Failed to read snapshots dir")? {
-            let entry = entry?;
-            let snap = entry.path();
-            if !snap.is_dir() {
-                continue;
-            }
-
-            let candidate = snap.join(filename);
-            if !candidate.exists() {
-                continue;
-            }
-
-            let modified = fs::metadata(&candidate)
-                .and_then(|m| m.modified())
-                .unwrap_or(SystemTime::UNIX_EPOCH);
-
-            match &best {
-                None => best = Some((modified, candidate)),
-                Some((best_modified, _)) => {
-                    if modified > *best_modified {
-                        best = Some((modified, candidate));
-                    }
-                }
-            }
-        }
-
-        if let Some((_, path)) = best {
-            return Ok(Some(path));
-        }
-
-        Ok(None)
-    }
-
-    fn find_cached_snapshot_with_files(&self, repo_id: &str, filenames: &[&str]) -> Result<Option<PathBuf>> {
-        let cache_root = self.model_cache_dir()?;
-        let mut parts = repo_id.splitn(2, '/');
-        let owner = parts.next().unwrap_or("");
-        let repo = parts.next().unwrap_or("");
-        if owner.is_empty() || repo.is_empty() {
-            return Ok(None);
-        }
-
-        let base = cache_root.join(format!("models--{owner}--{repo}")).join("snapshots");
-        if !base.exists() {
-            return Ok(None);
-        }
-
-        let mut best: Option<(SystemTime, PathBuf)> = None;
-        for entry in fs::read_dir(&base).context("Failed to read snapshots dir")? {
-            let entry = entry?;
-            let snap = entry.path();
-            if !snap.is_dir() {
-                continue;
-            }
-
-            if !filenames.iter().all(|f| snap.join(f).exists()) {
-                continue;
-            }
-
-            let modified = fs::metadata(&snap)
-                .and_then(|m| m.modified())
-                .unwrap_or(SystemTime::UNIX_EPOCH);
-            match &best {
-                None => best = Some((modified, snap)),
-                Some((best_modified, _)) => {
-                    if modified > *best_modified {
-                        best = Some((modified, snap));
-                    }
-                }
-            }
-        }
-
-        Ok(best.map(|(_, p)| p))
+    fn loader_path(&self, folder: PathBuf) -> PathBuf {
+        if self.single_file { folder.join(&self.files[0].dest) } else { folder }
     }
 }
 
-// ---- Helpers to validate and clean cached model files ----
-fn resolve_symlink_target(path: &Path) -> Result<PathBuf> {
-    let metadata = fs::symlink_metadata(path).context("symlink_metadata failed")?;
-    if metadata.file_type().is_symlink() {
-        let target = fs::read_link(path).context("read_link failed")?;
-        let base = path.parent().ok_or_else(|| eyre!("Failed to get parent directory"))?;
-        Ok(if target.is_absolute() { target } else { base.join(target) })
-    } else {
-        Ok(path.to_path_buf())
-    }
+fn whisper_entry(model: &str) -> Option<&'static ModelEntry> {
+    manifest::MANIFEST
+        .models
+        .iter()
+        .find(|entry| matches!(&entry.source, Source::WhisperGgml { model: name, .. } if name == model))
 }
 
-fn validate_model_file(path: &Path) -> Result<()> {
-    let blob_path = resolve_symlink_target(path)?;
-    validate_model_blob(&blob_path, path)
+fn unknown(id: &str) -> ModelError {
+    ModelError::UnknownModel { id: id.to_string() }
 }
 
-fn validate_model_blob(blob_path: &Path, path: &Path) -> Result<()> {
-    if !blob_path.exists() {
-        bail!("Model blob target does not exist: {}", blob_path.display());
-    }
-    let md = fs::metadata(blob_path).context("metadata failed")?;
-    // IMPORTANT: use the *snapshot file* extension (the symlink name) to decide the threshold.
-    // The resolved blob path in HF caches is typically a hash with no extension.
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let stem = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    // whisper.cpp models use the ggml-{model}.bin naming convention. The VAD model
-    // is also named ggml-*.bin, but is much smaller and uses a different binary
-    // format, so keep Whisper-specific cache sanity checks away from it.
-    let is_whisper_bin = ext == "bin" && stem.starts_with("ggml-") && !stem.contains("silero");
-    let min_bytes: u64 = if is_whisper_bin {
-        // Smallest Whisper model (tiny.en) is ~77 MB; 50 MB catches partial downloads that
-        // would otherwise pass the old 100 KB floor and cause a native crash in whisper.cpp.
-        50_000_000
-    } else {
-        match ext {
-            "json" | "txt" => 1,
-            _ => 100_000, // 100 KB
+/// Runs slow file work off the async threads.
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, ModelError> {
+    tokio::task::spawn_blocking(work).await.map_err(|e| ModelError::Io {
+        action: "check",
+        path: PathBuf::from("the models"),
+        detail: e.to_string(),
+    })
+}
+
+fn subfolders(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
+    entries.flatten().map(|entry| entry.path()).filter(|path| path.is_dir()).collect()
+}
+
+/// Every file below `dir`, with links resolved.
+fn linked_files(dir: &Path) -> BTreeSet<PathBuf> {
+    let mut files = BTreeSet::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for path in entries.flatten().map(|entry| entry.path()) {
+            if path.is_dir() {
+                pending.push(path);
+            } else if let Ok(target) = fs::canonicalize(&path) {
+                files.insert(target);
+            }
         }
-    };
-    if md.len() < min_bytes {
-        bail!("Model blob seems too small ({} bytes): {}", md.len(), blob_path.display());
     }
-    // This is only a cheap cache/download sanity check. whisper-rs/whisper.cpp
-    // remains the authority on whether a model is actually compatible.
+    files
+}
 
-    if ext == "zip" || blob_path.extension().and_then(|e| e.to_str()) == Some("zip") {
-        let file = fs::File::open(blob_path).context("open failed")?;
-        let _ = zip::ZipArchive::new(file).context("invalid zip archive")?;
+/// Shares the content with an existing copy where the disk can, so an upgrade
+/// doesn't take the space of a second model.
+fn link_or_copy(from: &Path, dest: &Path) -> io::Result<()> {
+    let from = fs::canonicalize(from)?;
+    let parent = dest.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(parent)?;
+    match fs::remove_file(dest) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
     }
+    if fs::hard_link(&from, dest).is_ok() {
+        return Ok(());
+    }
+    let staged = tempfile::Builder::new().prefix(".tmp-").tempfile_in(parent)?;
+    fs::copy(&from, staged.path())?;
+    staged.persist(dest).map_err(|e| e.error)?;
     Ok(())
 }
 
-fn remove_snapshot_file_and_blob(path: &Path) -> Result<()> {
-    if !path.exists() { return Ok(()); }
-    let metadata = fs::symlink_metadata(path).context("symlink_metadata failed")?;
-    if metadata.file_type().is_symlink() {
-        let target_path = fs::read_link(path).context("read_link failed")?;
-        let base = path.parent().ok_or_else(|| eyre!("Failed to get parent directory"))?;
-        let blob_path = if target_path.is_absolute() { target_path } else { base.join(target_path) };
-        if blob_path.exists() { let _ = fs::remove_file(&blob_path); }
-        let _ = fs::remove_file(path);
-    } else if metadata.is_dir() {
-        let _ = fs::remove_dir_all(path);
-    } else {
-        let _ = fs::remove_file(path);
+/// Unpacks `<name>.mlmodelc.zip` next to the model, where whisper.cpp looks for it.
+fn unpack_encoder(archive: &Path, folder: &Path) -> io::Result<()> {
+    let name = archive.file_stem().ok_or(io::ErrorKind::InvalidInput)?;
+    let work = tempfile::tempdir_in(archive.parent().unwrap_or(Path::new(".")))?;
+    zip::ZipArchive::new(fs::File::open(archive)?)
+        .and_then(|mut zip| zip.extract(work.path()))
+        .map_err(io::Error::other)?;
+    let dest = folder.join(name);
+    match fs::remove_dir_all(&dest) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
     }
-    Ok(())
-}
-
-/// Download a model with cancellation and progress, failing after
-/// `STALL_TIMEOUT_SECS` without data (a stalled connection otherwise hangs
-/// forever: reqwest has no read timeout), and reports `(bytes_done, total)`.
-async fn download_to_with(
-    dest_path: &Path,
-    url: &str,
-    is_cancelled: Option<&(dyn Fn() -> bool + Send + Sync)>,
-    mut on_progress: impl FnMut(u64, Option<u64>),
-) -> Result<()> {
-    use futures::StreamExt;
-    use std::io::{ErrorKind, Write};
-
-    let parent = dest_path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    fs::create_dir_all(parent).context("Failed to create model directory")?;
-    // Explicit client with a connect timeout so a dead/blocked endpoint fails fast
-    // instead of hanging on connection setup. Callers that need a bound on the whole
-    // transfer (e.g. ensure_vad_model) wrap this in tokio::time::timeout.
-    let client = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(30))
-        .build()
-        .context("Failed to build HTTP client")?;
-    let resp = client.get(url).send().await.context("Failed to GET url")?;
-    if !resp.status().is_success() {
-        bail!("Failed to download '{}': status {}", url, resp.status());
-    }
-    // A competing request may be staging the same model. Each one owns its
-    // temporary file, and only a completed download can reach the cache path.
-    let mut staged = tempfile::Builder::new()
-        .prefix(".autosubs-download-")
-        .suffix(".part")
-        .tempfile_in(parent)
-        .context("Failed to create temp download file")?;
-    let total = resp.content_length();
-    let mut done = 0;
-    let mut stream = resp.bytes_stream();
-    let mut tick = tokio::time::interval(std::time::Duration::from_millis(250));
-    let mut last_data = Instant::now();
-    loop {
-        // StreamExt::next is cancel-safe when polled against the ticker.
-        tokio::select! {
-            chunk = stream.next() => {
-                let Some(chunk) = chunk else { break };
-                let chunk = chunk.context("Failed to read response chunk")?;
-                staged.write_all(&chunk).context("Failed to write file")?;
-                done += chunk.len() as u64;
-                last_data = Instant::now();
-                on_progress(done, total);
-            }
-            _ = tick.tick() => {
-                if is_cancelled.is_some_and(|f| f()) {
-                    bail!("Model download cancelled");
-                }
-                if last_data.elapsed().as_secs() > STALL_TIMEOUT_SECS {
-                    bail!(
-                        "Timed out downloading '{}': no data for {}s (network stalled). \
-                         Check your connection and try again.",
-                        url,
-                        STALL_TIMEOUT_SECS
-                    );
-                }
-            }
-        }
-    }
-    if is_cancelled.is_some_and(|f| f()) {
-        bail!("Model download cancelled");
-    }
-    validate_model_blob(staged.path(), dest_path)
-        .with_context(|| format!("Model validation failed for {}", dest_path.display()))?;
-    staged.as_file().sync_all().context("Failed to sync download file")?;
-
-    // Keep a completed file published by another request. Repair an invalid
-    // cache entry with an atomic replacement on both Windows and Unix.
-    let published = match staged.persist_noclobber(dest_path) {
-        Err(err)
-            if err.error.kind() == ErrorKind::AlreadyExists
-                && validate_model_file(dest_path).is_err() =>
-        {
-            err.file.persist(dest_path)
-        }
-        result => result,
-    };
-    match published {
-        Ok(_) => Ok(()),
-        Err(_) if validate_model_file(dest_path).is_ok() => Ok(()),
-        Err(err) => Err(err.error)
-            .with_context(|| format!("Failed to finalize download to {}", dest_path.display())),
-    }
-}
-
-/// Cache location of the Sortformer diarization model; see `ModelManager::sortformer_layout`.
-struct SortformerLayout {
-    subdir: &'static str,
-    base: String,
-    key: String,
-    files: Vec<FileSpec>,
+    fs::rename(work.path().join(name), dest)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Serve an initial chunk, then wait for permission to send the rest.
-    async fn serve_once(
-        body: Vec<u8>,
-        first: usize,
-        finish: impl std::future::Future<Output = bool> + Send + 'static,
-    ) -> String {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut request = [0u8; 1024];
-            let _ = socket.read(&mut request).await;
-            let total = body.len();
-            let header = format!("HTTP/1.1 200 OK\r\nContent-Length: {total}\r\n\r\n");
-            socket.write_all(header.as_bytes()).await.unwrap();
-            socket.write_all(&body[..first]).await.unwrap();
-            if finish.await {
-                socket.write_all(&body[first..]).await.unwrap();
-            }
-        });
-        format!("http://{addr}/model.onnx")
-    }
-
-    #[tokio::test]
-    async fn flat_download_reports_progress_and_finalizes() {
-        let url = serve_once(vec![7; 200_000], 50_000, std::future::ready(true)).await;
-        let dir = tempfile::tempdir().unwrap();
-        let dest = dir.path().join("model.onnx");
-        let mut last = (0, None);
-        download_to_with(&dest, &url, None, |done, total| last = (done, total))
-            .await
-            .unwrap();
-        assert_eq!(last, (200_000, Some(200_000)));
-        assert_eq!(fs::metadata(&dest).unwrap().len(), 200_000);
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
-    }
-
-    #[tokio::test]
-    async fn flat_download_cancels_while_the_transfer_is_stalled() {
-        let url = serve_once(vec![7; 200_000], 50_000, std::future::pending()).await;
-        let dir = tempfile::tempdir().unwrap();
-        let dest = dir.path().join("model.onnx");
-        let started = Instant::now();
-        let cancelled = move || started.elapsed() > std::time::Duration::from_millis(500);
-        let err = download_to_with(&dest, &url, Some(&cancelled), |_, _| {})
-            .await
-            .unwrap_err();
-        assert!(format!("{err:#}").contains("cancelled"), "{err:#}");
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
-        assert!(!dest.exists());
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
-    }
-
-    #[derive(Clone, Copy)]
-    enum FirstDownload {
-        Valid,
-        Cancelled,
-        Short,
-    }
-
-    async fn check_concurrent_flat_downloads(first: FirstDownload) {
-        use tokio::sync::{Notify, oneshot};
-
-        let (first_size, first_error) = match first {
-            FirstDownload::Valid => (200_000, None),
-            FirstDownload::Cancelled => (200_000, Some("cancelled")),
-            FirstDownload::Short => (50_000, Some("Model blob seems too small")),
-        };
-        let first_body = vec![7; first_size];
-        let second_body = vec![9; 200_000];
-        let (finish_first, finish_first_rx) = oneshot::channel();
-        let (finish_second, finish_second_rx) = oneshot::channel();
-        let first_url = serve_once(first_body.clone(), 10_000, async {
-            finish_first_rx.await.is_ok()
-        }).await;
-        let second_url = serve_once(second_body.clone(), 10_000, async {
-            finish_second_rx.await.is_ok()
-        }).await;
-        let first_progress = Notify::new();
-        let second_progress = Notify::new();
-        let first_finished = Notify::new();
-        let cancelled = AtomicBool::new(false);
-        let is_cancelled = || cancelled.load(Ordering::Relaxed);
-        let dir = tempfile::tempdir().unwrap();
-        let dest = dir.path().join("model.onnx");
-
-        let first_request = async {
-            let result = download_to_with(&dest, &first_url, Some(&is_cancelled), |_, _| {
-                first_progress.notify_one();
-            }).await;
-            first_finished.notify_one();
-            result
-        };
-        let second_request = async {
-            first_progress.notified().await;
-            download_to_with(&dest, &second_url, None, |_, _| second_progress.notify_one()).await
-        };
-        let finish = async {
-            // Both requests have written a partial body and neither may publish yet.
-            second_progress.notified().await;
-            assert!(!dest.exists(), "an unfinished download reached the cache");
-            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
-            if matches!(first, FirstDownload::Cancelled) {
-                cancelled.store(true, Ordering::Relaxed);
-                first_finished.notified().await;
-                drop(finish_first);
-            } else {
-                finish_first.send(()).unwrap();
-                first_finished.notified().await;
-            }
-
-            if first_error.is_some() {
-                assert!(!dest.exists(), "a failed download reached the cache");
-                assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
-            } else {
-                assert!(fs::read(&dest).unwrap() == first_body, "first download did not publish");
-            }
-            finish_second.send(()).unwrap();
-        };
-
-        let (first_result, second_result, ()) = tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            async { tokio::join!(first_request, second_request, finish) },
-        ).await.unwrap();
-        let expected = if let Some(message) = first_error {
-            let err = first_result.unwrap_err();
-            assert!(format!("{err:#}").contains(message), "{err:#}");
-            second_body
-        } else {
-            first_result.unwrap();
-            first_body
-        };
-        second_result.unwrap();
-        assert!(fs::read(&dest).unwrap() == expected, "wrong download was published");
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
-    }
-
-    #[tokio::test]
-    async fn concurrent_flat_downloads_preserve_first_published_body() {
-        check_concurrent_flat_downloads(FirstDownload::Valid).await;
-    }
-
-    #[tokio::test]
-    async fn concurrent_flat_download_survives_cancelled_peer() {
-        check_concurrent_flat_downloads(FirstDownload::Cancelled).await;
-    }
-
-    #[tokio::test]
-    async fn concurrent_flat_download_survives_short_peer() {
-        check_concurrent_flat_downloads(FirstDownload::Short).await;
-    }
-
-    #[test]
-    fn pinned_files_use_revision_aware_downloader_even_without_renaming() {
-        let mut entry = manifest::get("orukeet").unwrap().clone();
-        let Source::Hf { files, .. } = &mut entry.source else { panic!("expected HF") };
-        *files = vec![serde_json::from_str(r#"{"path":"config.json","revision":"abc123"}"#).unwrap()];
-        assert!(ModelManager::flat_layout(&entry).is_some());
-    }
-
-    #[test]
-    fn pin_and_file_changes_invalidate_cache_without_changing_legacy_paths() {
-        let original = manifest::get("orukeet").unwrap();
-        let key = ModelManager::flat_layout(original).unwrap();
-        assert_eq!(key, ModelManager::flat_layout(&original.clone()).unwrap());
-        for field in ["revision", "path", "dest", "repo"] {
-            let mut changed = original.clone();
-            let Source::Hf { files, .. } = &mut changed.source else { panic!("expected HF") };
-            let FileSpec::Detailed(file) = &mut files[0] else { panic!("expected detailed file") };
-            match field {
-                "revision" => file.revision = Some("different-pin".into()),
-                "path" => file.path = "new/config.json".into(),
-                "dest" => file.dest = Some("other.json".into()),
-                "repo" => file.repo = Some("other/model".into()),
-                _ => unreachable!(),
-            }
-            assert_ne!(key, ModelManager::flat_layout(&changed).unwrap(), "{field}");
-        }
-        assert!(ModelManager::flat_layout(manifest::get("parakeet").unwrap()).is_none());
-        assert_eq!(
-            ModelManager::flat_layout(manifest::get("moonshine-tiny").unwrap()),
-            Some(("moonshine", "tiny".into(), "tiny".into()))
-        );
-    }
-
-    /// A superseded pin dir (`<base>-<sha256>`) must be deleted alongside the
-    /// current key — otherwise a manifest revision bump orphans hundreds of MB
-    /// that the UI can neither list nor delete.
-    #[test]
-    fn delete_flat_dir_removes_superseded_pin_dirs() {
-        let cache_dir = std::env::temp_dir().join(format!(
-            "autosubs-test-flat-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let manager = ModelManager::new(cache_dir.clone());
-
-        let entry = manifest::get("orukeet").unwrap();
-        let (subdir, base, key) = ModelManager::flat_layout(entry).unwrap();
-        let stale = cache_dir
-            .join(subdir)
-            .join(format!("{base}-{}", "0".repeat(64)));
-        let current = cache_dir.join(subdir).join(&key);
-        // A sibling whose name shares the base prefix but isn't a hash must survive.
-        let unrelated = cache_dir.join(subdir).join(format!("{base}-v2"));
-        for dir in [&stale, &current, &unrelated] {
-            fs::create_dir_all(dir).unwrap();
-        }
-
-        assert!(manager.delete_cached_model("orukeet"));
-        assert!(!stale.exists() && !current.exists());
-        assert!(unrelated.exists());
-        let _ = fs::remove_dir_all(&cache_dir);
-    }
-
-    /// Cross-process safety: `ensure` must NOT remove superseded pin dirs.
-    /// Another process sharing the cache (e.g. an older app version or the CLI)
-    /// may still be loading from them, so only explicit deletion may sweep.
-    #[tokio::test]
-    async fn ensure_hf_flat_preserves_superseded_pin_dirs() {
-        let cache_dir = std::env::temp_dir().join(format!(
-            "autosubs-test-flat-ensure-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let manager = ModelManager::new(cache_dir.clone());
-
-        let entry = manifest::get("orukeet").unwrap();
-        let (subdir, base, key) = ModelManager::flat_layout(entry).unwrap();
-        let model_dir = cache_dir.join(subdir).join(&key);
-        fs::create_dir_all(&model_dir).unwrap();
-        let Source::Hf { files, .. } = &entry.source else { panic!("expected HF") };
-        for f in files {
-            let ext = Path::new(f.dest())
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("");
-            let size = if ext == "json" || ext == "txt" { 4 } else { 200_000 };
-            fs::write(model_dir.join(f.dest()), vec![0u8; size]).unwrap();
-        }
-        let stale = cache_dir
-            .join(subdir)
-            .join(format!("{base}-{}", "1".repeat(64)));
-        fs::create_dir_all(&stale).unwrap();
-
-        manager.ensure_model(entry, None, None).await.unwrap();
-        assert!(stale.exists());
-        let _ = fs::remove_dir_all(&cache_dir);
-    }
-
-    /// Regression test for the "stuck at 0% forever" bug: a download attempt for a file
-    /// that doesn't exist must return an error promptly, not hang indefinitely.
-    ///
-    /// Ignored by default because it makes a real HTTP request to huggingface.co, making
-    /// it sensitive to network availability in CI. Run explicitly with
-    /// `cargo test -- --ignored`.
-    #[tokio::test]
-    #[ignore]
-    async fn download_watchdog_fails_fast_for_missing_file() {
-        let cache_dir = std::env::temp_dir().join(format!(
-            "autosubs-test-cache-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let manager = ModelManager::new(cache_dir.clone());
-        let api = ApiBuilder::from_env()
-            .with_cache_dir(manager.model_cache_dir().unwrap())
-            .build()
-            .expect("failed to build hf-hub API");
-        let cancel_token = Arc::new(CancellationToken::new());
-
-        let start = Instant::now();
-        let result = manager
-            .download_with_stall_watchdog(
-                &api,
-                WHISPER_REPO_ID,
-                "this-file-does-not-exist.bin",
-                None,
-                None,
-                0.0,
-                100.0,
-                "test",
-                &cancel_token,
-            )
-            .await;
-
-        let _ = fs::remove_dir_all(&cache_dir);
-
-        assert!(result.is_err(), "expected an error for a nonexistent file");
-        // Bound against the watchdog's own stall timeout (rather than an arbitrary
-        // shorter value) so a slow-but-reachable HF response can't cause a false failure.
-        assert!(
-            start.elapsed() < std::time::Duration::from_secs(STALL_TIMEOUT_SECS),
-            "download watchdog should fail fast instead of hanging"
-        );
-    }
-}
+mod tests;

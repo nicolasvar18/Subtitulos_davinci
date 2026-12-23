@@ -3,7 +3,9 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import { toast } from "@ui-sdk/react/toast";
 import i18n from '@/i18n';
 import { Model } from '@/types';
-import { models, withImportedModels } from '@/lib/models';
+import { modelNameById, models, withImportedModels } from '@/lib/models';
+import { isCancellation } from '@/lib/error-codes';
+import { explainError } from '@/lib/explain-error';
 import { useSettingsStore } from '@/stores/settings-store';
 
 interface ModelsContextType {
@@ -14,6 +16,8 @@ interface ModelsContextType {
   checkDownloadedModels: () => Promise<void>;
   handleDeleteModel: (modelValue: string) => Promise<void>;
   handleDownloadModel: (modelValue: string) => Promise<void>;
+  /** Stops the download. What arrived is kept, and downloading again goes on from there. */
+  cancelModelDownload: () => Promise<void>;
   downloadingModel: string | null;
   downloadProgress: number;
 }
@@ -66,16 +70,21 @@ export function ModelsProvider({ children }: { children: React.ReactNode }) {
   // Function to delete a model
   const handleDeleteModel = async (modelValue: string) => {
     try {
-      // Call the backend to delete the model files
-      await invoke('delete_model', { model: modelValue });
-
-      // Update the models state
-      await checkDownloadedModels();
-
-      console.log(`Successfully deleted model: ${modelValue}`);
+      const report = await invoke<{ deleted?: string[]; kept?: string[] } | null>('delete_model', { model: modelValue });
+      // The automatic model leaves the parts the user also has on their own.
+      if (report?.kept?.length) {
+        toast.info(i18n.t('models.manage.partsKept.title'), {
+          description: i18n.t('models.manage.partsKept.message', {
+            models: report.kept.map((id) => modelNameById(id, i18n.t)).join(', '),
+          }),
+        });
+      }
     } catch (error) {
       console.error(`Failed to delete model ${modelValue}:`, error);
-      // You could add a toast notification here to inform the user of the error
+      const { title, message } = explainError(error, i18n.t, i18n.t('models.manage.deleteFailed'));
+      toast.error(title, { description: message });
+    } finally {
+      await checkDownloadedModels();
     }
   };
 
@@ -90,11 +99,26 @@ export function ModelsProvider({ children }: { children: React.ReactNode }) {
       await invoke('download_model', { model: modelValue, progress });
       await checkDownloadedModels();
     } catch (error) {
+      if (isCancellation(error)) return;
       console.error(`Failed to download model ${modelValue}:`, error);
-      toast.error(i18n.t('models.manage.downloadFailed'));
+      const { title, message } = explainError(error, i18n.t, i18n.t('models.manage.downloadFailed'));
+      toast.error(title, {
+        description: message,
+        duration: Infinity,
+        action: { label: i18n.t('common.tryAgain'), onAction: () => void handleDownloadModel(modelValue) },
+      });
     } finally {
       downloading.current = false;
       setDownloadingModel(null);
+    }
+  };
+
+  const cancelModelDownload = async () => {
+    if (!downloading.current) return;
+    try {
+      await invoke('cancel_transcription');
+    } catch (error) {
+      console.error('Failed to cancel the download:', error);
     }
   };
 
@@ -106,6 +130,7 @@ export function ModelsProvider({ children }: { children: React.ReactNode }) {
       checkDownloadedModels,
       handleDeleteModel,
       handleDownloadModel,
+      cancelModelDownload,
       downloadingModel,
       downloadProgress,
     }}>

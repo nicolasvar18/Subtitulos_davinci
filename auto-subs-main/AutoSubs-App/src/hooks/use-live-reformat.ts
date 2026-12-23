@@ -6,7 +6,7 @@ import {
   useSubtitleDocument,
   type SubtitleDocumentSnapshot,
 } from "@/contexts/SubtitleDocumentContext";
-import { describeError } from "@/lib/transcription";
+import { explainError } from "@/lib/explain-error";
 import {
   formatSettingsEqual,
   pickFormatSettings,
@@ -154,8 +154,7 @@ export function useLiveReformat() {
         console.error("Failed to reformat subtitles:", error);
         appliedRef.current = previous;
         if (claimed && !pointTaken) undoTakenRef.current = false;
-        const { title, message, detail } = describeError(error, t("errorDialog.reformatFailed"));
-        showError({ title, message, detail });
+        showError(explainError(error, t, t("errorDialog.reformatFailed")));
       }
     };
 
@@ -182,8 +181,7 @@ export function useLiveReformat() {
       await actionsRef.current.restoreDocumentSnapshot(point.snapshot);
     } catch (error) {
       console.error("Failed to undo reformat:", error);
-      const { title, message, detail } = describeError(error, t("errorDialog.reformatFailed"));
-      showError({ title, message, detail });
+      showError(explainError(error, t, t("errorDialog.reformatFailed")));
     }
   }, [showError, t]);
 

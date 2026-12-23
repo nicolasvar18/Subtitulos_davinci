@@ -2,9 +2,8 @@ import * as React from "react";
 import { Filter, FilterX } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Divider, IconButton, Label, Readout, Slab } from "@/components/kit";
-import { useActiveEditor } from "@/components/shared/editor-picker";
 import { useSubtitleDocument } from "@/contexts/SubtitleDocumentContext";
-import { useTranscriptionRun } from "@/contexts/TranscriptionRunContext";
+import { useSpeakerTracks } from "@/hooks/use-speaker-tracks";
 import { speakerIdBase, speakerIndexOf } from "@/lib/speaker-label";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import type { Speaker } from "@/types";
@@ -42,15 +41,11 @@ function StyledLine({ speaker, text }: { speaker: Speaker; text: string }) {
 export function SpeakersSection() {
   const { t } = useTranslation();
   const { speakers, subtitles, updateSpeakers } = useSubtitleDocument();
-  const { timelineInfo } = useTranscriptionRun();
-  const { active: activeEditor } = useActiveEditor();
+  const offerTrack = useSpeakerTracks();
   const speakerFilter = useWorkspaceStore((s) => s.speakerFilter);
   const setSpeakerFilter = useWorkspaceStore((s) => s.setSpeakerFilter);
   const selectedSpeakerIndex = useWorkspaceStore((s) => s.selectedSpeakerIndex);
   const selectSpeaker = useWorkspaceStore((s) => s.selectSpeaker);
-
-  // A speaker's track only matters when there is a timeline to send to.
-  const tracks = activeEditor?.connected ? timelineInfo?.outputTracks : undefined;
 
   const { counts, firstLines } = React.useMemo(() => {
     const base = speakerIdBase(subtitles);
@@ -105,7 +100,7 @@ export function SpeakersSection() {
         </div>
         <Divider />
         <div className="p-4">
-          <SpeakerEditor speaker={speaker} onChange={handleChange} tracks={tracks} />
+          <SpeakerEditor speaker={speaker} onChange={handleChange} offerTrack={offerTrack} />
         </div>
       </Slab>
 

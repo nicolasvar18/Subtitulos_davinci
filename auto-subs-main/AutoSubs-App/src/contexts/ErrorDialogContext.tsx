@@ -2,9 +2,9 @@ import * as React from "react"
 import { ErrorReportDialog } from "@/components/dialogs/error-report-dialog"
 
 export interface ErrorPayload {
-  /** Short, human-friendly title (e.g. "Transcription failed"). */
+  /** What happened, in a few words (e.g. "Transcription failed"). */
   title: string
-  /** One-line summary shown as the dialog description. */
+  /** What to do about it, or the error's own sentence when nobody knows. */
   message: string
   /**
    * Optional longer detail (e.g. the raw error from Resolve or the
@@ -12,6 +12,8 @@ export interface ErrorPayload {
    * the dialog stays compact.
    */
   detail?: string
+  /** The failure's code when it is a known one (see `lib/error-codes.ts`). */
+  code?: string | null
   /**
    * Set to `false` for problems the user fixes themselves (e.g. an invalid
    * setting caught before any work starts). The dialog then offers only
@@ -33,7 +35,7 @@ const ErrorDialogContext = React.createContext<ErrorDialogContextValue | null>(
  * App-wide provider that mounts a single `<ErrorReportDialog>` and exposes
  * a `showError` imperative API. Use `useErrorDialog()` in any child to surface
  * user-visible failures (transcription, timeline ops, preview, etc.) with a
- * consistent "copy log path / open log folder / report on GitHub" UX.
+ * consistent "what happened / what to do / copy diagnostic" dialog.
  */
 export function ErrorDialogProvider({
   children,
@@ -64,6 +66,7 @@ export function ErrorDialogProvider({
         title={payload?.title ?? ""}
         message={payload?.message ?? ""}
         detail={payload?.detail}
+        code={payload?.code}
         reportable={payload?.reportable ?? true}
       />
     </ErrorDialogContext.Provider>

@@ -1,97 +1,129 @@
 # AutoSubs Command Line Interface
 
-AutoSubs can run from the terminal without opening a window, so AI agents and terminal-heavy users can transcribe files directly. Given a file argument the app runs headlessly, prints the result, and exits with a status code (`0` success, `1` on a runtime error, `2` on a usage error). With **no** arguments it launches the normal desktop interface.
+AutoSubs can run from the terminal without opening a window, so scripts, AI agents and
+people who live in the terminal can transcribe files directly. With a file it prints the
+result and exits: `0` success, `1` something failed, `2` the command was not understood.
+With **no** arguments it opens the app.
 
-## Basic Usage
+## Basic usage
 
 ```bash
-# Readable transcript to the console (default format)
-autosubs interview.mp4 --model small
+# Readable transcript in the terminal. The language is detected.
+autosubs interview.mp4
 
-# Speaker diarization (adds "Speaker N:" labels)
-autosubs interview.mp4 --diarize --max-speakers 2 --lang en
+# The first time: download the models that are missing (about 810 MB)
+autosubs interview.mp4 --download
 
-# Pick a format explicitly…
-autosubs interview.mp4 -f srt
-autosubs interview.mp4 -f json
+# Subtitles. The extension says the format.
+autosubs interview.mp4 -o interview.srt
+autosubs interview.mp4 -o interview.vtt --style vertical --frame-rate 29.97
 
-# …or let the output file extension decide
-autosubs interview.mp4 -o subs.srt
-autosubs interview.mp4 -o transcript.json
+# Everything that is known about each word and subtitle
+autosubs interview.mp4 -o interview.json
 
-# Full option list / version
+# Who says what
+autosubs interview.mp4 --diarize --max-speakers 2
+
 autosubs --help
 autosubs --version
 ```
 
-## Model Selection
+## Language
 
-`--model` accepts any AutoSubs model — Whisper sizes (`tiny`…`large-v3`), `parakeet`, or a `moonshine-*` variant. Run `autosubs --list-models` for the full list.
+- `--lang es`: the language is known. Without it, it is detected from the sound.
+- `--multi-language`: the speakers change language. It is decided for each stretch.
+- `--languages es,en`: only choose from these when detecting.
 
-Select GigaAM v4 CTC with `--model gigaam-v4-ctc --lang ru` for Russian or `--lang en` for English.
+The last two are for the `auto` model.
 
-## Additional Options
+## Models
 
-**Subtitle formatting:**
-- `--density` - Text density: `less`, `standard`, `more`, `single`, or `custom`
-- `--max-lines` - Maximum lines per subtitle
-- `--max-chars-per-line` - Custom max characters per line (use with `--density custom`)
-- `--max-words-per-line` - Max words per line (custom density; overrides characters)
-- `--text-case` - Text case: `none`, `lowercase`, `uppercase`, or `titlecase`
-- `--remove-punctuation` - Strip punctuation from transcript
+`--model` takes any model of the app; `autosubs --list-models` prints them. The default is
+`auto`, which transcribes with Parakeet TDT 0.6B v3 in its 25 languages and with Whisper
+base in the rest.
 
-**Speaker diarization:**
-- `--diarize` - Label each segment with its speaker
-- `--max-speakers` - Never label more than this many speakers
-- `--diarize-model` - `sortformer` (default; more accurate, up to 8 speakers) or `pyannote` (smaller download, less memory). More than 8 `--max-speakers` always uses `pyannote`
+**Nothing is downloaded on its own.** If a model is missing the command stops and says so;
+`--download` downloads it. A computer without internet can copy the models from a folder,
+whatever it is called or however its files are arranged: they are recognised by their
+content.
 
-**Translation:**
-- `--translate` - Translate transcript to English
-- `--target-language` - Target language code for translation
+```bash
+autosubs --import-models /media/usb/models
+```
 
-**Performance:**
-- `--gpu` / `--no-gpu` - Force GPU on/off (default: auto-detect)
-- `--no-dtw` - Disable Whisper word refinement (DTW word timestamps; on by default)
-- `--no-vad` - Disable Speech Detection (VAD; on by default). Use if words are missed
+## Options
 
-**Advanced:**
-- `--prompt` - Custom prompt to guide transcription
+**Subtitles**
 
-## Output Formats
+| Option | What it does |
+|---|---|
+| `--style` | `standard` (default), `youtube`, `vertical`, `broadcast` or `film` |
+| `--frame-rate` | Frame rate of the video, such as `23.976` or `25`, to leave whole frames between subtitles |
+| `--density` | `less`, `standard`, `more`, `single` or `custom`. Used instead of `--style` |
+| `--max-lines` | Most lines in a subtitle |
+| `--max-chars-per-line`, `--max-words-per-line` | With `--density custom` |
+| `--text-case` | `none`, `lowercase`, `uppercase` or `titlecase` |
+| `--remove-punctuation` | Without punctuation |
+
+**Speakers**
+
+| Option | What it does |
+|---|---|
+| `--diarize` | Says who speaks |
+| `--max-speakers` | Never more than these |
+| `--diarize-model` | `sortformer` (default, up to 8 speakers) or `pyannote` (lighter, any number) |
+
+**Translation**
+
+| Option | What it does |
+|---|---|
+| `--translate` | Whisper into English, or Canary between its languages. `auto` doesn't translate |
+| `--target-language` | With Canary, the language to translate into |
+
+**Recognition**
+
+| Option | What it does |
+|---|---|
+| `--gpu` | Uses the graphics card. Without it, only the processor |
+| `--no-vad` | Doesn't look for the voices first. For other models than `auto`, if words are missed |
+| `--no-dtw` | Doesn't refine the word times of Whisper |
+| `--forced-alignment` | Refines word times with the optional MMS model, for noncommercial use only |
+| `--prompt` | A text that guides the transcription |
+
+## Formats
 
 | Format | Contents |
 |---|---|
-| `text` *(default)* | Readable transcript — `[HH:MM:SS] Speaker N: …`, one paragraph per speaker turn (no word-level timings) |
-| `srt` | SubRip subtitles (one short cue per segment) |
-| `vtt` | WebVTT subtitles (one short cue per segment) |
-| `json` | Full structured transcript including word-level timestamps |
+| `text` *(default)* | Readable transcript: `[HH:MM:SS] Speaker N: …`, a paragraph for each turn |
+| `srt`, `vtt` | Subtitles in UTF-8, from zero |
+| `json` | Subtitles, words with their times and confidence, languages found, and what is worth reviewing |
 
-If `--format` is omitted, the format is inferred from the `-o` file extension (`.srt`, `.vtt`, `.json`, `.txt`), otherwise it defaults to `text`.
+`--format` sets it; without it, the extension of `--output` does.
 
-## Output Behavior
+In the JSON, `segments` are the finished subtitles and `originalSegments` the text as it was
+recognised. The fields are described in
+[docs/local-subtitles-design.md](docs/local-subtitles-design.md#per-segment-metadata).
 
-**stdout** carries only the rendered output, so `autosubs file.mp4 -f srt > out.srt` is clean and pipe-safe. Progress and errors go to **stderr**: in an interactive terminal you get a live progress bar with the current stage (downloading model / transcribing / diarizing / translating); when stderr is piped or captured, it falls back to one line per stage. On failure a `{ "error": "..." }` object is printed to stderr and the exit code is non-zero. Models are downloaded automatically on first use to the [model cache](AutoSubs-App/README.md#model-cache-location).
+## What it prints
 
-> On Windows, release builds attach to the parent console at startup so output is visible. As with any Tauri CLI app, the shell prompt may return before output finishes printing.
+Only the result goes to **stdout**, so `autosubs file.mp4 -f srt > out.srt` works. Progress,
+the language found and warnings go to **stderr**: a bar in a terminal, one line for each stage
+otherwise. An error is one line of JSON there: `{ "error": "models_missing: …" }`.
 
-## Getting the `autosubs` command on your PATH
+On Windows the prompt may come back before the command has finished printing; `start /wait`
+or `-o` avoid it.
 
-The CLI is the same binary as the desktop app, so it needs to be reachable from your shell:
+## Having the `autosubs` command
 
-- **Linux** — already done. The `.deb`/`.rpm` installs `/usr/bin/autosubs`, which is on `PATH`. Just run `autosubs <file> ...`.
-- **macOS / Windows** — open **Settings → Command line** in the app and click **Install**. This symlinks the command into `/usr/local/bin` (macOS, prompts for your password) or adds the install folder to your user `PATH` (Windows). **Remove** reverses it. The button reports the current state on each platform.
+- **Linux**: the `.deb` and `.rpm` packages install it. With the AppImage, the file itself is
+  the command: `./AutoSubs-4.0.0-linux-x64.AppImage interview.mp4`. It needs a graphical
+  session; on a server, run it with `xvfb-run`.
+- **macOS and Windows**: **Settings > Command line > Install** in the app. On a Mac it makes a
+  link in `/usr/local/bin` and may ask for your password; on Windows it adds the app's folder
+  to your `PATH`. **Remove** undoes it.
 
-During development the headless binary is at `src-tauri/target/debug/autosubs` (run `cargo build` in `src-tauri` first); symlink it yourself with `ln -s "$(pwd)/src-tauri/target/debug/autosubs" /usr/local/bin/autosubs`.
+## Related documentation
 
-## Exit Codes
-
-- `0` - Success
-- `1` - Runtime error
-- `2` - Usage error (invalid arguments)
-
-## Related Documentation
-
-- [Main README](README.md) - Installation and general usage
-- [Contributing Guide](CONTRIBUTING.md) - Development setup
-- [AutoSubs-App README](AutoSubs-App/README.md) - Technical architecture
-- [Resolve Integration](Resolve-Integration/README.md) - DaVinci Resolve integration details
+- [README](README.md): installation and use
+- [Contributing](CONTRIBUTING.md): how to build it
+- [AutoSubs-App README](AutoSubs-App/README.md): how it is made

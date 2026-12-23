@@ -1,0 +1,93 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: auto-subs-main/AutoSubs-App
+
+jobs:
+  web:
+    name: Interface and Resolve script
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            auto-subs-main/AutoSubs-App/package-lock.json
+            auto-subs-main/Adobe-Extension/package-lock.json
+      - run: npm ci
+      - name: Types and build
+        run: npm run build:web
+      - run: npm test
+      - name: Adobe extension
+        run: npm ci --prefix ../Adobe-Extension && npm run build:adobe-extension
+      - name: Resolve script
+        run: |
+          sudo apt-get install -y --no-install-recommends luajit
+          find src-tauri/resources ../Resolve-Integration -name '*.lua' -print0 |
+            xargs -0 -n1 -I{} luajit -bl {} /dev/null
+          npm run test:lua
+
+  rust:
+    name: Engine and app (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux on the system its packages are built on. In a private repository a
+        # minute of macOS counts as ten, so pull requests leave it for main there.
+        include: >-
+          ${{ fromJSON(github.event.repository.private && github.event_name == 'pull_request' && '[
+            { "system": "Linux", "runner": "ubuntu-22.04", "preset": "linux" },
+            { "system": "Windows", "runner": "windows-2022", "preset": "windows" }
+          ]' || '[
+            { "system": "Linux", "runner": "ubuntu-22.04", "preset": "linux" },
+            { "system": "Windows", "runner": "windows-2022", "preset": "windows" },
+            { "system": "macOS", "runner": "macos-15", "preset": "mac-aarch" }
+          ]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      GGML_NATIVE: 'OFF'
+      CARGO_INCREMENTAL: '0'
+      # Without it the cache is a third of the size.
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/build-tools
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ${{ env.CARGO_TARGET_DIR || 'auto-subs-main/AutoSubs-App/src-tauri/target' }}
+          key: tests-${{ matrix.runner }}-${{ hashFiles('auto-subs-main/AutoSubs-App/src-tauri/Cargo.lock', 'auto-subs-main/AutoSubs-App/src-tauri/vendor/**') }}
+          restore-keys: tests-${{ matrix.runner }}-
+      - name: Tests
+        run: |
+          # The app embeds the built interface; its tests don't need a real one.
+          mkdir -p dist && touch dist/index.html
+          # The libraries that the installed app has next to it.
+          if [ "$RUNNER_OS" != macOS ]; then node scripts/runtime-libraries.mjs; fi
+          case $RUNNER_OS in
+            Linux) export ORT_DYLIB_PATH="$PWD/src-tauri/runtime/libonnxruntime.so" ;;
+            Windows) export PATH="$PWD/src-tauri/runtime:$PATH" ;;
+          esac
+          cd src-tauri
+          cargo test --locked --workspace --no-default-features --features ${{ matrix.preset }}

@@ -1,3 +1,5 @@
+use crate::auto::{Forced, LanguageMode, Span};
+use crate::vad::VadSettings;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -21,7 +23,6 @@ pub enum ProgressType {
 #[serde(rename_all = "lowercase")]
 pub enum SegmentStage {
     Transcribe,
-    Translate,
     Align,
 }
 
@@ -103,24 +104,30 @@ pub struct TranscribeOptions {
     pub model: String,
     pub lang: Option<String>,
 
-    // If true, prefer the model's built-in translation when it supports the
-    // (source, target) pair. Whisper can natively translate to English only;
-    // Canary can natively translate between any of its supported languages.
-    // If the model can't do native translation for the requested pair, falls
-    // back to Google Translate post-pass (when `translate_target` is set).
-    pub use_native_translation: Option<bool>,
-
-    // Target language for translation. Always set when translation is enabled
-    // (including "en"). The engine layer decides whether to fulfill this
-    // natively or via Google Translate post-pass.
+    /// Language to translate into. Only the model itself can translate, because
+    /// nothing leaves this computer: Whisper into English, Canary between any two
+    /// of its languages. Otherwise the text stays as spoken and the output says so.
     pub translate_target: Option<String>,
 
     pub enable_vad: Option<bool>, // Enable Voice Activity Detection to isolate speech segments
+    /// How speech is told apart from silence. `None` keeps each model's own values.
+    pub vad: Option<VadSettings>,
     pub enable_diarize: Option<bool>, // Labels segments with speaker_id
     pub enable_forced_alignment: Option<bool>,
     pub max_speakers: Option<usize>, // Max number of speakers to detect (otherwise auto detection may create too many speakers)
     pub diarize_backend: Option<DiarizeBackend>, // None = default (Sortformer); see DiarizeBackend::resolve
     pub advanced: Option<AdvancedTranscribe>, // Optional knobs
+
+    // The rest is for the automatic model only.
+    /// Whether the audio has one language or may change between several.
+    pub language_mode: LanguageMode,
+    /// Languages to choose from. Empty means all of them.
+    pub allowed_languages: Vec<String>,
+    /// An engine picked by hand instead of by language.
+    pub forced_engine: Option<Forced>,
+    /// The only part of the audio to transcribe, in seconds from its start. The
+    /// audio around it is still heard.
+    pub range: Option<Span>,
 }
 
 impl Default for TranscribeOptions {
@@ -129,14 +136,18 @@ impl Default for TranscribeOptions {
             offset: Some(0.0),
             model: "base".to_string(), // Default to base model
             lang: Some("auto".to_string()),
-            use_native_translation: Some(false),
             translate_target: None,
             enable_vad: Some(true),
+            vad: None,
             enable_diarize: None,
             enable_forced_alignment: Some(false),
             max_speakers: None,
             diarize_backend: None,
             advanced: None,
+            language_mode: LanguageMode::default(),
+            allowed_languages: Vec::new(),
+            forced_engine: None,
+            range: None,
         }
     }
 }

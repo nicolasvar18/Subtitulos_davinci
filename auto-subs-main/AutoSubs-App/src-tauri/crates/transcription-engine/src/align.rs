@@ -104,8 +104,10 @@ impl Aligner {
         let n_threads = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(1);
-        let session = create_session_with_threads(&model_path, n_threads)
-            .map_err(|error| eyre!("failed to load {}: {error}", model_path.display()))?;
+        let session = crate::engines::onnx::load_on_device(Some(false), || {
+            create_session_with_threads(&model_path, n_threads)
+                .map_err(|error| eyre!("failed to load {}: {error}", model_path.display()))
+        })?;
         validate_session(&session, vocabulary.len())?;
 
         Ok(Self {
@@ -1010,7 +1012,7 @@ fn validate_session(session: &Session, classes: usize) -> Result<()> {
         .context("ONNX model does not have input_values input")?;
     match input.dtype() {
         ValueType::Tensor { shape, .. } if shape.len() == 2 => {}
-        other => bail!("input_values must be a rank-2 tensor, got {other:?}"),
+        other => { bail!("input_values must be a rank-2 tensor, got {other:?}"); }
     }
     let output = session
         .outputs()
@@ -1026,7 +1028,7 @@ fn validate_session(session: &Session, classes: usize) -> Result<()> {
                 );
             }
         }
-        other => bail!("logits must be a rank-3 tensor, got {other:?}"),
+        other => { bail!("logits must be a rank-3 tensor, got {other:?}"); }
     }
     Ok(())
 }

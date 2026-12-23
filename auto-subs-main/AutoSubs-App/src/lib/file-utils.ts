@@ -19,7 +19,8 @@ import {
   remove,
 } from "@tauri-apps/plugin-fs";
 import { platform } from "@tauri-apps/plugin-os";
-import { Subtitle, Speaker } from "@/types";
+import { DetectedLanguage, ReviewSpan, Subtitle, Speaker, TranscriptionRunInfo } from "@/types";
+import { wordLines } from "@/lib/word-lines";
 
 export { generateTranscriptTxt } from "./transcript-txt.ts";
 
@@ -54,6 +55,14 @@ export interface StoredSubtitleDocument {
   mediaEnd?: number;
   /** Why translation was skipped; the segments are then in the source language. */
   translationError?: string;
+  /** Languages heard, most speech first. Only the automatic model reports them. */
+  detectedLanguages?: DetectedLanguage[];
+  /** Speech without text, for the user to write or transcribe again. */
+  reviewSpans?: ReviewSpan[];
+  /** Codes of what the run had to do differently, like "parakeet_unavailable". */
+  warnings?: string[];
+  /** What the run used, to play a caption and to transcribe a section again. */
+  run?: TranscriptionRunInfo;
   speakers: Speaker[];
   originalSegments: Subtitle[];
   /** Unformatted source with user corrections, created on the first edited reformat. */
@@ -98,6 +107,7 @@ export interface SaveSubtitleDocumentOptions {
   // during transcription / reformat; only which settings it used is recorded.
   metadata?: Partial<TranscriptMetadata>;
   formatSettings?: FormatSettings;
+  run?: TranscriptionRunInfo;
 }
 
 function stripExtension(fileName: string): string {
@@ -702,20 +712,9 @@ export async function saveSubtitleDocument(
           : interpolateWordsFromText(segment.text, segment.start, segment.end);
 
       const textStr: string = segment.text ?? "";
-      const lines = textStr.split("\n");
-      if (words && words.length > 0 && lines.length > 1) {
-        let wordIdx = 0;
-        for (let lineNum = 0; lineNum < lines.length; lineNum++) {
-          const lineWords = lines[lineNum].trim().split(/\s+/).filter(Boolean);
-          for (let i = 0; i < lineWords.length && wordIdx < words.length; i++) {
-            words[wordIdx] = { ...words[wordIdx], line_number: lineNum };
-            wordIdx++;
-          }
-        }
-        while (wordIdx < words.length) {
-          words[wordIdx] = { ...words[wordIdx], line_number: lines.length - 1 };
-          wordIdx++;
-        }
+      if (words && words.length > 0 && textStr.includes("\n")) {
+        const lines = wordLines(textStr, words.map((word: { word: string }) => word.word));
+        words = words.map((word: object, wordIdx: number) => ({ ...word, line_number: lines[wordIdx] }));
       }
 
       return {
@@ -727,6 +726,7 @@ export async function saveSubtitleDocument(
         text: (segment.text ?? "").trim(),
         speaker_id: segment.speaker_id || undefined,
         words,
+        ...(segment.asr ? { asr: segment.asr } : {}),
       };
     };
 
@@ -755,6 +755,10 @@ export async function saveSubtitleDocument(
       language: transcript.language,
       mediaEnd: transcript.mediaEnd,
       ...(transcript.translationError ? { translationError: transcript.translationError } : {}),
+      ...(transcript.detectedLanguages?.length ? { detectedLanguages: transcript.detectedLanguages } : {}),
+      ...(transcript.reviewSpans?.length ? { reviewSpans: transcript.reviewSpans } : {}),
+      ...(transcript.warnings?.length ? { warnings: transcript.warnings } : {}),
+      ...(options?.run ? { run: options.run } : {}),
       metadata,
       timelineId: metadata.timelineId,
       timelineName: metadata.timelineName,
@@ -797,21 +801,40 @@ export async function loadSubtitleDocumentSubtitles(
   return transcript.segments || [];
 }
 
+export interface SubtitleDocumentPatch {
+  subtitles?: Subtitle[];
+  speakers?: Speaker[];
+  /** `null` removes them: the transcript has no manual corrections. */
+  editedSegments?: Subtitle[] | null;
+  formatSettings?: FormatSettings;
+  detectedLanguages?: DetectedLanguage[];
+  reviewSpans?: ReviewSpan[];
+  warnings?: string[];
+}
+
+// Each update reads the whole file, changes a part and writes it back, so two
+// at once would lose one of the changes.
+let updateQueue: Promise<unknown> = Promise.resolve();
+
 // Update the transcript file for the specified timeline with new speakers or subtitles
-export async function updateSubtitleDocument(
-  filename: string,
-  opts: {
-    subtitles?: Subtitle[];
-    speakers?: Speaker[];
-    /** `null` removes them: the transcript has no manual corrections. */
-    editedSegments?: Subtitle[] | null;
-    formatSettings?: FormatSettings;
-  },
-) {
-  const { speakers, subtitles, editedSegments, formatSettings } = opts;
+export function updateSubtitleDocument(filename: string, patch: SubtitleDocumentPatch): Promise<void> {
+  const update = updateQueue.then(() => applySubtitleDocumentPatch(filename, patch));
+  updateQueue = update.catch(() => {});
+  return update;
+}
+
+/** Replace a file in one step, so a crash halfway never leaves half a transcript. */
+async function replaceTextFile(filePath: string, contents: string): Promise<void> {
+  const partial = `${filePath}.partial`;
+  await writeTextFile(partial, contents);
+  await rename(partial, filePath);
+}
+
+async function applySubtitleDocumentPatch(filename: string, patch: SubtitleDocumentPatch): Promise<void> {
+  const { speakers, subtitles, editedSegments, formatSettings, detectedLanguages, reviewSpans, warnings } = patch;
 
   // if nothing to change, do nothing
-  if (!speakers && !subtitles && editedSegments === undefined && !formatSettings) return;
+  if (Object.values(patch).every((value) => value === undefined)) return;
 
   // read current file
   let transcript = await readSubtitleDocument(filename);
@@ -834,6 +857,15 @@ export async function updateSubtitleDocument(
   if (formatSettings) {
     transcript.formatSettings = formatSettings;
   }
+  if (detectedLanguages) {
+    transcript.detectedLanguages = detectedLanguages;
+  }
+  if (reviewSpans) {
+    transcript.reviewSpans = reviewSpans;
+  }
+  if (warnings) {
+    transcript.warnings = warnings;
+  }
 
   transcript.metadata = metadata;
   transcript.transcriptId = metadata.transcriptId;
@@ -847,7 +879,7 @@ export async function updateSubtitleDocument(
 
   // write to file
   const filePath = await getSubtitleDocumentPath(filename);
-  await writeTextFile(filePath, JSON.stringify(transcript, null, 2));
+  await replaceTextFile(filePath, JSON.stringify(transcript, null, 2));
   await upsertSubtitleDocumentIndexItem(filename, metadata);
 }
 

@@ -1,18 +1,23 @@
 use crate::audio_preprocess as audio;
 use crate::models::get_cache_dir;
-use crate::transcript_types::{ColorModifier, Sample, Segment, Speaker, Transcript, WordTimestamp};
-use dirs;
+use crate::session_audio;
+use crate::transcript_types::{
+    ColorModifier, Sample, SectionTranscript, Segment, Speaker, Transcript, WordTimestamp,
+};
 use eyre::Result;
 use serde::{Deserialize, Serialize};
-use serde_json;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use tauri::{AppHandle, Emitter, Manager, Runtime, command};
-use transcription_engine::formatting::process_segments_until;
+use tauri::{AppHandle, Emitter, Runtime, command};
+use transcription_engine::auto::{Forced, LanguageMode, Span};
+use transcription_engine::manifest::DEFAULT_MODEL_ID;
+use transcription_engine::model_manager::ModelError;
+use transcription_engine::vad::VadSettings;
 use transcription_engine::{
-    Callbacks, CensorStyle, ContentFormatting, CueTiming, DiarizeBackend, FormatStyle, StyleScript, Engine, EngineConfig, LabeledProgressFn, PostProcessConfig, ProgressType, SegmentStage,
-    Segment as WDSegment, TextCase, TextDensity, TranscribeOptions, TranscribeOutput,
+    Callbacks, CaptionOptions, CensorStyle, CueTiming, DiarizeBackend, Engine, EngineConfig, FormatStyle, FrameRate,
+    LabeledProgressFn, ModelManager, PostProcessConfig, ProgressType, Segment as WDSegment, SegmentStage, StyleScript,
+    TextCase, TextDensity, TranscribeOptions, TranscribeOutput, format_captions,
 };
 
 // Frontend-compatible progress data type
@@ -90,10 +95,22 @@ fn flush_progress_queue<R: Runtime>(app: &AppHandle<R>, last_emitted: &mut Optio
     }
 }
 
-// Utility function for rounding to n decimal places
-fn round_to_places(val: f64, places: u32) -> f64 {
-    let factor = 10f64.powi(places as i32);
-    (val * factor).trunc() / factor
+fn is_cancelled() -> bool {
+    SHOULD_CANCEL.lock().is_ok_and(|cancelled| *cancelled)
+}
+
+/// How a failure reaches the interface: `code: sentence` for problems with the
+/// models, which it knows how to explain, and plain text for the rest.
+fn message_of(error: &eyre::Report) -> String {
+    match error.downcast_ref::<ModelError>() {
+        Some(error) => error.ipc_message(),
+        None => format!("Transcription failed: {error:#}"),
+    }
+}
+
+/// Times go to the interface in whole milliseconds.
+fn round_ms(seconds: f64) -> f64 {
+    (seconds * 1000.0).round() / 1000.0
 }
 
 /// Display timing limits, flattened into both option structs. Each missing
@@ -152,12 +169,25 @@ pub struct FrontendTranscribeOptions {
     /// A caption style, which replaces the line count, line limit and timing
     /// with its values for the text's script.
     pub caption_style: Option<FormatStyle>,
+    /// The timeline's rate, so the gap between subtitles is in whole frames.
+    pub frame_rate: Option<FrameRate>,
     // Content formatting (applied after structural line wrapping).
     pub text_case: Option<String>,
     pub remove_punctuation: Option<bool>,
     pub censored_words: Option<Vec<String>>,
     pub censor_style: Option<CensorStyle>,
     pub custom_prompt: Option<String>,
+    /// How speech is told apart from silence. Missing values keep the default.
+    pub vad: Option<VadSettings>,
+    // Only the automatic model reads these two.
+    pub language_mode: Option<LanguageMode>,
+    /// Languages to choose from. Empty means all of them.
+    #[serde(default)]
+    pub allowed_languages: Vec<String>,
+    /// Set by the command line only. The interface downloads models on their
+    /// own, after asking.
+    #[serde(skip)]
+    pub allow_download: bool,
     // Optional pre-resolved model paths (filled by ensure_models command).
     pub asr_model_path: Option<String>,
     pub vad_model_path: Option<String>,
@@ -174,6 +204,91 @@ fn parse_text_case(s: Option<&str>) -> TextCase {
         Some(ref v) if v == "uppercase" => TextCase::Uppercase,
         Some(ref v) if v == "titlecase" => TextCase::Titlecase,
         _ => TextCase::None,
+    }
+}
+
+fn text_density(name: &str) -> TextDensity {
+    match name.to_lowercase().as_str() {
+        "less" => TextDensity::Less,
+        "more" => TextDensity::More,
+        "single" => TextDensity::Single,
+        "custom" => TextDensity::Custom,
+        _ => TextDensity::Standard,
+    }
+}
+
+impl FrontendTranscribeOptions {
+    /// Aligned words are the spoken ones, which a translation no longer is.
+    fn forced_alignment(&self) -> bool {
+        self.enable_forced_alignment.unwrap_or(false) && !self.translate.unwrap_or(false)
+    }
+
+    fn captions(&self) -> Result<CaptionOptions, String> {
+        Ok(CaptionOptions {
+            style: self.caption_style,
+            max_lines: self.max_lines,
+            density: self.density,
+            max_chars_per_line: self.custom_max_chars_per_line,
+            max_words_per_line: self.custom_max_words_per_line,
+            timing: self.timing.to_engine()?,
+            frame_rate: self.frame_rate,
+            text_case: parse_text_case(self.text_case.as_deref()),
+            remove_punctuation: self.remove_punctuation.unwrap_or(false),
+            censored_words: self.censored_words.clone().unwrap_or_default(),
+            censor_style: self.censor_style.unwrap_or_default(),
+        })
+    }
+
+    fn engine_config(&self, cache_dir: PathBuf) -> EngineConfig {
+        EngineConfig {
+            cache_dir,
+            allow_download: self.allow_download,
+            enable_dtw: self.enable_dtw.or(Some(true)), // Word times from the model's own attention
+            enable_flash_attn: Some(true), // Engine handles DTW/flash attention mutual exclusion
+            // The processor by default. With the graphics card on, the engines go
+            // back to the processor by themselves when it can't be used.
+            use_gpu: Some(self.enable_gpu.unwrap_or(false)),
+            gpu_device: None,
+            vad_model_path: self.vad_model_path.clone(),
+            diarize_segment_model_path: self.diarize_segment_path.clone(),
+            diarize_embedding_model_path: self.diarize_embedding_path.clone(),
+            diarize_sortformer_model_path: self.diarize_sortformer_path.clone(),
+            aligner_model_dir: self.aligner_model_dir.clone(),
+            asr_model_path: self.asr_model_path.clone(),
+        }
+    }
+
+    fn engine_options(&self) -> TranscribeOptions {
+        let mut options = TranscribeOptions {
+            offset: self.offset,
+            model: self.model.clone(),
+            lang: self.lang.clone().or(Some("auto".into())),
+            translate_target: self
+                .translate
+                .unwrap_or(false)
+                .then(|| self.target_language.clone().unwrap_or_else(|| "en".to_string())),
+            // VAD stays on by default but can be disabled for audio it handles
+            // poorly (muffled, band-limited phone speech, heavy noise).
+            enable_vad: self.enable_vad.or(Some(true)),
+            vad: self.vad,
+            enable_diarize: self.enable_diarize,
+            enable_forced_alignment: Some(self.forced_alignment()),
+            // Guard against invalid values from the frontend. In the engine, max_speakers == 0
+            // effectively prevents creating any speakers and can lead to all segments being labeled "?".
+            max_speakers: self.max_speakers.filter(|&n| n > 0),
+            diarize_backend: self.diarize_backend.as_deref().and_then(DiarizeBackend::from_name),
+            language_mode: self.language_mode.unwrap_or_default(),
+            allowed_languages: self.allowed_languages.clone(),
+            ..Default::default()
+        };
+        if let Some(prompt) = self.custom_prompt.as_deref().map(str::trim).filter(|prompt| !prompt.is_empty()) {
+            let advanced = options.advanced.get_or_insert_with(Default::default);
+            // Whisper consumes the prompt verbatim as its initial prompt; the
+            // ONNX engines instead boost the comma/newline-separated phrases.
+            advanced.init_prompt = Some(prompt.to_string());
+            advanced.keywords = Some(transcription_engine::keyword_boost::parse_keywords(prompt));
+        }
+        options
     }
 }
 
@@ -198,6 +313,8 @@ struct TranscribeOptionsLogView<'a> {
     offset: Option<f64>,
     model: &'a str,
     lang: Option<&'a str>,
+    language_mode: Option<LanguageMode>,
+    allowed_languages: &'a [String],
     translate: Option<bool>,
     target_language: Option<&'a str>,
     enable_dtw: Option<bool>,
@@ -225,6 +342,8 @@ impl<'a> From<&'a FrontendTranscribeOptions> for TranscribeOptionsLogView<'a> {
             offset: o.offset,
             model: &o.model,
             lang: o.lang.as_deref(),
+            language_mode: o.language_mode,
+            allowed_languages: &o.allowed_languages,
             translate: o.translate,
             target_language: o.target_language.as_deref(),
             enable_dtw: o.enable_dtw,
@@ -258,6 +377,9 @@ pub struct EnsureModelsRequest {
     pub diarize_backend: Option<String>,
     /// Path of an imported Whisper model file, used in place of a download.
     pub asr_model_path: Option<String>,
+    /// The person agreed to download what is missing. Without it, that is an error.
+    #[serde(default)]
+    pub allow_download: bool,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -271,26 +393,20 @@ pub struct EnsureModelsResponse {
     pub aligner_dir: Option<String>,
 }
 
+/// Download one model. Pressing the button is the permission to do it.
 #[command]
 pub async fn download_model<R: Runtime>(
     app: AppHandle<R>,
     model: String,
     progress: tauri::ipc::Channel<i32>,
 ) -> Result<(), String> {
-    use transcription_engine::{manifest, ModelManager};
-
     // The model cache downloader allows only one active download.
     let _job = begin_transcription_job(&ACTIVE_TRANSCRIPTION, &SHOULD_CANCEL)?;
-    let entry = manifest::get(&model).ok_or_else(|| format!("Unknown model: {model}"))?;
-    let manager = ModelManager::new(get_cache_dir(app)?);
+    let manager = ModelManager::new(get_cache_dir(app)?).with_downloads(true);
     let report = move |percent, _: ProgressType, _: &str| {
         let _ = progress.send(percent);
     };
-    let is_cancelled = || SHOULD_CANCEL.lock().map(|cancelled| *cancelled).unwrap_or(false);
-    manager
-        .ensure_model(entry, Some(&report), Some(&is_cancelled))
-        .await
-        .map_err(|e| format!("Failed to download model: {e:#}"))?;
+    manager.ensure_by_id(&model, Some(&report), Some(&is_cancelled)).await.map_err(|e| message_of(&e))?;
     Ok(())
 }
 
@@ -299,12 +415,10 @@ pub async fn ensure_models<R: Runtime>(
     app: AppHandle<R>,
     request: EnsureModelsRequest,
 ) -> Result<EnsureModelsResponse, String> {
-    use transcription_engine::Engine;
-
     let _job = begin_transcription_job(&ACTIVE_TRANSCRIPTION, &SHOULD_CANCEL)?;
-    let cache_dir = get_cache_dir(app.clone()).map_err(|e| format!("Failed to get cache directory: {e}"))?;
     let engine = Engine::new(EngineConfig {
-        cache_dir,
+        cache_dir: get_cache_dir(app.clone())?,
+        allow_download: request.allow_download,
         asr_model_path: request.asr_model_path,
         ..Default::default()
     });
@@ -331,18 +445,10 @@ pub async fn ensure_models<R: Runtime>(
         );
     };
 
-    let is_cancelled = || {
-        if let Ok(should_cancel) = SHOULD_CANCEL.lock() {
-            *should_cancel
-        } else {
-            false
-        }
-    };
-
     let cfg = engine
         .prepare_models(&options, Some(&progress), Some(&is_cancelled))
         .await
-        .map_err(|e| format!("Failed to prepare models: {e:#}"))?;
+        .map_err(|e| message_of(&e))?;
 
     Ok(EnsureModelsResponse {
         asr_model_path: cfg.asr_model_path.ok_or_else(|| "ASR model path missing".to_string())?,
@@ -354,6 +460,131 @@ pub async fn ensure_models<R: Runtime>(
     })
 }
 
+/// Sends progress to the interface four times a second until it is finished.
+struct ProgressEmitter {
+    stop: tokio::sync::oneshot::Sender<()>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl ProgressEmitter {
+    fn start<R: Runtime>(app: AppHandle<R>) -> Self {
+        if let Ok(mut queue) = PROGRESS_QUEUE.lock() {
+            queue.clear();
+        }
+        // Reset per-run stage log de-dup state.
+        if let Ok(mut last) = LAST_LOGGED_PROGRESS_TYPE.lock() {
+            *last = None;
+        }
+        let (stop, mut stopped) = tokio::sync::oneshot::channel::<()>();
+        let task = tokio::spawn(async move {
+            let mut last_emitted: Option<(i32, String)> = None;
+            let mut interval = tokio::time::interval(std::time::Duration::from_millis(250));
+            loop {
+                tokio::select! {
+                    _ = interval.tick() => flush_progress_queue(&app, &mut last_emitted),
+                    _ = &mut stopped => {
+                        // One last flush: the tail of the run (the formatting pass in
+                        // particular) is fast enough to start and finish between ticks.
+                        flush_progress_queue(&app, &mut last_emitted);
+                        break;
+                    }
+                }
+            }
+        });
+        Self { stop, task }
+    }
+
+    async fn finish(self) {
+        let _ = self.stop.send(());
+        let _ = self.task.await;
+    }
+}
+
+/// What the interface hears during a run.
+fn run_callbacks<R: Runtime>(app: &AppHandle<R>) -> Callbacks {
+    let segments = app.clone();
+    let segment_callback = move |index: usize, segment: &WDSegment, stage: SegmentStage| {
+        tracing::trace!("segment [{index}] ({stage:?}): {}", segment.text);
+
+        // One event for every per-segment change, tagged with the stage that
+        // produced it. The frontend needs to distinguish new text from refined
+        // word timings: they are presented very differently even though the
+        // payload shape is identical.
+        //
+        // Converted to the app's `Segment` first: the engine's `WordTimestamp`
+        // names its text field `text`, while everything the frontend consumes
+        // (including the final transcript) uses `word`. Emitting the raw engine
+        // type would hand the live preview a different word shape from the
+        // finished one.
+        let payload = serde_json::json!({
+            "index": index,
+            "segment": wd_to_app_segment(segment),
+            "stage": stage,
+        });
+        let _ = segments.emit("segment-updated", payload);
+    };
+
+    // Log one info! per distinct ProgressType transition; tick-by-tick
+    // progress stays at trace level to avoid filling the log with %s.
+    let progress_callback: Arc<LabeledProgressFn> =
+        Arc::new(|percent: i32, progress_type: ProgressType, label: &str| {
+            if let Ok(mut last) = LAST_LOGGED_PROGRESS_TYPE.lock() {
+                if last.as_ref() != Some(&progress_type) {
+                    tracing::info!("{}: stage={:?}", label, progress_type);
+                    *last = Some(progress_type.clone());
+                }
+            }
+            tracing::trace!("{}: {}% - {:?}", label, percent, progress_type);
+            report_progress(percent, progress_type, label);
+        });
+
+    let speakers = app.clone();
+    let speakers_identified = move |count: usize| {
+        tracing::info!("diarization identified {count} speaker(s)");
+        let _ = speakers.emit("speakers-identified", serde_json::json!({ "count": count }));
+    };
+
+    Callbacks {
+        progress: Some(progress_callback),
+        new_segment_callback: Some(Arc::new(segment_callback)),
+        speakers_identified: Some(Arc::new(speakers_identified)),
+        is_cancelled: Some(Arc::new(is_cancelled)),
+    }
+}
+
+/// Run the engine on 16 kHz mono samples. A panic inside it becomes an error,
+/// otherwise the interface would wait forever.
+async fn run_engine(
+    config: EngineConfig,
+    samples: Vec<i16>,
+    options: TranscribeOptions,
+    captions: &CaptionOptions,
+    callbacks: Callbacks,
+) -> Result<TranscribeOutput, String> {
+    if is_cancelled() {
+        return Err("Transcription cancelled".to_string());
+    }
+    let mut engine = Engine::new(config);
+    let run = std::panic::AssertUnwindSafe(engine.transcribe_samples(samples, options, captions, Some(callbacks)));
+    let result = futures_util::FutureExt::catch_unwind(run).await.unwrap_or_else(|payload| {
+        let msg = payload
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "unknown panic".to_string());
+        tracing::error!("transcription panicked: {}", msg);
+        Err(eyre::eyre!("internal error (panic): {}", msg))
+    });
+    if is_cancelled() {
+        tracing::info!("transcription cancelled by user");
+        return Err("Transcription cancelled".to_string());
+    }
+    result.map_err(|e| {
+        tracing::error!("transcription failed: {e:#}");
+        message_of(&e)
+    })
+}
+
 #[command]
 pub async fn transcribe_audio<R: Runtime>(
     app: AppHandle<R>,
@@ -361,10 +592,9 @@ pub async fn transcribe_audio<R: Runtime>(
 ) -> Result<Transcript, String> {
     let _job = begin_transcription_job(&ACTIVE_TRANSCRIPTION, &SHOULD_CANCEL)?;
     // Reject bad timing before spending minutes transcribing.
-    let timing = options.timing.to_engine()?;
+    let captions = options.captions()?;
     let start_time = Instant::now();
-    let options_log = TranscribeOptionsLogView::from(&options);
-    match serde_json::to_string(&options_log) {
+    match serde_json::to_string(&TranscribeOptionsLogView::from(&options)) {
         Ok(j) => {
             tracing::info!(target: "autosubs::transcribe", "transcribe_audio: starting options={}", j)
         }
@@ -373,398 +603,194 @@ pub async fn transcribe_audio<R: Runtime>(
         }
     }
 
-    if let Ok(mut queue) = PROGRESS_QUEUE.lock() {
-        queue.clear();
+    let emitter = ProgressEmitter::start(app.clone());
+    let result = transcribe_to_transcript(&app, &options, &captions).await;
+    emitter.finish().await;
+
+    let mut transcript = result.inspect_err(|e| {
+        // Detailed errors were logged where they happened.
+        tracing::debug!("transcribe_audio returning Err to frontend: {}", e);
+    })?;
+    transcript.processing_time_sec = start_time.elapsed().as_secs();
+    tracing::info!(
+        target: "autosubs::transcribe",
+        "transcribe_audio: success ({}s, segments={}, speakers={}, language={}, to review={})",
+        transcript.processing_time_sec,
+        transcript.segments.len(),
+        transcript.speakers.len(),
+        transcript.language,
+        transcript.review_spans.len()
+    );
+
+    // Optional deep-debug dump controlled by env var.
+    if std::env::var("AUTOSUBS_DEBUG_TRANSCRIPT").ok().as_deref() == Some("1") {
+        match serde_json::to_string_pretty(&transcript) {
+            Ok(json) => tracing::debug!("final transcript JSON:\n{}", json),
+            Err(e) => tracing::warn!("failed to serialize transcript for debug: {}", e),
+        }
     }
+    Ok(transcript)
+}
 
-    let emit_app = app.clone();
-    let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
-    let emitter_handle = tokio::spawn(async move {
-        let mut last_emitted: Option<(i32, String)> = None;
-        let mut interval = tokio::time::interval(std::time::Duration::from_millis(250));
-        loop {
-            tokio::select! {
-                _ = interval.tick() => flush_progress_queue(&emit_app, &mut last_emitted),
-                _ = &mut stop_rx => {
-                    // One last flush: the tail of the run (the formatting pass in
-                    // particular) is fast enough to start and finish between ticks.
-                    flush_progress_queue(&emit_app, &mut last_emitted);
-                    break;
-                }
-            }
-        }
-    });
+async fn transcribe_to_transcript<R: Runtime>(
+    app: &AppHandle<R>,
+    options: &FrontendTranscribeOptions,
+    captions: &CaptionOptions,
+) -> Result<Transcript, String> {
+    report_progress(0, ProgressType::Prepare, "progressSteps.prepare.normalize");
+    let source = audio::expand_tilde(PathBuf::from(&options.audio_path));
+    let session = create_session_audio(app, &source).await?;
+    let samples = read_samples(&session).await?;
+    report_progress(100, ProgressType::Prepare, "progressSteps.prepare.normalize");
 
-    // Clone app handle for segment callback and wrap in Arc for thread-safe sharing
-    let segment_emit_app = Arc::new(app.clone());
-    let segment_emit_app_clone = Arc::clone(&segment_emit_app);
+    let output = run_engine(
+        options.engine_config(get_cache_dir(app.clone())?),
+        samples,
+        options.engine_options(),
+        captions,
+        run_callbacks(app),
+    )
+    .await?;
 
-    // Run transcription using the whisper-diarize-rs crate (it's async)
-    let model_name_for_log = options.model.clone();
-    let enable_diarize_for_log = options.enable_diarize.unwrap_or(false);
-    let enable_alignment_for_log =
-        options.enable_forced_alignment.unwrap_or(false) && !options.translate.unwrap_or(false);
-    let res = async move {
-        report_progress(0, ProgressType::Prepare, "progressSteps.prepare.normalize");
-        let audio_path = create_normalized_audio(app.clone(), options.audio_path.clone().into())
-            .await
-            .map_err(|e| {
-                tracing::error!("audio normalization failed: {}", e);
-                format!("Failed to normalize audio: {}", e)
-            })?;
-        report_progress(100, ProgressType::Prepare, "progressSteps.prepare.normalize");
-
-        // Get the proper cache directory for models
-        let cache_dir = get_cache_dir(app.clone())
-            .map_err(|e| {
-                tracing::error!("get_cache_dir failed: {}", e);
-                format!("Failed to get cache directory: {}", e)
-            })?;
-
-        // Pre-check whether the selected model is already cached so we can
-        // tell users/triagers whether this run will download.
-        match transcription_engine::list_cached_models(&cache_dir) {
-            Ok(models) => {
-                if models.iter().any(|m| m == &model_name_for_log) {
-                    tracing::info!("whisper model '{}' already cached", model_name_for_log);
-                } else {
-                    tracing::info!("whisper model '{}' not cached, will download", model_name_for_log);
-                }
-                if enable_diarize_for_log {
-                    tracing::info!("diarization enabled (models will be downloaded if missing)");
-                }
-                if enable_alignment_for_log {
-                    let aligner_id = transcription_engine::manifest::aligner().id.as_str();
-                    let cached = models.iter().any(|model| model == aligner_id);
-                    tracing::info!("forced alignment enabled (cached={cached})");
-                }
-            }
-            Err(e) => tracing::warn!("list_cached_models failed: {}", e),
-        }
-
-        // Create engine config with proper cache directory and any pre-resolved model paths
-        let engine_config = EngineConfig {
-            cache_dir,
-            enable_dtw: options.enable_dtw.or(Some(true)), // Enable DTW for better word timestamps
-            enable_flash_attn: Some(true),                 // Engine handles DTW/flash attention mutual exclusion
-            use_gpu: options.enable_gpu.or(Some(true)),    // Enable GPU acceleration when available
-            gpu_device: None,                 // Use default GPU device
-            vad_model_path: options.vad_model_path.clone(),
-            diarize_segment_model_path: options.diarize_segment_path.clone(),
-            diarize_embedding_model_path: options.diarize_embedding_path.clone(),
-            diarize_sortformer_model_path: options.diarize_sortformer_path.clone(),
-            aligner_model_dir: options.aligner_model_dir.clone(),
-            asr_model_path: options.asr_model_path.clone(),
-        };
-
-        let mut engine = Engine::new(engine_config);
-
-        // Map frontend options to crate options
-        let mut transcribe_options = TranscribeOptions::default();
-        transcribe_options.model = options.model.clone();
-        transcribe_options.lang = options.lang.clone().or(Some("auto".into()));
-        // VAD stays on by default but can be disabled for audio it handles
-        // poorly (muffled, band-limited phone speech, heavy noise).
-        transcribe_options.enable_vad = options.enable_vad.or(Some(true));
-        transcribe_options.enable_diarize = options.enable_diarize;
-        transcribe_options.enable_forced_alignment = Some(
-            options.enable_forced_alignment.unwrap_or(false) && !options.translate.unwrap_or(false),
+    let segments = to_app_segments(&output.formatted_segments);
+    let diarized = options.enable_diarize.unwrap_or(false);
+    if diarized && !segments.is_empty() && segments.iter().all(|s| s.speaker_id.as_deref() == Some("?")) {
+        tracing::warn!(
+            "Diarization enabled but all segments have unknown speaker_id ('?'). Check model availability and options.max_speakers."
         );
-        // Guard against invalid values from the frontend. In the engine, max_speakers == 0
-        // effectively prevents creating any speakers and can lead to all segments being labeled "?".
-        transcribe_options.max_speakers = match options.max_speakers {
-            Some(0) => None,
-            other => other,
-        };
-        transcribe_options.diarize_backend = options
-            .diarize_backend
-            .as_deref()
-            .and_then(DiarizeBackend::from_name);
-        // Handle translation - use target_language from frontend.
-        // `translate_target` always carries the target (including "en").
-        // `use_native_translation` requests the model's built-in translation
-        // when it supports the (source, target) pair; the engine layer falls
-        // back to Google Translate post-pass when native isn't possible.
-        if options.translate.unwrap_or(false) {
-            let target = options.target_language.unwrap_or_else(|| "en".to_string());
-            transcribe_options.translate_target = Some(target);
-            transcribe_options.use_native_translation = Some(true);
-        } else {
-            transcribe_options.translate_target = None;
-            transcribe_options.use_native_translation = Some(false);
-        }
-
-        if let Some(prompt) = options.custom_prompt.as_deref().map(str::trim).filter(|prompt| !prompt.is_empty()) {
-            let advanced = transcribe_options
-                .advanced
-                .get_or_insert_with(Default::default);
-            // Whisper consumes the prompt verbatim as its initial prompt; the
-            // ONNX engines instead boost the comma/newline-separated phrases.
-            advanced.init_prompt = Some(prompt.to_string());
-            advanced.keywords = Some(transcription_engine::keyword_boost::parse_keywords(prompt));
-        }
-
-        // Note: GPU is handled internally by the crate based on platform
-        // For now, we pass the enable_gpu option if the crate supports it in the future
-
-        // Set up callbacks using whisper-diarize-rs built-in cancellation
-        let segment_callback: Arc<dyn Fn(usize, &WDSegment, SegmentStage) + Send + Sync> = Arc::new(move |index: usize, segment: &WDSegment, stage: SegmentStage| {
-            tracing::trace!("segment [{index}] ({stage:?}): {}", segment.text);
-
-            // One event for every per-segment change, tagged with the stage that
-            // produced it. The frontend needs to distinguish new text from
-            // replaced text from refined word timings — they are presented very
-            // differently even though the payload shape is identical.
-            //
-            // Converted to the app's `Segment` first: the engine's `WordTimestamp`
-            // names its text field `text`, while everything the frontend consumes
-            // (including the final transcript) uses `word`. Emitting the raw engine
-            // type would hand the live preview a different word shape from the
-            // finished one.
-            let payload = serde_json::json!({
-                "index": index,
-                "segment": wd_to_app_segment(segment),
-                "stage": stage,
-            });
-            let _ = segment_emit_app_clone.emit("segment-updated", payload);
-        });
-
-        // Reset per-run stage log de-dup state.
-        if let Ok(mut g) = LAST_LOGGED_PROGRESS_TYPE.lock() {
-            *g = None;
-        }
-
-        // Log one info! per distinct ProgressType transition; tick-by-tick
-        // progress stays at trace level to avoid filling the log with %s.
-        let progress_callback: Arc<LabeledProgressFn> = Arc::new(|percent: i32, progress_type: ProgressType, label: &str| {
-                if let Ok(mut guard) = LAST_LOGGED_PROGRESS_TYPE.lock() {
-                    if guard.as_ref() != Some(&progress_type) {
-                        tracing::info!("{}: stage={:?}", label, progress_type);
-                        *guard = Some(progress_type.clone());
-                    }
-                }
-                tracing::trace!("{}: {}% - {:?}", label, percent, progress_type);
-
-                report_progress(percent, progress_type, label);
-        });
-
-
-        let is_cancelled: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(|| {
-            if let Ok(should_cancel) = SHOULD_CANCEL.lock() {
-                *should_cancel
-            } else {
-                false
-            }
-        });
-
-        let speakers_app = app.clone();
-        let speakers_identified: Arc<dyn Fn(usize) + Send + Sync> = Arc::new(move |count: usize| {
-            tracing::info!("diarization identified {count} speaker(s)");
-            let _ = speakers_app.emit("speakers-identified", serde_json::json!({ "count": count }));
-        });
-
-        let callbacks = Callbacks {
-            progress: Some(progress_callback),
-            new_segment_callback: Some(segment_callback),
-            speakers_identified: Some(speakers_identified),
-            is_cancelled: Some(is_cancelled),
-        };
-
-        // Check for cancellation before starting transcription
-        if let Ok(should_cancel) = SHOULD_CANCEL.lock() {
-            if *should_cancel {
-                return Err("Transcription cancelled".to_string());
-            }
-        }
-
-        // Build content formatting options from frontend settings.
-        let content_formatting = ContentFormatting {
-            text_case: parse_text_case(options.text_case.as_deref()),
-            remove_punctuation: options.remove_punctuation.unwrap_or(false),
-            censored_words: options.censored_words.clone().unwrap_or_default(),
-            censor_style: options.censor_style.unwrap_or_default(),
-            timing,
-            style: options.caption_style,
-        };
-
-        // Run transcription.
-        // `raw_segments` preserves the engine's pre-formatting word data (used as
-        // `originalSegments` for reformatting). `segments` are fully formatted for display.
-        tracing::info!("transcription pipeline started");
-        let TranscribeOutput {
-            segments: raw_segments,
-            formatted_segments: segments,
-            language: output_language,
-            media_end,
-            translation_error,
-        } = futures_util::FutureExt::catch_unwind(
-            std::panic::AssertUnwindSafe(engine
-            .transcribe_audio(
-                &audio_path.to_string_lossy(),
-                transcribe_options,
-                options.max_lines, // max_lines
-                options.density, // density
-                options.custom_max_chars_per_line, // custom_max_chars_per_line
-                options.custom_max_words_per_line, // custom_max_words_per_line
-                Some(content_formatting),
-                Some(callbacks),
-            )),
-        )
-        .await
-        .unwrap_or_else(|payload| {
-            // A panic inside the pipeline must reach the UI as an error,
-            // otherwise the frontend waits forever.
-            let msg = payload
-                .downcast_ref::<&str>()
-                .map(|s| s.to_string())
-                .or_else(|| payload.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "unknown panic".to_string());
-            tracing::error!("transcription panicked: {}", msg);
-            Err(eyre::eyre!("internal error (panic): {}", msg))
-        })
-            .map_err(|e| {
-                // Check if this was a cancellation error
-                if let Ok(should_cancel) = SHOULD_CANCEL.lock() {
-                    if *should_cancel {
-                        tracing::info!("transcription cancelled by user");
-                        "Transcription cancelled".to_string()
-                    } else {
-                        tracing::error!("transcription failed: {:#}", e);
-                        format!("Transcription failed: {:#}", e)
-                    }
-                } else {
-                    tracing::error!("transcription failed: {:#}", e);
-                    format!("Transcription failed: {:#}", e)
-                }
-            })?;
-
-        // Check for cancellation after transcription completes
-        if let Ok(should_cancel) = SHOULD_CANCEL.lock() {
-            if *should_cancel {
-                return Err("Transcription cancelled".to_string());
-            }
-        }
-
-        // Convert whisper-diarize-rs segments to app's Segment format
-        let mut app_segments: Vec<Segment> = segments.iter().map(wd_to_app_segment).collect();
-        let mut app_raw_segments: Vec<Segment> = raw_segments.iter().map(wd_to_app_segment).collect();
-
-        if options.enable_diarize.unwrap_or(false) {
-            let total = app_segments.len();
-            let unknown = app_segments
-                .iter()
-                .filter(|s| s.speaker_id.as_deref().unwrap_or("").trim() == "?")
-                .count();
-
-            if total > 0 && unknown == total {
-                tracing::warn!(
-                    "Diarization enabled but all segments have unknown speaker_id ('?'). Check model availability and options.max_speakers."
-                );
-            }
-        }
-
-        // Apply offset if provided — to both the display segments and the raw segments,
-        // so reformatting later preserves the correct (offset-adjusted) timings.
-        if let Some(offset) = options.offset {
-            apply_offset_to_segments(&mut app_segments, offset);
-            apply_offset_to_segments(&mut app_raw_segments, offset);
-        }
-
-        // Aggregate speakers if diarization was enabled (from display segments, which
-        // are the ones actually shown; raw segments share the same speaker_id values).
-        let (speakers, segments) = if options.enable_diarize.unwrap_or(false) {
-            aggregate_speakers_from_segments(&app_segments)
-        } else {
-            (Vec::new(), app_segments)
-        };
-
-        Ok::<Transcript, String>(Transcript {
-            processing_time_sec: 0, // Will be set below
-            language: output_language,
-            media_end: Some(media_end + options.offset.unwrap_or(0.0)),
-            segments,
-            original_segments: app_raw_segments,
-            speakers,
-            translation_error,
-        })
     }
-    .await;
-
-    // Stop emitter and wait for it to finish
-    let _ = stop_tx.send(());
-    let _ = emitter_handle.await;
-
-    match res {
-        Ok(mut transcript) => {
-            transcript.processing_time_sec = start_time.elapsed().as_secs();
-
-            tracing::info!(
-                target: "autosubs::transcribe",
-                "transcribe_audio: success ({}s, segments={}, speakers={}, language={})",
-                transcript.processing_time_sec,
-                transcript.segments.len(),
-                transcript.speakers.len(),
-                transcript.language
-            );
-
-            // Optional deep-debug dump controlled by env var.
-            if std::env::var("AUTOSUBS_DEBUG_TRANSCRIPT").ok().as_deref() == Some("1") {
-                match serde_json::to_string_pretty(&transcript) {
-                    Ok(json) => tracing::debug!("final transcript JSON:\n{}", json),
-                    Err(e) => tracing::warn!("failed to serialize transcript for debug: {}", e),
-                }
-            }
-
-            Ok(transcript)
-        }
-        Err(e) => {
-            // Note: detailed error was already logged at the map_err site. Avoid
-            // double-logging the same message at `error` level here.
-            tracing::debug!("transcribe_audio returning Err to frontend: {}", e);
-            Err(e)
-        }
-    }
+    let session = session.keep().map_err(|e| format!("io_error: Could not keep the audio: {e}"))?;
+    Ok(Transcript {
+        processing_time_sec: 0, // The caller knows
+        language: output.language,
+        media_end: Some(round_ms(output.media_end)),
+        // From the display segments, which are the ones actually shown; the raw
+        // ones share the same speaker_id values.
+        speakers: if diarized { aggregate_speakers_from_segments(&segments) } else { Vec::new() },
+        segments,
+        original_segments: to_app_segments(&output.segments),
+        translation_error: output.translation_error,
+        detected_languages: output.detected_languages,
+        review_spans: output.review_spans,
+        warnings: output.warnings,
+        audio_path: Some(session.to_string_lossy().into_owned()),
+    })
 }
 
-/// Expand a leading `~` in a file path to the user's home directory.
-/// Windows CMD and PowerShell expand `~` as a path alias only in specific contexts;
-/// Rust's `PathBuf` does not expand it at all, so we must do it explicitly.
-fn expand_tilde(path: PathBuf) -> PathBuf {
-    let s = path.to_string_lossy();
-    if !s.starts_with('~') {
-        return path;
-    }
-    match dirs::home_dir() {
-        Some(home) => {
-            let rest = s[1..].trim_start_matches('/').trim_start_matches('\\');
-            home.join(rest)
-        }
-        None => path,
-    }
-}
+/// Audio around a section that is heard with it, so its first and last words
+/// make sense.
+const SECTION_CONTEXT_SECS: f64 = 10.0;
 
-/// Normalize audio to a job-owned WAV that is removed when transcription ends.
-async fn create_normalized_audio<R: Runtime>(
+/// Transcribe one section of a transcript again, for example in a corrected
+/// language. `start` and `end` are the transcript's times and `offset` what they
+/// are ahead of the audio's.
+///
+/// The models `parakeet` and `base` mean that engine of the automatic model, so
+/// a person can overrule its choice.
+#[command]
+pub async fn retranscribe_range<R: Runtime>(
     app: AppHandle<R>,
-    source: PathBuf,
-) -> Result<tempfile::TempPath> {
-    let source = expand_tilde(source);
-    tracing::info!("audio normalization: start input={}", source.display());
+    audio_path: String,
+    start: f64,
+    end: f64,
+    offset: f64,
+    options: FrontendTranscribeOptions,
+) -> Result<SectionTranscript, String> {
+    let _job = begin_transcription_job(&ACTIVE_TRANSCRIPTION, &SHOULD_CANCEL)?;
+    let captions = options.captions()?;
+    let path = session_audio::find(&app, &audio_path)?;
+    let section = Section::new(start - offset, end - offset, &options.model)?;
 
-    let cache_dir = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir());
-    std::fs::create_dir_all(&cache_dir)?;
-    let out_path = tempfile::Builder::new()
-        .prefix("normalized_audio-")
-        .suffix(".wav")
-        .tempfile_in(cache_dir)?
-        .into_temp_path();
+    let from = section.from;
+    let samples = {
+        let path = path.to_string_lossy().into_owned();
+        let to = section.to;
+        on_disk(move || transcription_engine::audio::read_wav_section(&path, from, to)).await?
+    };
+    if samples.is_empty() {
+        return Err("bad_range: That section is outside the audio.".to_string());
+    }
+    let mut config = options.engine_config(get_cache_dir(app.clone())?);
+    let mut engine_options = options.engine_options();
+    engine_options.offset = Some(offset + section.from);
+    if section.automatic {
+        engine_options.model = DEFAULT_MODEL_ID.to_string();
+        engine_options.range = Some(section.range);
+        engine_options.forced_engine = section.forced;
+        config.asr_model_path = None;
+    }
+    // The speakers were found with the whole audio. The interface keeps them.
+    engine_options.enable_diarize = Some(false);
+    engine_options.translate_target = None;
 
-    // TempPath keeps the file reserved while letting FFmpeg open it on Windows.
-    audio::normalize(app, source, out_path.to_path_buf(), None)
+    let callbacks = Callbacks { is_cancelled: Some(Arc::new(is_cancelled)), ..Default::default() };
+    let output = run_engine(config, samples, engine_options, &captions, callbacks).await?;
+    Ok(SectionTranscript {
+        segments: to_app_segments(&output.formatted_segments),
+        original_segments: to_app_segments(&output.segments),
+        detected_languages: output.detected_languages,
+        review_spans: output.review_spans,
+        warnings: output.warnings,
+    })
+}
+
+/// Which audio to read for a section, and what to do with it.
+#[derive(Debug, PartialEq)]
+struct Section {
+    /// Seconds of the session audio to read.
+    from: f64,
+    to: f64,
+    /// The section itself, counted from `from`.
+    range: Span,
+    automatic: bool,
+    forced: Option<Forced>,
+}
+
+impl Section {
+    fn new(start: f64, end: f64, model: &str) -> Result<Self, String> {
+        if !(start.is_finite() && end.is_finite() && end > start && end > 0.0) {
+            return Err("bad_range: That section has no audio.".to_string());
+        }
+        let start = start.max(0.0);
+        let (automatic, forced) = match model {
+            "parakeet" => (true, Some(Forced::Parakeet)),
+            "base" => (true, Some(Forced::Whisper)),
+            DEFAULT_MODEL_ID => (true, None),
+            _ => (false, None),
+        };
+        // Other models can't be told to write only a part of what they hear.
+        let context = if automatic { SECTION_CONTEXT_SECS } else { 0.0 };
+        let from = (start - context).max(0.0);
+        Ok(Self { from, to: end + context, range: Span::new(start - from, end - from), automatic, forced })
+    }
+}
+
+/// Reading and converting files away from the threads that answer the interface.
+async fn on_disk<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
         .await
-        .map_err(|e| eyre::eyre!("Failed to normalize audio: {}", e))?;
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("io_error: {e:#}"))
+}
 
-    Ok(out_path)
+async fn read_samples(path: &Path) -> Result<Vec<i16>, String> {
+    let path = path.to_string_lossy().into_owned();
+    on_disk(move || transcription_engine::audio::read_wav(&path)).await
+}
+
+/// Convert the audio of `source` to what the engines read. The file is removed
+/// again unless the transcription ends well and keeps it.
+async fn create_session_audio<R: Runtime>(app: &AppHandle<R>, source: &Path) -> Result<tempfile::TempPath, String> {
+    let session = session_audio::reserve(app)?;
+    let progress = |percent| report_progress(percent, ProgressType::Prepare, "progressSteps.prepare.normalize");
+    let prepared = audio::prepare(source.to_path_buf(), session.to_path_buf(), progress).await;
+    session_audio::remove_export(source);
+    prepared.inspect_err(|e| tracing::error!("the audio could not be prepared: {e}"))?;
+    Ok(session)
+}
+
+fn to_app_segments(segments: &[WDSegment]) -> Vec<Segment> {
+    segments.iter().map(wd_to_app_segment).collect()
 }
 
 /// Convert a `transcription_engine` segment to the app's `Segment` type.
@@ -774,38 +800,46 @@ fn wd_to_app_segment(seg: &WDSegment) -> Segment {
             .iter()
             .map(|w| WordTimestamp {
                 word: w.text.clone(),
-                start: w.start,
-                end: w.end,
+                start: round_ms(w.start),
+                end: round_ms(w.end),
                 probability: w.probability,
             })
             .collect()
     });
     Segment {
         speaker_id: seg.speaker_id.clone(),
-        start: seg.start,
-        end: seg.end,
+        start: round_ms(seg.start),
+        end: round_ms(seg.end),
         text: seg.text.clone(),
         words,
         asr: seg.asr.clone(),
     }
 }
 
-/// Apply a time offset (in seconds) to every segment and its word timestamps.
-fn apply_offset_to_segments(segments: &mut [Segment], offset: f64) {
-    for segment in segments.iter_mut() {
-        segment.start = round_to_places(segment.start + offset, 3);
-        segment.end = round_to_places(segment.end + offset, 3);
-        if let Some(words) = &mut segment.words {
-            for word in words.iter_mut() {
-                word.start = round_to_places(word.start + offset, 3);
-                word.end = round_to_places(word.end + offset, 3);
-            }
-        }
+pub(crate) fn to_engine_segment(seg: &Segment) -> WDSegment {
+    let words = seg.words.as_ref().map(|words| {
+        words
+            .iter()
+            .map(|w| transcription_engine::WordTimestamp {
+                text: w.word.clone(),
+                start: w.start,
+                end: w.end,
+                probability: w.probability,
+            })
+            .collect()
+    });
+    WDSegment {
+        start: seg.start,
+        end: seg.end,
+        text: seg.text.clone(),
+        words,
+        speaker_id: seg.speaker_id.clone(),
+        asr: seg.asr.clone(),
     }
 }
 
 /// Aggregates speakers from transcript segments, similar to the frontend logic
-fn aggregate_speakers_from_segments(segments: &[Segment]) -> (Vec<Speaker>, Vec<Segment>) {
+fn aggregate_speakers_from_segments(segments: &[Segment]) -> Vec<Speaker> {
     use std::collections::HashMap;
 
     // Build speaker map: raw_speaker_id -> (index, start_time, end_time)
@@ -833,10 +867,6 @@ fn aggregate_speakers_from_segments(segments: &[Segment]) -> (Vec<Speaker>, Vec<
         }
     }
 
-    // Do not rewrite segment speaker IDs. Preserve the engine's speaker_id values so the UI
-    // sees the same labels as the transcription engine output.
-    let updated_segments = segments.to_vec();
-
     // Convert speaker info to speakers array, sorted by index
     let mut speakers = Vec::new();
     let mut speaker_list: Vec<(String, (usize, f64, f64))> = speaker_info.into_iter().collect();
@@ -852,7 +882,7 @@ fn aggregate_speakers_from_segments(segments: &[Segment]) -> (Vec<Speaker>, Vec<
         });
     }
 
-    (speakers, updated_segments)
+    speakers
 }
 
 // --- Frontend Formatting Options Struct ---
@@ -870,6 +900,8 @@ pub struct FrontendFormattingOptions {
     /// A caption style, which sets the line count, line limit and timing for
     /// the text's script; the options above that are given replace its values.
     pub caption_style: Option<FormatStyle>,
+    /// The timeline's rate, so the gap between subtitles is in whole frames.
+    pub frame_rate: Option<FrameRate>,
     // Content formatting (applied after structural line wrapping).
     pub text_case: Option<String>,
     pub remove_punctuation: Option<bool>,
@@ -884,115 +916,23 @@ pub async fn reformat_subtitles(
     segments: Vec<Segment>,
     options: FrontendFormattingOptions,
 ) -> Result<Vec<Segment>, String> {
-    // Convert app segments to engine segments (WDSegment)
-    let engine_segments: Vec<WDSegment> = segments
-        .iter()
-        .map(|seg| {
-            let words = seg.words.as_ref().map(|words| {
-                words
-                    .iter()
-                    .map(|w| transcription_engine::WordTimestamp {
-                        text: w.word.clone(),
-                        start: w.start,
-                        end: w.end,
-                        probability: w.probability,
-                    })
-                    .collect()
-            });
-
-            WDSegment {
-                start: seg.start,
-                end: seg.end,
-                text: seg.text.clone(),
-                words,
-                speaker_id: seg.speaker_id.clone(),
-                asr: seg.asr.clone(),
-            }
-        })
-        .collect();
-
-    // Build config from language profile, then apply density and max_lines.
-    // Some engines do not report a language, so keep reformatting consistent
-    // with initial transcription by inferring the dominant script for `auto`.
-    let lang = options.language.as_deref().unwrap_or("en");
-    let text = engine_segments
-        .iter()
-        .map(|segment| segment.text.as_str())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let mut config = if lang.eq_ignore_ascii_case("auto") {
-        PostProcessConfig::for_text(&text)
-    } else {
-        PostProcessConfig::for_language(lang)
+    let captions = CaptionOptions {
+        style: options.caption_style,
+        max_lines: options.max_lines,
+        density: options.text_density.as_deref().map(text_density),
+        max_chars_per_line: options.custom_max_chars_per_line,
+        max_words_per_line: options.custom_max_words_per_line,
+        timing: options.timing.to_engine()?,
+        frame_rate: options.frame_rate,
+        text_case: parse_text_case(options.text_case.as_deref()),
+        remove_punctuation: options.remove_punctuation.unwrap_or(false),
+        censored_words: options.censored_words.unwrap_or_default(),
+        censor_style: options.censor_style.unwrap_or_default(),
     };
-    // A caption style sets the line count, line limit and timing for the
-    // text's script; anything the user set below replaces its value.
-    if let Some(style) = options.caption_style {
-        config.apply_style(style, transcription_engine::style_script(lang, &text))?;
-    }
-
-    if let Some(ref density_str) = options.text_density {
-        let density: TextDensity = match density_str.to_lowercase().as_str() {
-            "less" => TextDensity::Less,
-            "more" => TextDensity::More,
-            "single" => TextDensity::Single,
-            "custom" => TextDensity::Custom,
-            _ => TextDensity::Standard,
-        };
-        config.apply_density(density);
-
-        // If custom density, apply the active unit's limit (words take priority
-        // for space-separated scripts; chars otherwise).
-        if density == TextDensity::Custom {
-            config.apply_custom_limit(
-                options.custom_max_chars_per_line,
-                options.custom_max_words_per_line,
-            );
-        }
-    }
-    if let Some(ml) = options.max_lines {
-        config.max_lines = ml;
-    }
-
-    // Content formatting (case, punctuation removal, censoring).
-    config.text_case = parse_text_case(options.text_case.as_deref());
-    config.remove_punctuation = options.remove_punctuation.unwrap_or(false);
-    config.censored_words = options.censored_words.clone().unwrap_or_default();
-    config.censor_style = options.censor_style.unwrap_or_default();
-    config.apply_timing(&options.timing.to_engine()?)?;
-
-    // Run the formatting engine
+    let segments: Vec<WDSegment> = segments.iter().map(to_engine_segment).collect();
+    let language = options.language.as_deref().unwrap_or("en");
     let media_end = options.media_end.filter(|end| end.is_finite()).unwrap_or(f64::INFINITY);
-    let formatted = process_segments_until(&engine_segments, &config, media_end);
-
-    // Convert back to app segments
-    let result: Vec<Segment> = formatted
-        .iter()
-        .map(|seg| {
-            let words = seg.words.as_ref().map(|words| {
-                words
-                    .iter()
-                    .map(|w| WordTimestamp {
-                        word: w.text.clone(),
-                        start: w.start,
-                        end: w.end,
-                        probability: w.probability,
-                    })
-                    .collect()
-            });
-
-            Segment {
-                start: seg.start,
-                end: seg.end,
-                text: seg.text.clone(),
-                words,
-                speaker_id: seg.speaker_id.clone(),
-                asr: seg.asr.clone(),
-            }
-        })
-        .collect();
-
-    Ok(result)
+    Ok(to_app_segments(&format_captions(&segments, language, media_end, &captions)?))
 }
 
 /// One caption style's values for a language, as the app's settings name them.
@@ -1011,6 +951,7 @@ pub struct CaptionStyleValues {
 
 #[derive(Debug, Serialize)]
 pub struct CaptionStyles {
+    pub standard: CaptionStyleValues,
     pub youtube: CaptionStyleValues,
     pub social: CaptionStyleValues,
     pub broadcast: CaptionStyleValues,
@@ -1049,6 +990,7 @@ pub fn caption_styles(lang: Option<String>, text: Option<String>) -> CaptionStyl
         }
     };
     CaptionStyles {
+        standard: resolve(FormatStyle::Standard),
         youtube: resolve(FormatStyle::Youtube),
         social: resolve(FormatStyle::Social),
         broadcast: resolve(FormatStyle::Broadcast),
@@ -1100,6 +1042,64 @@ fn concurrent_job_cannot_clear_cancellation() {
     drop(job);
     let _next = begin_transcription_job(&active, &cancelled).unwrap();
     assert!(!*cancelled.lock().unwrap());
+}
+
+#[cfg(test)]
+mod section_tests {
+    use super::*;
+
+    #[test]
+    fn a_section_is_heard_with_what_is_around_it() {
+        let section = Section::new(25.0, 28.0, "auto").unwrap();
+        assert_eq!((section.from, section.to), (15.0, 38.0));
+        assert_eq!(section.range, Span::new(10.0, 13.0));
+        assert_eq!((section.automatic, section.forced), (true, None));
+        // Near the start there is less to hear.
+        let section = Section::new(-0.5, 2.0, "parakeet").unwrap();
+        assert_eq!((section.from, section.range), (0.0, Span::new(0.0, 2.0)));
+        assert_eq!(section.forced, Some(Forced::Parakeet));
+        assert_eq!(Section::new(1.0, 2.0, "base").unwrap().forced, Some(Forced::Whisper));
+    }
+
+    #[test]
+    fn other_models_get_the_section_alone() {
+        let section = Section::new(25.0, 28.0, "large-v3").unwrap();
+        assert_eq!((section.from, section.to, section.automatic), (25.0, 28.0, false));
+    }
+
+    #[test]
+    fn impossible_sections_are_refused() {
+        for (start, end) in [(5.0, 5.0), (6.0, 5.0), (-3.0, -1.0), (f64::NAN, 5.0), (0.0, f64::INFINITY)] {
+            assert!(Section::new(start, end, "auto").is_err_and(|e| e.starts_with("bad_range: ")), "{start} {end}");
+        }
+    }
+
+    #[test]
+    fn times_are_rounded_to_the_closest_millisecond() {
+        assert_eq!(round_ms(1.0006), 1.001);
+        assert_eq!(round_ms(1.2999999), 1.3);
+    }
+
+    #[test]
+    fn options_reach_the_engine() {
+        let options: FrontendTranscribeOptions = serde_json::from_value(serde_json::json!({
+            "audioPath": "a.wav", "model": "auto", "offset": 3600.0, "lang": "auto",
+            "languageMode": "multi", "allowedLanguages": ["es", "en"],
+            "vad": { "startPadMs": 300 }, "maxSpeakers": 0, "customPrompt": "Neiva, Huila",
+            "translate": false, "targetLanguage": "en", "allowDownload": true,
+        }))
+        .unwrap();
+        assert!(!options.allow_download, "the interface can't switch downloads on this way");
+        let engine = options.engine_options();
+        assert_eq!(engine.offset, Some(3600.0));
+        assert_eq!(engine.language_mode, LanguageMode::Multi);
+        assert_eq!(engine.allowed_languages, ["es", "en"]);
+        assert_eq!(engine.vad, Some(VadSettings { start_pad_ms: 300, ..Default::default() }));
+        assert_eq!((engine.max_speakers, engine.translate_target.as_deref()), (None, None));
+        assert_eq!(engine.advanced.unwrap().keywords.unwrap(), ["Neiva", "Huila"]);
+        let config = options.engine_config("models".into());
+        assert_eq!((config.use_gpu, config.allow_download), (Some(false), false));
+    }
 }
 
 #[cfg(test)]

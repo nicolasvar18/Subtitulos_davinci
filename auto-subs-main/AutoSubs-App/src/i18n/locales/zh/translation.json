@@ -36,16 +36,6 @@
       "confirmTitle": "重置设置"
     },
     "help": "帮助",
-    "support": {
-      "contributeTitle": "为 AutoSubs 做贡献",
-      "contributeDescription": "帮助修复问题或添加新功能。",
-      "contributeGuide": "贡献指南",
-      "quickStart": "快速入门",
-      "supportAutoSubs": "支持 AutoSubs",
-      "helpDescription": "查阅指南或提供反馈。",
-      "reportBug": "报告问题",
-      "requestFeature": "建议新功能"
-    },
     "speechDetection": {
       "title": "语音检测",
       "description": "跳过静音，如有遗漏请关闭"
@@ -63,7 +53,10 @@
     "generateSubtitles": "生成",
     "startNewTranscription": "开始新转录",
     "refresh": "刷新连接",
-    "edit": "编辑"
+    "edit": "编辑",
+    "loading": "正在加载",
+    "notifications": "通知",
+    "tryAgain": "重试"
   },
   "importExport": {
     "button": "导出 / 导入",
@@ -102,8 +95,13 @@
       "json": {
         "title": "原始 JSON (.json)",
         "description": "含逐词时间、说话人和修改。"
+      },
+      "vtt": {
+        "title": "网页字幕 (.vtt)",
+        "description": "用于网站和网页播放器的字幕。"
       }
-    }
+    },
+    "exportAsVtt": "导出为 VTT"
   },
   "actionBar": {
     "model": "模型",
@@ -133,11 +131,6 @@
       },
       "lineCountTitle": "行数",
       "textDensity": {
-        "single": "单词",
-        "less": "较短",
-        "standard": "标准",
-        "more": "较长",
-        "custom": "自定义",
         "shorter": "缩短行",
         "longer": "加长行"
       },
@@ -152,7 +145,9 @@
       "listWordCount": "{{count}} 个词",
       "styleTitle": "屏蔽方式",
       "styleMiddle": "中间字符 (H***o)",
-      "styleWhole": "整个单词 (*****)"
+      "styleWhole": "整个单词 (*****)",
+      "listBuiltIn": "内置",
+      "noLists": "没有可用的词汇列表。"
     },
     "speakers": {
       "title": "说话人标签",
@@ -194,8 +189,28 @@
       "noLanguageFound": "未找到语言。",
       "notListedHint": "Omni-ASR 支持 1600 多种语言。",
       "useOmniAsr": "使用自动模式 + Omni-ASR",
-      "nativeTranslation": "模型原生翻译",
-      "googleTranslation": "Google翻译"
+      "count_other": "{{count}} 种语言",
+      "listEmpty": "不选择时，任何语言都可以。",
+      "shortSingle": "一种语言",
+      "shortMulti": "多种语言",
+      "choice": {
+        "single": {
+          "title": "一种语言",
+          "description": "自动识别，用于整段音频。"
+        },
+        "multi": {
+          "title": "多种语言",
+          "description": "逐段自动识别。"
+        },
+        "list": {
+          "title": "仅限这些语言",
+          "description": "每段使用列表中的一种语言。"
+        },
+        "fixed": {
+          "title": "固定语言",
+          "description": "由您选择，不自动识别。"
+        }
+      }
     },
     "rows": {
       "format": "格式"
@@ -234,9 +249,15 @@
     "outputTrack": "输出轨道",
     "colors": {
       "fill": "填充",
-      "outline": "轮廓"
+      "outline": "轮廓",
+      "none": "无"
     },
-    "customColor": "自定义颜色"
+    "customColor": "自定义颜色",
+    "style": "单独样式",
+    "track": {
+      "shared": "共用轨道",
+      "own": "单独的新轨道"
+    }
   },
   "modelStatus": {
     "cached": "已缓存",
@@ -268,7 +289,7 @@
       "description": "显示专用的英语模型，英语转录准确性更高。"
     },
     "manage": {
-      "title": "管理已下载的模型",
+      "title": "模型",
       "supportingModels": "辅助模型",
       "empty": "未找到已下载的模型",
       "deleteModel": "删除模型",
@@ -276,7 +297,13 @@
       "confirmBody": "这将从您的设备中删除 {{model}} 模型。如果您将来使用此模型，需要重新下载。",
       "unused": "未使用",
       "downloadModel": "下载 {{model}}",
-      "downloadFailed": "无法下载模型"
+      "downloadFailed": "无法下载模型",
+      "deleteFailed": "无法删除模型",
+      "partsKept": {
+        "title": "一部分仍保留在这台电脑上",
+        "message": "您也单独安装了：{{models}}。"
+      },
+      "cancelDownload": "停止下载"
     },
     "diarize": {
       "label": "轻量说话人模型",
@@ -473,14 +500,14 @@
     },
     "omni_asr_1b_ctc": {
       "label": "Omni-ASR",
-      "description": "On-device Multilingual",
-      "details": "Larger and more accurate multilingual model for 1600+ languages. Outputs lowercase text without punctuation or capitalization.",
-      "badge": "Multilingual"
+      "description": "1600 多种语言",
+      "details": "更大、更准确的多语言模型，支持 1600 多种语言。输出小写文本，没有标点。",
+      "badge": "多语言"
     },
     "bestPick": "最佳选择",
     "orukeet": {
       "label": "Orukeet",
-      "description": "本地处理，支持25种欧洲语言",
+      "description": "25 种欧洲语言",
       "details": "比 Parakeet 更快、更准确。CC BY-SA 4.0。",
       "badge": "CC BY-SA 4.0"
     },
@@ -510,21 +537,71 @@
         "incomplete": "此模型文件不完整或已损坏，通常是因为下载未完成：\n\n{{path}}\n\n请重新下载后再导入。"
       }
     },
-    "inUse": "使用中"
+    "inUse": "使用中",
+    "auto": {
+      "label": "自动",
+      "description": "Parakeet + Whisper",
+      "details": "自动识别语言。使用 Parakeet 转写，遇到 Parakeet 不支持的语言时使用 Whisper。",
+      "badge": "多语言"
+    },
+    "vad": {
+      "label": "语音检测"
+    },
+    "download": {
+      "title": "要下载模型吗？",
+      "message": "此次转录需要的模型尚未安装在这台电脑上。只需下载一次，之后无需联网即可使用。",
+      "nonCommercial": "仅限非商业用途",
+      "license": "许可证：{{license}}",
+      "total": "总计",
+      "note": "如果连接中断，下载会从断点继续。每个文件在使用前都会检查。",
+      "confirm": "下载 {{size}}"
+    },
+    "folder": {
+      "import": "从文件夹导入…",
+      "importing": "正在导入",
+      "imported_other": "已导入 {{count}} 个模型",
+      "alreadyInstalled": "这些模型已经安装",
+      "failed": "无法导入文件夹",
+      "nothingFound": {
+        "title": "此文件夹中没有模型",
+        "message": "请选择存放模型的文件夹。您可以从已有模型的电脑上复制模型文件夹。"
+      },
+      "reasons": {
+        "wrong_size": "不完整，或是其他版本",
+        "wrong_hash": "已损坏，或是其他版本",
+        "incomplete_model": "缺少此模型的其他文件",
+        "git_lfs_pointer": "它只指向真正的文件，还需下载该文件",
+        "archive": "它是压缩文件，请先解压",
+        "not_supported": "应用不使用此类文件",
+        "unreadable": "无法读取"
+      }
+    }
   },
   "completion": {
     "noSpeechDetected": "未检测到语音。音频文件可能为静音或不包含可识别的语音。"
   },
   "progressSteps": {
-    "download": "正在下载模型",
-    "diarize": "正在识别说话人",
     "transcribe": "语音转文本",
-    "align": "正在对齐单词时间",
-    "translate": "正在翻译为 {{language}}",
-    "normaliseAudio": "正在标准化音频",
-    "preparingAudio": "正在准备音频...",
     "processing": "正在处理",
-    "export": "导出"
+    "stepCounter": "第 {{current}} 步，共 {{total}} 步",
+    "complete": "完成",
+    "transcriptReady": "转录已完成",
+    "prepare": "正在准备音频和模型",
+    "prepare.export": "正在从时间线导出音频",
+    "prepare.normalize": "正在标准化音频",
+    "prepare.download": "正在下载模型",
+    "prepare.asr": "正在下载语音模型",
+    "prepare.vad": "正在下载语音检测模型",
+    "prepare.diarize": "正在下载说话人模型",
+    "prepare.aligner": "正在下载对齐模型",
+    "analyze": "正在分析音频",
+    "analyze.vad": "正在查找说话片段",
+    "analyze.language": "正在识别语言",
+    "analyze.diarize": "正在识别说话人",
+    "analyze.loading": "正在将模型载入内存",
+    "speakersFound_other": "{{count}} 位说话人",
+    "refine": "正在对齐单词时间",
+    "finish": "正在整理字幕格式"
   },
   "subtitles": {
     "title": "字幕",
@@ -536,16 +613,18 @@
       "caseMatch": "区分大小写",
       "wholeWord": "整词匹配",
       "replaceAll": "全部替换",
-      "replaceWithPlaceholder": "替换为..."
+      "replaceWithPlaceholder": "替换为...",
+      "replaced_other": "已更改 {{count}} 条字幕",
+      "accentMatch": "区分重音符号"
     },
     "addToTimeline": "发送到时间线",
-    "loading": "正在加载字幕...",
     "waitingForSubtitles": "正在等待字幕...",
     "jumpToTimeline": "跳转到时间线上的点",
     "unknownSpeaker": "未知说话人",
     "previousSubtitles": "字幕历史",
     "empty": {
-      "noSubtitlesAvailable": "转录完成后，字幕将显示在这里"
+      "noSubtitlesAvailable": "转录完成后，字幕将显示在这里",
+      "noMatches": "没有匹配的字幕"
     },
     "status": {
       "matches_one": "{{count}} 个匹配",
@@ -557,7 +636,10 @@
     },
     "captionActions": {
       "addAfter": "添加字幕",
-      "deleteCaption": "删除"
+      "deleteCaption": "删除",
+      "split": "在光标处拆分",
+      "merge": "与下一条合并",
+      "transcribeAgain": "重新转录"
     },
     "changeSpeaker": "更改说话人",
     "timing": {
@@ -572,20 +654,110 @@
       "earlier": "提前 0.1 秒",
       "later": "延后 0.1 秒",
       "duration": "时长"
+    },
+    "draftTitle": "转录草稿",
+    "draftDescription": "每完成一步都会更准确",
+    "draftEmpty": "正在聆听语音…",
+    "speakerLabel": "说话人 {{number}}",
+    "listLabel": "字幕列表",
+    "emptyCaption": "空字幕",
+    "captionText": "第 {{number}} 条字幕的文本",
+    "play": {
+      "start": "播放这一段",
+      "stop": "停止",
+      "failed": {
+        "title": "无法播放这一段",
+        "message": "其音频可能已被移动或删除。重新转录后即可在此收听。"
+      }
+    },
+    "speed": {
+      "tooFast": "阅读过快：{{speed}} 字符/秒",
+      "noTime": "没有显示时间"
+    },
+    "split": {
+      "notPossible": "无法在此处拆分字幕",
+      "out_of_range": "请先选择一条字幕。",
+      "edge": "请将光标放在两个词之间。",
+      "too_short": "太短，无法拆成两条。"
+    },
+    "saveFailed": {
+      "title": "最近的更改未保存",
+      "message": "请检查磁盘是否有可用空间。更改仍保留在这里，下次编辑时会再次保存。"
+    },
+    "recognition": {
+      "title": "识别详情",
+      "languages": "语言",
+      "engine": "引擎",
+      "caption": "字幕 {{number}}",
+      "captions_other": "{{count}} 条",
+      "chooseCaption": "选择一条字幕即可查看详情。",
+      "count_other": "{{count}} 种语言",
+      "share": "占语音的 {{percent}}",
+      "sure": "把握 {{percent}}",
+      "reasons": {
+        "supported": "Parakeet 支持此语言。",
+        "unsupported": "Parakeet 不支持此语言，因此由 Whisper 转写。",
+        "parakeet_failed": "Parakeet 的文本与音频不符，因此由 Whisper 转写。",
+        "parakeet_kept": "也尝试了 Whisper，但 Parakeet 的文本更好。",
+        "parakeet_unavailable": "无法加载 Parakeet，因此由 Whisper 转写。",
+        "manual": "引擎或语言由您选择。"
+      }
+    },
+    "weakLanguage": {
+      "hint_other": "{{languages}}：小型 Whisper 模型在此语言中错误较多。您可以在模型列表中选择更大的 Whisper 模型。",
+      "models": "打开模型列表"
+    },
+    "warnings": {
+      "parakeet_unavailable": {
+        "title": "仅使用了 Whisper",
+        "message": "无法加载 Parakeet，通常是因为内存不足。请关闭其他应用并重新转录，以获得更好的结果。"
+      },
+      "other": "有部分处理与预期不同（{{code}}）。"
+    },
+    "review": {
+      "filter": "待检查",
+      "filterHint": "只显示需要检查的字幕",
+      "previous": "上一条待检查",
+      "next": "下一条待检查",
+      "pending": "还有 {{count}} 处待检查",
+      "markReviewed": "标记为已检查",
+      "markAll": "全部标记为已检查",
+      "allDone": "没有需要检查的内容了",
+      "noText": "有语音但没有文字，{{seconds}} 秒",
+      "addCaption": "添加字幕",
+      "dismiss": "忽略",
+      "reasons": {
+        "wrong_language": "文字看起来是另一种语言",
+        "wrong_script": "含有另一种语言的字符",
+        "language_uncertain": "语言不确定",
+        "low_confidence": "文字可能有误",
+        "repeated": "词语重复",
+        "too_fast": "时长较短，字数过多",
+        "too_slow": "时长较长，字数过少",
+        "other": "需要查看"
+      }
+    },
+    "transcribeAgain": {
+      "description": "只有 {{start}} 到 {{end}} 这部分会改变，并且可以撤销。",
+      "scope": "转录范围",
+      "onlyCaption": "这条字幕",
+      "section": "所在片段（{{count}} 条）",
+      "sectionHint": "前后相连、同一语言的字幕：{{language}}。",
+      "language": "说话语言",
+      "automatic": "自动",
+      "notThisLanguage": "不支持此语言",
+      "running": "正在重新聆听这一部分",
+      "stop": "停止",
+      "nothingFound": "这一部分没有找到文字。未作任何更改。",
+      "busy": "请等待当前转录结束。",
+      "failed": "无法转录这一部分",
+      "done": "已重新转录这一部分"
     }
   },
   "gettingStarted": {
     "title": "欢迎使用 AutoSubs",
-    "description": "选择您使用的语言。它将用作界面语言（如有）和转录语言。",
-    "selectLanguage": "选择语言",
-    "searchLanguage": "搜索语言...",
-    "noLanguageFound": "未找到语言。",
-    "resolveNote": {
-      "openResolve": "打开 DaVinci Resolve 并前往：",
-      "workspace": "Workspace（顶部菜单）",
-      "scripts": "Scripts",
-      "autosubs": "AutoSubs"
-    },
+    "description": "请选择应用的语言。音频的语言会自动识别。",
+    "resolveNote": "打开 DaVinci Resolve 并前往：",
     "continue": "开始使用"
   },
   "titlebar": {
@@ -601,13 +773,6 @@
     "status": {
       "disconnected": "未连接"
     },
-    "update": {
-      "downloading": "正在下载更新",
-      "installing": "正在安装更新",
-      "restarting": "正在重启 AutoSubs",
-      "installUpdateNow": "安装并重启",
-      "newVersionAvailable": "有可用更新"
-    },
     "resolve": {
       "productName": "DaVinci Resolve",
       "description": "工作区脚本集成",
@@ -615,7 +780,7 @@
         "connected": "已连接",
         "canGetAudio": "您可以从时间线获取音频，并将字幕发送回时间线。",
         "cantConnect": "无法连接到时间线",
-        "openResolve": "在 Resolve 中运行 Workspace → Scripts → AutoSubs。"
+        "openResolve": "在 Resolve 中运行 {{path}}。"
       }
     },
     "premiere": {
@@ -659,11 +824,6 @@
     "replaceAll": "全部替换（{{count}}）"
   },
   "captions": {
-    "track": {
-      "label": "输出轨道",
-      "placeholder": "选择轨道",
-      "none": "无轨道"
-    },
     "style": {
       "loading": "正在加载模板...",
       "noTemplates": "未找到模板。",
@@ -686,10 +846,10 @@
     },
     "notConnected": "连接 DaVinci Resolve 后即可将字幕发送到时间线。",
     "noSubtitles": "没有可发送的字幕",
-    "chooseTrack": "选择输出轨道",
     "errors": {
       "notConnected": "未连接编辑软件。请连接 DaVinci Resolve、Adobe Premiere Pro 或 After Effects 以自定义模板。",
-      "timedOut": "连接超时。请确认剪辑软件正在运行，然后重试。"
+      "timedOut": "连接超时。请确认剪辑软件正在运行，然后重试。",
+      "templatesFailed": "无法加载模板"
     },
     "sentAgain": "已发送 · 再次发送",
     "title": "输出设置",
@@ -703,12 +863,10 @@
     },
     "send": {
       "adding": "正在发送...",
-      "placedPartial": "已放置 {{total}} 条字幕中的 {{placed}} 条",
-      "blockedHint": "部分字幕被阻止。请尝试将输出轨道设为“Add to New Track”。",
-      "skippedHint": "超出时间线范围的字幕已被跳过。"
-    },
-    "conflict": {
-      "hasConflicts": "该轨道存在冲突的剪辑。字幕可能与现有内容重叠。"
+      "place": "正在添加字幕",
+      "text": "正在写入文字",
+      "removing": "正在移除已添加的内容",
+      "count": "{{done}} / {{total}}"
     },
     "preset": {
       "new": "新建预设",
@@ -746,7 +904,8 @@
       "errors": {
         "invalidJson": "这看起来不像是一个有效的预设文件。",
         "captureFailed": "无法从 Resolve 读取字幕设置。",
-        "nameRequired": "请输入名称。"
+        "nameRequired": "请输入名称。",
+        "saveFailed": "无法保存预设"
       },
       "previewFailed": "无法生成预览",
       "needsResolve": "打开 DaVinci Resolve 即可编辑样式。",
@@ -756,21 +915,84 @@
     },
     "chooseStyle": "选择字幕样式",
     "speakerCount_one": "{{count}} 位说话人",
-    "speakerCount_other": "{{count}} 位说话人"
+    "speakerCount_other": "{{count}} 位说话人",
+    "font": {
+      "swapped": {
+        "title": "字体已改为 {{font}}",
+        "message": "常用字体无法显示此语言。您可以在字幕样式中选择其他字体。"
+      },
+      "missing": {
+        "title": "没有适用于此语言的字体",
+        "message": "字幕可能显示为空白方框。请安装适用于 {{script}} 的字体（例如免费的 Noto 字体），然后重新添加。"
+      }
+    },
+    "mode": {
+      "label": "添加方式",
+      "newTrack": "字幕会放在新轨道上，其他内容不变。",
+      "textplus": {
+        "name": "Text+ 标题",
+        "description": "每条字幕一个带样式的标题，自动放好。"
+      },
+      "native": {
+        "name": "字幕轨道",
+        "description": "Resolve 自带的字幕，最后由您点击两次。"
+      }
+    },
+    "native": {
+      "title": "在 Resolve 中点击两次",
+      "description": "字幕已在媒体池中准备好，新轨道也已添加。",
+      "steps": {
+        "find": "在 DaVinci Resolve 的媒体池中找到此片段：",
+        "insert": "右键点击它，然后选择：",
+        "back": "回到这里。应用会自动检查每条字幕。"
+      },
+      "waiting": "正在等待字幕出现在轨道上",
+      "unreachable": "Resolve 没有响应。应用会继续尝试。",
+      "retry": "请在 Resolve 中撤销，然后用使用时间码的选项重新插入该片段。",
+      "keep": "保持原样",
+      "check": "立即检查",
+      "trackLeft": {
+        "title": "空轨道仍在时间线上",
+        "message": "应用无法移除它。请在 Resolve 中删除。"
+      },
+      "done": "字幕已插入"
+    },
+    "result": {
+      "placed_other": "{{count}} 条字幕已就位",
+      "partial": "{{count}} 条字幕中有 {{placed}} 条已就位",
+      "track": "新轨道：{{track}}",
+      "skipped_other": "跳过了 {{count}} 条字幕：内容为空或超出时间线。",
+      "extra_other": "轨道上多出 {{count}} 条字幕。",
+      "missing": "第 {{number}} 条字幕在 {{at}} 处缺失。",
+      "moved": "第 {{number}} 条字幕从 {{got}} 开始，而不是 {{want}}。",
+      "resized": "第 {{number}} 条字幕长 {{got}} 帧，而不是 {{want}} 帧。",
+      "more": "另有 {{count}} 条",
+      "rolledBack": "已添加的内容已移除。您的时间线保持原样。",
+      "notRolledBack": "新轨道上可能还留有字幕。请在 Resolve 中删除该轨道。"
+    }
   },
   "errorDialog": {
     "addToTimelineFailed": "无法将字幕添加到时间线",
-    "clipsBlocked": "无法在输出轨道上放置字幕。请尝试“Add to New Track”。",
     "reformatFailed": "重新排版失败",
-    "translationUnavailable": {
-      "title": "翻译不可用",
-      "message": "无法连接翻译服务，字幕已保留为原语言。"
+    "copied": "已复制",
+    "unknownHint": "请重试。如果再次发生，请复制诊断信息，并在求助时一并提供。",
+    "details": "详细信息",
+    "openLogs": "打开日志",
+    "copyDiagnostic": "复制诊断信息",
+    "copiedHint": "请粘贴到您求助的地方。其中不含文件路径，也没有发送任何内容。",
+    "copyFailed": "无法复制",
+    "logsFailed": "无法打开日志文件夹",
+    "modelsFailed": "无法准备模型",
+    "transcriptionFailed": "转录已中断",
+    "exportFailed": "导出失败",
+    "noSpeech": {
+      "title": "未找到语音",
+      "timeline": "这些轨道的音频中没有人说话。请确认已选择对白所在的轨道且未静音，然后重试。",
+      "file": "此文件中没有人说话，或者声音太小。请播放文件检查声音。"
     },
-    "copyLogsAndReport": "复制日志并报告",
-    "copied": "已复制到剪贴板！",
-    "sameLanguageSourceAndTarget": {
-      "title": "源语言和目标语言相同",
-      "message": "翻译前请选择不同的源语言或目标语言。"
+    "notTranslated": {
+      "title": "文本未翻译",
+      "message": "此模型无法在这两种语言之间翻译。字幕使用说话所用的语言。"
     }
   },
   "workspace": {
@@ -782,12 +1004,22 @@
       "choose": "选择编辑器",
       "connect": {
         "davinciTitle": "在 Resolve 中打开 AutoSubs",
-        "davinciBody": "运行 Workspace › Scripts › AutoSubs，然后回到这里。时间线会自动显示。",
         "premiereTitle": "打开 Premiere Pro",
         "aftereffectsTitle": "打开 After Effects",
         "adobeBody": "AutoSubs 扩展会自动连接。时间线将显示在这里。",
         "notConnected": "未连接",
-        "refresh": "重新检查"
+        "refresh": "重新检查",
+        "checking": "正在检查连接",
+        "noTimeline": "没有时间线",
+        "noTimelineTitle": "打开时间线",
+        "noTimelineBody": "Resolve 已连接。打开时间线后，其轨道会显示在这里。",
+        "stillNoTimeline": "Resolve 中仍然没有打开的时间线。",
+        "stillNotConnected": "Resolve 尚未响应。每次打开 Resolve 后，都需要从其菜单启动 AutoSubs。",
+        "steps": {
+          "open": "在 DaVinci Resolve 中打开您的项目。",
+          "menu": "在菜单栏中选择：",
+          "back": "回到这里。时间线会自动显示。"
+        }
       }
     },
     "moreActions": "更多操作",
@@ -829,19 +1061,33 @@
       "allFiles_one": "正在编辑 {{count}} 个文件",
       "allFiles_other": "正在编辑全部 {{count}} 个文件"
     },
-    "reformattingFiles": "正在重新格式化 {{done}}/{{total}}…"
+    "reformattingFiles": "正在重新格式化 {{done}}/{{total}}…",
+    "redo": "重做",
+    "resizePanes": "调整面板宽度",
+    "flow": {
+      "label": "添加字幕的步骤",
+      "connect": "连接",
+      "configure": "设置",
+      "transcribe": "转录",
+      "review": "检查",
+      "insert": "插入",
+      "export": "导出",
+      "done": "已完成"
+    }
   },
   "format": {
     "style": {
       "label": "字幕样式",
       "youtube": "YouTube",
-      "social": "短视频",
+      "social": "竖屏（Reels、TikTok）",
       "broadcast": "广播电视",
       "film": "影视",
       "custom": "自定义",
       "reference": "{{name}} 风格",
       "adapts": "随语言调整",
-      "reset": "恢复为样式"
+      "reset": "恢复为样式",
+      "standard": "标准",
+      "customDescription": "自定义行数、长度和时间"
     },
     "sample": {
       "restore": "恢复示例文本",
@@ -855,6 +1101,160 @@
     "lineLimit": {
       "label": "行长度",
       "clear": "使用样式长度"
+    }
+  },
+  "resolveMenu": {
+    "workspace": "Workspace",
+    "scripts": "Scripts",
+    "insertSelected": "Insert Selected Subtitles to...",
+    "usingTimecode": "Timeline Using Timecode",
+    "namesInEnglish": "菜单名称为 Resolve 英文界面中的名称。",
+    "inEnglish": "英文：{{path}}"
+  },
+  "adobe": {
+    "connected": "{{app}} 已连接",
+    "disconnected": "{{app}} 已断开",
+    "noAnswer": "编辑软件没有响应。请确认项目已打开且 AutoSubs 扩展正在运行，然后重试。",
+    "trackCreated": "字幕已添加到新轨道",
+    "srtImported": "字幕已作为 SRT 文件导入项目"
+  },
+  "player": {
+    "audio": "音频播放器",
+    "video": "视频播放器",
+    "speed": "播放速度",
+    "play": "播放",
+    "pause": "暂停",
+    "failed": "无法预览此文件，但仍可转录。"
+  },
+  "help": {
+    "resolve": "连接 DaVinci Resolve",
+    "keys": {
+      "title": "列表中的按键",
+      "choose": "选择字幕",
+      "edit": "编辑文本",
+      "moveWord": "上下移动单词",
+      "review": "逐条查看待检查内容"
+    },
+    "madeWith": "使用的技术",
+    "basedOn": "本应用基于它",
+    "local": "一切都在这台电脑上运行，不会上传任何内容。"
+  },
+  "errors": {
+    "no_project": {
+      "title": "没有打开的项目",
+      "message": "请在 DaVinci Resolve 中打开一个项目，然后重新检查。"
+    },
+    "no_timeline": {
+      "title": "没有打开的时间线",
+      "message": "请在 DaVinci Resolve 中打开一条时间线，然后重新检查。"
+    },
+    "no_audio_track": {
+      "title": "没有可用的音频",
+      "message": "请至少选择一条在这段时间线中有声音的轨道，然后重试。"
+    },
+    "track_toggle_failed": {
+      "title": "Resolve 未能切换轨道",
+      "message": "请在 Resolve 中确认轨道未锁定，然后重试。"
+    },
+    "render_failed": {
+      "title": "Resolve 无法导出音频",
+      "message": "请确认磁盘有可用空间且时间线可以播放，然后重试。"
+    },
+    "render_busy": {
+      "title": "Resolve 正在导出",
+      "message": "请等待其完成，或在 Resolve 中停止，然后重试。"
+    },
+    "render_cancelled": {
+      "title": "音频导出已停止",
+      "message": "您的时间线没有变化。可以随时重新开始。"
+    },
+    "locked_timeline": {
+      "title": "无法添加轨道",
+      "message": "时间线可能已锁定或正被他人使用。请在 Resolve 中解锁，或使用副本，然后重试。"
+    },
+    "template_missing": {
+      "title": "缺少字幕模板",
+      "message": "请选择其他字幕样式，然后重试。"
+    },
+    "insert_mismatch": {
+      "title": "部分字幕未放在正确位置",
+      "message": "Resolve 未能将所有字幕放在准确的时间点。请重试，或改用字幕轨道。"
+    },
+    "insert_failed": {
+      "title": "无法添加字幕",
+      "message": "请确认这是您转录的时间线，添加期间保持打开，然后重试。"
+    },
+    "native_waiting": {
+      "title": "字幕尚未放到轨道上",
+      "message": "请从 Resolve 的媒体池插入该片段，然后回到这里。"
+    },
+    "bridge_timeout": {
+      "title": "Resolve 没有响应",
+      "message": "它可能正忙，或有窗口处于打开状态。请关闭 Resolve 中打开的窗口，然后重试。"
+    },
+    "bridge_protocol": {
+      "title": "应用与其 Resolve 脚本不匹配",
+      "message": "请关闭 Resolve 后重新打开，并从其菜单启动 AutoSubs。如果仍然出现，请重新安装本应用。"
+    },
+    "script_not_running": {
+      "title": "AutoSubs 未在 Resolve 中运行",
+      "message": "请在 Resolve 中选择 Workspace > Scripts > AutoSubs，然后重新检查。"
+    },
+    "models_missing": {
+      "title": "缺少模型",
+      "message": "请从模型列表下载，或从文件夹导入，然后重试。"
+    },
+    "no_network": {
+      "title": "没有网络连接",
+      "message": "请连接网络后重试，或从文件夹导入模型。安装后无需联网。"
+    },
+    "download_stalled": {
+      "title": "下载已停止",
+      "message": "连接已中断或速度很慢。请重试，下载会从断点继续。"
+    },
+    "http_error": {
+      "title": "服务器未发送模型",
+      "message": "提供模型的网站出现问题。请稍后重试，或从文件夹导入模型。"
+    },
+    "disk_full": {
+      "title": "磁盘已满",
+      "message": "请释放一些空间后重试。已下载的内容会保留。"
+    },
+    "bad_hash": {
+      "title": "模型文件已损坏",
+      "message": "它不是原始文件，因此未保留。请重试。如果仍然出现，请从文件夹导入模型。"
+    },
+    "unknown_model": {
+      "title": "此模型不可用",
+      "message": "此版本的应用中没有该模型。请在模型列表中选择其他模型。"
+    },
+    "not_a_folder": {
+      "title": "这不是文件夹",
+      "message": "请选择存放模型的文件夹，而不是其中的文件。"
+    },
+    "io_error": {
+      "title": "无法读取或保存文件",
+      "message": "请确认磁盘已连接、有可用空间且允许保存文件，然后重试。"
+    },
+    "audio_missing": {
+      "title": "音频已不存在",
+      "message": "应用只在关闭前保留音频。要更正这一部分，请重新转录全部内容。"
+    },
+    "bad_range": {
+      "title": "这一部分没有音频",
+      "message": "其时间超出了音频范围。请更正字幕的开始和结束时间，然后重试。"
+    },
+    "insert_cancelled": {
+      "title": "已停止添加字幕",
+      "message": "可以随时重新发送。"
+    },
+    "timeline_changed": {
+      "title": "打开了另一条时间线",
+      "message": "请打开这些字幕所属的时间线并重新发送。在全部添加完成之前请保持打开。"
+    },
+    "bridge_failed": {
+      "title": "无法使用共享文件夹",
+      "message": "应用通过该文件夹与 Resolve 通信。请检查磁盘是否已满，以及能否在用户文件夹中保存文件，然后重试。"
     }
   }
 }

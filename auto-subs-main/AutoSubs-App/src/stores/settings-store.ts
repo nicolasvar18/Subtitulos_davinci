@@ -1,9 +1,10 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { platform } from "@tauri-apps/plugin-os";
-import { CaptionStyle, ImportedModel, Settings } from "@/types";
+import { CaptionStyle, CustomFormat, ImportedModel, Settings } from "@/types";
 import { getPreferredUiLanguage, normalizeUiLanguage, initI18n } from "@/i18n";
 import {
+  AUTO_MODEL_ID,
   models,
   withImportedModels,
   modelSupportsLanguage,
@@ -15,7 +16,9 @@ import {
 } from "@/lib/imported-models";
 import { DEFAULT_PRESET_ID } from "@/presets/built-in-presets";
 import { LEGACY_CUE_TIMING } from "@/lib/format-settings";
-import type { CaptionStyleId, CaptionStyleValues } from "@/lib/format-presets";
+import { isAutoLanguageMode } from "@/lib/language-options";
+import { isCustomFormat, pickCustomFormat, readCustomFormat } from "@/lib/custom-format";
+import { CAPTION_STYLE_IDS, type CaptionStyleId, type CaptionStyles, type CaptionStyleValues } from "@/lib/format-presets";
 import { createTauriStorage, hasStoredValue } from "@/lib/tauri-storage";
 
 // ─── Store file config ────────────────────────────────────────────────────
@@ -25,6 +28,15 @@ const STORE_FILE = "autosubs-store.json";
 const STORE_KEY = "settings";
 
 // ─── Default settings ─────────────────────────────────────────────────────
+/**
+ * The automatic model, found by id: it sits last in the catalogue, because the
+ * selection is stored as an index and earlier entries can't move.
+ */
+export const AUTO_MODEL_INDEX = models.findIndex((m) => m.value === AUTO_MODEL_ID);
+
+// Professional subtitle limits, or YouTube's in a build without that preset.
+const DEFAULT_STYLE: CaptionStyleId = CAPTION_STYLE_IDS.includes("standard") ? "standard" : "youtube";
+
 export const DEFAULT_SETTINGS: Settings = {
   // Mode
   audioInputMode: "timeline",
@@ -33,30 +45,24 @@ export const DEFAULT_SETTINGS: Settings = {
   // UI settings
   uiLanguage: "en",
   onboardingCompleted: false,
-  lastSeenVersion: "",
   showEnglishOnlyModels: false,
-  subtitlePanelWidth: 340,
-
-  // Survey notification settings
-  timesDismissedSurvey: 0,
-  lastSurveyDate: new Date().toISOString(),
-
-  // Milestone tracking
-  transcriptionsCompleted: 0,
-  subSlateMilestoneShown: false,
+  // What the window has beside the other pane when it first opens: enough for a 42 character line.
+  subtitlePanelWidth: 380,
 
   // Processing settings
-  model: 0,
+  model: Math.max(0, AUTO_MODEL_INDEX),
   importedModels: [],
   // Always the current catalogue size, so the saved value tells the next
   // version which built-in count the saved `model` index was based on.
   importedModelsBase: models.length,
   language: "auto",
+  languageMode: "single",
+  allowedLanguages: [],
   translate: false,
   targetLanguage: "en",
   enableDTW: true, // gpu enabled by default on mac and linux, disabled by default on windows
   enableForcedAlignment: false,
-  enableGpu: true,
+  enableGpu: false,
   enableVad: true,
   enableDiarize: false,
   maxSpeakers: null,
@@ -66,7 +72,7 @@ export const DEFAULT_SETTINGS: Settings = {
   // Text settings
   // The style's line length until the user sets a maximum.
   textDensity: "auto",
-  maxLinesPerSubtitle: 1,
+  maxLinesPerSubtitle: DEFAULT_STYLE === "standard" ? 2 : 1,
   splitOnPunctuation: true,
   textCase: "none",
   removePunctuation: false,
@@ -80,10 +86,11 @@ export const DEFAULT_SETTINGS: Settings = {
   customMaxWordsPerLine: 3,
   customDensityUnit: "words",
   ...LEGACY_CUE_TIMING,
-  // YouTube, since most people subtitle YouTube videos. Its timing applies
-  // until the user edits it; the values above are then the starting point.
-  formatStyle: "youtube",
+  // Its timing applies until the user edits it; the values above are then the
+  // starting point.
+  formatStyle: DEFAULT_STYLE,
   customTiming: false,
+  customFormat: null,
   sampleTexts: {},
 
   // Resolve settings
@@ -93,7 +100,7 @@ export const DEFAULT_SETTINGS: Settings = {
     aftereffects: [],
     standalone: [],
   },
-  selectedOutputTrack: "1",
+  insertMode: "textplus",
 
   // Caption style
   captionStyle: { source: "autosubs", presetId: DEFAULT_PRESET_ID },
@@ -119,16 +126,31 @@ export function normalizePersistedSettings(persisted: unknown): Partial<Settings
     selectedTemplate,
     presetId,
     captionStyle,
+    // Settings of features this version doesn't have.
+    lastSeenVersion: _lastSeenVersion,
+    timesDismissedSurvey: _timesDismissedSurvey,
+    lastSurveyDate: _lastSurveyDate,
+    transcriptionsCompleted: _transcriptionsCompleted,
+    subSlateMilestoneShown: _subSlateMilestoneShown,
+    selectedOutputTrack: _selectedOutputTrack,
     ...rest
   } = persisted as Record<string, unknown>;
 
   const next = rest as Partial<Settings>;
 
   // Caption styles replace the old line length presets: settings saved before
-  // them, or still on a preset, move to the default style.
-  if (!next.formatStyle || next.formatStyle === "custom") next.formatStyle = DEFAULT_SETTINGS.formatStyle;
+  // them, or still on a preset, move to the default style. So do settings with
+  // a style this version doesn't have.
+  if (!CAPTION_STYLE_IDS.includes(next.formatStyle as CaptionStyleId)) next.formatStyle = DEFAULT_SETTINGS.formatStyle;
   if (["less", "standard", "more"].includes(next.textDensity as string)) next.textDensity = "auto";
   if (typeof next.customTiming !== "boolean") next.customTiming = false;
+
+  if (!isAutoLanguageMode(next.languageMode)) next.languageMode = DEFAULT_SETTINGS.languageMode;
+  next.allowedLanguages = Array.isArray(next.allowedLanguages)
+    ? next.allowedLanguages.filter((code) => typeof code === "string")
+    : [];
+  if (next.insertMode !== "native") next.insertMode = "textplus";
+  next.customFormat = readCustomFormat(next.customFormat, CAPTION_STYLE_IDS);
 
   // Imported models arrived after the index format, so older files have none.
   // The built-in count may differ from the version that saved the file.
@@ -191,6 +213,13 @@ interface SettingsStore extends Settings {
    * line count when known.
    */
   applyFormatStyle: (style: CaptionStyleId, values?: CaptionStyleValues) => void;
+  /**
+   * Change the layout or timing by hand. A result that differs from its style
+   * is saved as the Custom preset.
+   */
+  editFormat: (patch: Partial<CustomFormat>, styles: Partial<CaptionStyles> | null) => void;
+  /** Use this Custom format and save it. */
+  applyCustomFormat: (format: CustomFormat) => void;
   resetSettings: () => void;
   /** Append an imported model; it lands after every existing model. */
   addImportedModel: (model: ImportedModel) => void;
@@ -241,17 +270,19 @@ export const useSettingsStore = create<SettingsStore>()(
           ...(values ? { maxLinesPerSubtitle: values.maxLinesPerSubtitle } : {}),
         }),
 
+      editFormat: (patch, styles) =>
+        set((state) => {
+          const next = pickCustomFormat({ ...state, ...patch });
+          return { ...patch, ...(isCustomFormat(next, styles) ? { customFormat: next } : {}) };
+        }),
+
+      applyCustomFormat: (format) => set({ ...format, customFormat: format }),
+
       resetSettings: () =>
         set((state) => ({
           ...DEFAULT_SETTINGS,
           uiLanguage: getPreferredUiLanguage(),
           onboardingCompleted: true,
-          // Preserve milestone tracking and usage data
-          transcriptionsCompleted: state.transcriptionsCompleted,
-          subSlateMilestoneShown: state.subSlateMilestoneShown,
-          timesDismissedSurvey: state.timesDismissedSurvey,
-          lastSurveyDate: state.lastSurveyDate,
-          lastSeenVersion: state.lastSeenVersion,
           // Imported models are the user's files, not preferences.
           importedModels: state.importedModels,
         })),
@@ -291,6 +322,8 @@ export const useSettingsStore = create<SettingsStore>()(
           isHydrated,
           updateSetting,
           applyFormatStyle,
+          editFormat,
+          applyCustomFormat,
           resetSettings,
           addImportedModel,
           renameImportedModel,

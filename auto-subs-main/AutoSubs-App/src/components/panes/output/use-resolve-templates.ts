@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { useResolve } from "@/contexts/ResolveContext";
 import { isAutoSubsTemplate } from "@/lib/caption-style";
+import { errorLine } from "@/lib/explain-error";
 import type { Template } from "@/types";
 
 /** How long to wait for Resolve before assuming it will not answer. */
@@ -66,7 +67,7 @@ export function useResolveTemplates(active: boolean): ResolveTemplatesState {
             try {
                 await refreshTemplates({ force });
             } catch (err) {
-                setError(err instanceof Error ? err.message : String(err));
+                setError(errorLine(err, t, t("captions.errors.templatesFailed")));
                 setTimedOut(true);
             } finally {
                 settled = true;

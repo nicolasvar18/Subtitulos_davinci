@@ -11,24 +11,39 @@ import { useResolve } from "@/contexts/ResolveContext";
 import { useAdobe } from "@/contexts/AdobeContext";
 import { useIntegration } from "@/contexts/IntegrationContext";
 import { useErrorDialog } from "@/contexts/ErrorDialogContext";
+import { useModelDownloads } from "@/contexts/ModelDownloadContext";
 import { ResolveApiError } from "@/api/resolve-api";
-import SubSlateCard from "@/components/dialogs/subslate-card";
-import type { TranscriptionOptions, EnsureModelsRequest, EnsureModelsResponse, TimelineInfo } from "@/types";
+import { deleteSessionAudio } from "@/api/local-api";
+import type { EnsureModelsRequest, EnsureModelsResponse, Model, Settings, TimelineInfo } from "@/types";
 import type { Integration } from "@/contexts/IntegrationContext";
 import type { ProcessingStep } from "@/lib/transcription";
 import { getActiveCensorWords } from "@/censor/merge";
-import { describeError } from "@/lib/transcription";
-import { buildVocabularyPrompt } from "@/lib/key-terms";
-import { toLayoutOptions } from "@/lib/layout-options";
+import { isCancellation } from "@/lib/error-codes";
+import { explainError } from "@/lib/explain-error";
+import { isAutoModel } from "@/lib/models";
+import { toEnsureModelsRequest, toRunInfo, toTranscriptionOptions, usesForcedAlignment } from "@/lib/run-options";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { useBatchStore, type BatchItem } from "@/stores/batch-store";
 import { inspectWhisperModel } from "@/components/dialogs/import-model-dialog";
 import { tryClaimRun } from "@/lib/run-lock";
 
-// The layout options as transcribe_audio names them.
-function transcribeLayoutOptions(settings: Parameters<typeof toLayoutOptions>[0]) {
-  const { textDensity, ...layout } = toLayoutOptions(settings);
-  return { density: textDensity, ...layout };
+/** The parts of a finished transcription this file reads. */
+interface TranscriptionResult {
+  segments?: unknown[];
+  reviewSpans?: unknown[];
+  /** 16 kHz copy of what was transcribed, kept for this session. */
+  audioPath?: string;
+  /** Why the text was left in its own language. */
+  translationError?: string | null;
+}
+
+/** Nobody speaks in the audio: there is neither text nor speech to look at. */
+const isSilent = (result: TranscriptionResult) => !result.segments?.length && !result.reviewSpans?.length;
+
+/** The settings and model a run uses, read once when it starts. */
+interface RunSetup {
+  settings: Settings;
+  model: Model;
 }
 
 /**
@@ -92,51 +107,10 @@ export function TranscriptionRunProvider({
   const showQueue = useWorkspaceStore((s) => s.showQueue);
   const updateBatchItem = useBatchStore((s) => s.update);
   const cancelRemainingBatch = useBatchStore((s) => s.cancelRemaining);
-  const {
-    selectedInputTracksByApp,
-    model,
-    language,
-    translate,
-    targetLanguage,
-    audioInputMode,
-    enableDTW,
-    enableForcedAlignment,
-    enableGpu,
-    enableVad,
-    enableDiarize,
-    maxSpeakers,
-    diarizeBackend,
-    textCase,
-    removePunctuation,
-    enableCensor,
-    censorStyle,
-    customPrompt,
-    keyTerms,
-    transcriptionsCompleted,
-    subSlateMilestoneShown,
-  } = useSettingsStore(
+  const { selectedInputTracksByApp, audioInputMode } = useSettingsStore(
     useShallow((s) => ({
       selectedInputTracksByApp: s.selectedInputTracksByApp,
-      model: s.model,
-      language: s.language,
-      translate: s.translate,
-      targetLanguage: s.targetLanguage,
       audioInputMode: s.audioInputMode,
-      enableDTW: s.enableDTW,
-      enableForcedAlignment: s.enableForcedAlignment,
-      enableGpu: s.enableGpu,
-      enableVad: s.enableVad,
-      enableDiarize: s.enableDiarize,
-      maxSpeakers: s.maxSpeakers,
-      diarizeBackend: s.diarizeBackend,
-      textCase: s.textCase,
-      removePunctuation: s.removePunctuation,
-      enableCensor: s.enableCensor,
-      censorStyle: s.censorStyle,
-      customPrompt: s.customPrompt,
-      keyTerms: s.keyTerms,
-      transcriptionsCompleted: s.transcriptionsCompleted,
-      subSlateMilestoneShown: s.subSlateMilestoneShown,
     })),
   );
   const updateSetting = useSettingsStore((s) => s.updateSetting);
@@ -197,7 +171,8 @@ export function TranscriptionRunProvider({
     setupEventListeners,
   } = useProgress();
   const { showError } = useErrorDialog();
-  const { t: tErr } = useTranslation();
+  const { requestModels } = useModelDownloads();
+  const { t } = useTranslation();
 
   const [isProcessing, setIsProcessing] = React.useState(false);
   const [, setTranscriptionProgress] = React.useState(0);
@@ -223,28 +198,6 @@ export function TranscriptionRunProvider({
   );
   // Set by Cancel; the batch loop stops before its next file.
   const batchCancelRef = React.useRef(false);
-  const [showSubSlate, setShowSubSlate] = React.useState(false);
-
-  const willUseForcedAlignment = enableForcedAlignment && !translate;
-
-  React.useEffect(() => {
-    const cleanup = setupEventListeners({
-      targetLanguage,
-      language,
-      enableForcedAlignment: willUseForcedAlignment,
-      enableDiarize,
-      audioInputMode: effectiveMode,
-    });
-
-    return cleanup;
-  }, [
-    setupEventListeners,
-    targetLanguage,
-    language,
-    willUseForcedAlignment,
-    enableDiarize,
-    effectiveMode,
-  ]);
 
   React.useEffect(() => {
     if (effectiveMode === "timeline" && isExporting) {
@@ -284,58 +237,14 @@ export function TranscriptionRunProvider({
     setIsExporting,
   ]);
 
-  // The settings a run uses, read when it starts. A batch reads them once,
-  // so every file in it is transcribed the same way.
-  const speakerLimit =
-    typeof maxSpeakers === "number" && !isNaN(maxSpeakers)
-      ? Math.floor(maxSpeakers) || null
-      : null;
-
-  const buildEnsureModelsRequest = (): EnsureModelsRequest => ({
-    model: modelsState[model].value,
-    enableVad,
-    enableDiarize,
-    enableForcedAlignment: willUseForcedAlignment,
-    maxSpeakers: speakerLimit,
-    diarizeBackend,
-    asrModelPath: modelsState[model]?.importedPath,
-  });
-
-  const buildTranscriptionOptions = (
-    audioInfo: { path: string; offset: number },
-    modelPaths: EnsureModelsResponse,
-    // A batch passes the settings it saves with each result, so a reset mid-batch can't change later files.
-    settings: Parameters<typeof toLayoutOptions>[0] = useSettingsStore.getState(),
-  ): TranscriptionOptions => {
-    return {
-      audioPath: audioInfo.path,
-      offset: Math.round(audioInfo.offset * 1000) / 1000,
-      model: modelsState[model].value,
-      lang: language,
-      translate,
-      targetLanguage,
-      enableDtw: enableDTW,
-      enableVad,
-      enableForcedAlignment: willUseForcedAlignment,
-      enableGpu,
-      enableDiarize,
-      maxSpeakers: speakerLimit,
-      diarizeBackend,
-      ...transcribeLayoutOptions(settings),
-      textCase,
-      removePunctuation,
-      censoredWords: enableCensor ? getActiveCensorWords(useSettingsStore.getState()) : [],
-      censorStyle,
-      customPrompt: buildVocabularyPrompt(keyTerms, customPrompt),
-      asrModelPath: modelPaths.asrModelPath,
-      vadModelPath: modelPaths.vadModelPath,
-      diarizeSegmentPath: modelPaths.diarizeSegmentPath,
-      diarizeEmbeddingPath: modelPaths.diarizeEmbeddingPath,
-      diarizeSortformerPath: modelPaths.diarizeSortformerPath,
-      alignerModelDir: modelPaths.alignerDir,
-    };
-
-  };
+  /** The steps this run will go through, for the progress list. */
+  const followProgress = ({ settings, model }: RunSetup, mode: "file" | "timeline") =>
+    setupEventListeners({
+      enableForcedAlignment: usesForcedAlignment(settings, model),
+      enableDiarize: settings.enableDiarize,
+      detectsLanguage: isAutoModel(model) && settings.language === "auto",
+      audioInputMode: mode,
+    });
 
   // One run at a time, from the click until the run has fully settled. That
   // covers the imported-model file check before isProcessing is set, and a
@@ -362,28 +271,33 @@ export function TranscriptionRunProvider({
     }
   };
 
-  /** Checks every run needs before anything starts. False: don't start. */
-  const checkReadyToRun = async (): Promise<boolean> => {
-    if (translate && language !== "auto" && language === targetLanguage) {
-      showError({
-        title: tErr("errorDialog.sameLanguageSourceAndTarget.title", "Source and target language are the same"),
-        message: tErr("errorDialog.sameLanguageSourceAndTarget.message", "Please choose a different source or target language before translating."),
-        reportable: false,
-      });
-      return false;
-    }
+  /**
+   * Checks every run needs before anything starts, and asks before it has to
+   * download a model. Null: don't start.
+   */
+  const prepareRun = async ({ settings, model }: RunSetup): Promise<EnsureModelsRequest | null> => {
     // An imported model is used where it was saved, so it can have been moved
     // or deleted since. Check before anything starts, in the user's language.
-    const selectedModel = modelsState[model];
-    if (selectedModel?.importedPath) {
-      const info = await inspectWhisperModel(
-        selectedModel.importedPath,
-        tErr,
-        tErr("models.imported.errors.missingTitle"),
-      );
-      if (!info) return false;
+    if (model.importedPath) {
+      const info = await inspectWhisperModel(model.importedPath, t, t("models.imported.errors.missingTitle"));
+      if (!info) return null;
     }
-    return true;
+    try {
+      return await requestModels(toEnsureModelsRequest(settings, model));
+    } catch (error) {
+      console.error("Checking the models failed:", error);
+      showError(explainError(error, t, t("errorDialog.modelsFailed")));
+      return null;
+    }
+  };
+
+  /** The audio of earlier runs was only for listening to their transcripts. */
+  const forgetSessionAudio = () =>
+    deleteSessionAudio().catch((error) => console.error("Deleting the session audio failed:", error));
+
+  const readSetup = (): RunSetup => {
+    const settings = useSettingsStore.getState();
+    return { settings, model: modelsState[settings.model] };
   };
 
   /**
@@ -391,8 +305,13 @@ export function TranscriptionRunProvider({
    * Each result is saved, not opened, so a file finishing never takes over
    * the screen; a failure is recorded on its file and the rest carry on.
    */
-  const runBatch = async (items: BatchItem[]) => {
-    if (items.length === 0 || !(await checkReadyToRun())) {
+  const runBatch = async (items: BatchItem[], { isRetry = false } = {}) => {
+    // Read once, so every file in the batch is transcribed the same way.
+    const { settings: current, model } = readSetup();
+    const setup: RunSetup = { settings: { ...current, audioInputMode: "file" }, model };
+    const { settings } = setup;
+    const request = items.length > 0 ? await prepareRun(setup) : null;
+    if (!request) {
       for (const item of items) updateBatchItem(item.id, { status: "cancelled" });
       return;
     }
@@ -401,18 +320,18 @@ export function TranscriptionRunProvider({
     cancelRequestedRef.current = false;
     setIsProcessing(true);
     showQueue();
-    const settings = { ...useSettingsStore.getState(), audioInputMode: "file" as const };
-    let completed = 0;
+    if (!isRetry) await forgetSessionAudio();
 
     try {
       let modelPaths: EnsureModelsResponse;
       try {
-        modelPaths = await invoke<EnsureModelsResponse>("ensure_models", {
-          request: buildEnsureModelsRequest(),
-        });
+        modelPaths = await invoke<EnsureModelsResponse>("ensure_models", { request });
       } catch (error) {
-        const { message } = describeError(error, tErr("errorDialog.transcriptionFailed", "Transcription failed"));
-        for (const item of items) updateBatchItem(item.id, { status: "failed", error: message });
+        const cancelled = batchCancelRef.current || isCancellation(error);
+        const { title, message } = explainError(error, t, t("errorDialog.modelsFailed"));
+        for (const item of items) {
+          updateBatchItem(item.id, cancelled ? { status: "cancelled" } : { status: "failed", error: `${title}. ${message}` });
+        }
         return;
       }
 
@@ -420,41 +339,39 @@ export function TranscriptionRunProvider({
         if (batchCancelRef.current) break;
         updateBatchItem(item.id, { status: "running", error: undefined });
         clearProgressSteps();
-        setupEventListeners({
-          targetLanguage,
-          language,
-          enableForcedAlignment: willUseForcedAlignment,
-          enableDiarize,
-          audioInputMode: "file",
-        });
+        followProgress(setup, "file");
 
         try {
           const audioInfo = await getSourceAudio("file", item.path, []);
           if (!audioInfo) throw new Error("cancelled");
-          const transcript = await invoke("transcribe_audio", {
-            options: buildTranscriptionOptions(audioInfo, modelPaths, settings),
-          });
+          const options = toTranscriptionOptions(settings, model, audioInfo, modelPaths, getActiveCensorWords(settings));
+          const transcript = await invoke<TranscriptionResult>("transcribe_audio", { options });
           completeAllProgressSteps();
-          const saved = await saveTranscriptionResult(transcript as any, settings, item.path, "");
+          if (isSilent(transcript)) {
+            updateBatchItem(item.id, { status: "failed", error: t("errorDialog.noSpeech.title") });
+            continue;
+          }
+          const saved = await saveTranscriptionResult(
+            transcript,
+            settings,
+            item.path,
+            "",
+            toRunInfo(options, transcript.audioPath),
+          );
           updateBatchItem(item.id, {
             status: "done",
             filename: saved.filename,
             speakerCount: saved.speakers.length,
           });
-          completed++;
           await onTranscriptCreated?.();
         } catch (error) {
-          const isCancellation =
-            batchCancelRef.current ||
-            (error instanceof Error && /cancell?ed/i.test(error.message)) ||
-            (typeof error === "string" && /cancell?ed/i.test(error));
-          if (isCancellation) {
+          if (batchCancelRef.current || isCancellation(error)) {
             updateBatchItem(item.id, { status: "cancelled" });
             break;
           }
           console.error(`Transcription of ${item.name} failed:`, error);
-          const { message } = describeError(error, tErr("errorDialog.transcriptionFailed", "Transcription failed"));
-          updateBatchItem(item.id, { status: "failed", error: message });
+          const { code, title, message } = explainError(error, t, t("errorDialog.transcriptionFailed"));
+          updateBatchItem(item.id, { status: "failed", error: code ? `${title}. ${message}` : message });
           cancelAllProgressSteps();
         }
       }
@@ -462,9 +379,6 @@ export function TranscriptionRunProvider({
       if (batchCancelRef.current) cancelRemainingBatch();
       setIsProcessing(false);
       setTranscriptionProgress(0);
-      if (completed > 0) {
-        updateSetting("transcriptionsCompleted", (transcriptionsCompleted ?? 0) + completed);
-      }
       await checkDownloadedModels();
     }
   };
@@ -477,7 +391,7 @@ export function TranscriptionRunProvider({
     setRunPending(true);
     try {
       updateBatchItem(item.id, { status: "queued", error: undefined });
-      await runBatch([item]);
+      await runBatch([item], { isRetry: true });
     } finally {
       release();
       setRunPending(false);
@@ -496,35 +410,37 @@ export function TranscriptionRunProvider({
       return;
     }
 
-    if (!(await checkReadyToRun())) return;
+    const setup = readSetup();
+    const { settings, model } = setup;
+    const request = await prepareRun(setup);
+    if (!request) return;
 
     setIsProcessing(true);
     setTranscriptionProgress(0);
     clearProgressSteps();
     showRunning();
+    await forgetSessionAudio();
     // Anything short of a saved transcript (failure, cancel, a cancelled
     // export) sends the right pane back to the source it came from.
     let succeeded = false;
 
-    setupEventListeners({
-      targetLanguage,
-      language,
-      enableForcedAlignment: willUseForcedAlignment,
-      enableDiarize,
-      audioInputMode: effectiveMode,
-    });
+    followProgress(setup, effectiveMode);
 
     try {
-      const ensureModelsRequest = buildEnsureModelsRequest();
-
-      const [audioInfo, modelPaths] = await Promise.all([
-        getSourceAudio(
-          effectiveMode,
-          fileInput,
-          activeSelectedTracks,
-        ),
-        invoke<EnsureModelsResponse>("ensure_models", { request: ensureModelsRequest }),
-      ]);
+      const exporting = getSourceAudio(effectiveMode, fileInput, activeSelectedTracks);
+      const preparing = invoke<EnsureModelsResponse>("ensure_models", { request });
+      let audioInfo: { path: string; offset: number } | null;
+      let modelPaths: EnsureModelsResponse;
+      try {
+        [audioInfo, modelPaths] = await Promise.all([exporting, preparing]);
+      } catch (error) {
+        // One of them failed. Stop the other and wait for it, or the next run
+        // would find it still going.
+        cancelRequestedRef.current = true;
+        await invoke("cancel_transcription").catch((reason) => console.error("Stopping the run failed:", reason));
+        await Promise.allSettled([exporting, preparing]);
+        throw error;
+      }
 
       if (!audioInfo) {
         // `getSourceAudio` returns null only on user-initiated cancellation.
@@ -533,50 +449,48 @@ export function TranscriptionRunProvider({
         return;
       }
 
-      const options = buildTranscriptionOptions(audioInfo, modelPaths);
+      const options = toTranscriptionOptions(
+        settings,
+        model,
+        { ...audioInfo, frameRate: effectiveMode === "timeline" ? timelineInfo.frameRate : undefined },
+        modelPaths,
+        getActiveCensorWords(settings),
+      );
 
-      const transcript = await invoke("transcribe_audio", { options });
+      const transcript = await invoke<TranscriptionResult>("transcribe_audio", { options });
 
       completeAllProgressSteps();
 
-      if ((transcript as { translationError?: string }).translationError) {
-        toast.warning(
-          tErr("errorDialog.translationUnavailable.title", "Translation unavailable"),
-          {
-            description: tErr(
-              "errorDialog.translationUnavailable.message",
-              "Couldn't reach the translation service. Your subtitles were kept in the original language.",
-            ),
-            duration: 10000,
-          },
-        );
+      if (isSilent(transcript)) {
+        showError({
+          title: t("errorDialog.noSpeech.title"),
+          message: t(effectiveMode === "timeline" ? "errorDialog.noSpeech.timeline" : "errorDialog.noSpeech.file"),
+          reportable: false,
+        });
+        return;
+      }
+
+      if (transcript.translationError) {
+        toast.warning(t("errorDialog.notTranslated.title"), {
+          description: t("errorDialog.notTranslated.message"),
+          duration: 10000,
+        });
       }
 
       await processTranscriptionResults(
-        transcript as any,
-        useSettingsStore.getState(),
+        transcript,
+        settings,
         fileInput,
         timelineInfo.timelineId,
+        toRunInfo(options, transcript.audioPath),
       );
       await onTranscriptCreated?.();
       succeeded = true;
       showDocument();
-
-      const nextCount = (transcriptionsCompleted ?? 0) + 1;
-      updateSetting("transcriptionsCompleted", nextCount);
-      if (nextCount >= 10 && !subSlateMilestoneShown) {
-        setShowSubSlate(true);
-      }
     } catch (error) {
-      console.error("Transcription failed:", error);
-
       // User-initiated cancellation is a normal path, not an error.
-      const isCancellation =
-        (error instanceof Error && /cancell?ed/i.test(error.message)) ||
-        (typeof error === "string" && /cancell?ed/i.test(error));
-      if (isCancellation) {
-        return;
-      }
+      if (isCancellation(error)) return;
+      console.error("Transcription failed:", error);
 
       // End the run explicitly. Nothing else does, and a run that is neither
       // complete nor cancelled leaves the stepper mid-flight and pins the right
@@ -589,13 +503,9 @@ export function TranscriptionRunProvider({
       const isExportFailure =
         error instanceof ResolveApiError &&
         (error.func === "ExportAudio" || error.func === "GetExportProgress");
-
-      const fallbackTitle = isExportFailure
-        ? tErr("errorDialog.exportFailed", "Audio export failed")
-        : tErr("errorDialog.transcriptionFailed", "Transcription failed");
-
-      const { title, message, detail } = describeError(error, fallbackTitle);
-      showError({ title, message, detail });
+      showError(
+        explainError(error, t, t(isExportFailure ? "errorDialog.exportFailed" : "errorDialog.transcriptionFailed")),
+      );
     } finally {
       setIsProcessing(false);
       setTranscriptionProgress(0);
@@ -664,14 +574,6 @@ export function TranscriptionRunProvider({
   return (
     <TranscriptionRunContext.Provider value={value}>
       {children}
-      <SubSlateCard
-        open={showSubSlate}
-        onClose={() => {
-          setShowSubSlate(false);
-          updateSetting("subSlateMilestoneShown", true);
-        }}
-        milestone="10 transcriptions complete"
-      />
     </TranscriptionRunContext.Provider>
   );
 }

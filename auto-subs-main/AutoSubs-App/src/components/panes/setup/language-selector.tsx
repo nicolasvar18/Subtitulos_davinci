@@ -1,218 +1,207 @@
 import * as React from "react"
-import { Globe, Languages, Check, Cpu, Cloud } from "lucide-react"
-import {
-    Command,
-    CommandEmpty,
-    CommandInput,
-    CommandItem,
-    CommandList,
-    Dot,
-    PillButton,
-    Segmented,
-    Switch,
-    Tooltip,
-} from "@/components/kit"
+import { Globe, Languages } from "lucide-react"
+import { useShallow } from "zustand/react/shallow"
+import { Dot, PillButton, RadioCards, Segmented, Switch } from "@/components/kit"
+import { LanguageList } from "@/components/shared/language-list"
 import { useSettingsStore } from "@/stores/settings-store"
-import { languages, translateLanguages, getTranslationMethod } from "@/lib/languages"
-import { models, modelSupportsLanguage, withImportedModels } from "@/lib/models"
-import { cn } from "@/lib/utils"
+import { LANGUAGE_CHOICES, languageChoice, type LanguageChoice } from "@/lib/language-options"
+import { translationTargets, willTranslate } from "@/lib/translation"
+import { isAutoModel, models, modelSupportsLanguage, withImportedModels } from "@/lib/models"
 import { useTranslation } from "react-i18next"
+import type { Model } from "@/types"
 
 export function LanguageSelector() {
-    const { t } = useTranslation()
     const model = useSettingsStore((s) => s.model)
     const importedModels = useSettingsStore((s) => s.importedModels)
-    const language = useSettingsStore((s) => s.language)
-    const targetLanguage = useSettingsStore((s) => s.targetLanguage)
-    const translate = useSettingsStore((s) => s.translate)
-    const updateSetting = useSettingsStore((s) => s.updateSetting)
-    const [languageTab, setLanguageTab] = React.useState<'source' | 'translate'>('source')
     const currentModel = withImportedModels(importedModels)[model]
-    // Omni-ASR handles 1600+ languages beyond the source list, so an unlisted
-    // language is a cue to fall back to it in auto-detect mode.
-    const omniAsrIndex = React.useMemo(
-        () => models.findIndex((m) => m.value === "omni-asr-1b-ctc"),
-        []
+    return isAutoModel(currentModel)
+        ? <AutomaticLanguage />
+        : <ModelLanguage model={currentModel} />
+}
+
+/** How the automatic model finds out which languages are spoken. */
+function AutomaticLanguage() {
+    const { t, i18n } = useTranslation()
+    const settings = useSettingsStore(
+        useShallow((s) => ({
+            language: s.language,
+            languageMode: s.languageMode,
+            allowedLanguages: s.allowedLanguages,
+        })),
     )
-    const sourceInputRef = React.useRef<HTMLInputElement>(null)
-    const translateInputRef = React.useRef<HTMLInputElement>(null)
+    const updateSetting = useSettingsStore((s) => s.updateSetting)
+    const choice = languageChoice(settings)
+    const { allowedLanguages } = settings
+    // The language to go back to when the user tries other choices first.
+    const lastFixed = React.useRef(settings.language)
+
+    const choose = (next: LanguageChoice) => {
+        if (settings.language !== "auto") lastFixed.current = settings.language
+        if (next === "fixed") {
+            updateSetting("language", lastFixed.current === "auto" ? i18n.language : lastFixed.current)
+            return
+        }
+        updateSetting("language", "auto")
+        updateSetting("languageMode", next)
+    }
+
+    return (
+        <div data-region="language-automatic" className="flex flex-col">
+            <RadioCards<LanguageChoice>
+                size="sm"
+                className="p-2.5"
+                aria-label={t("actionBar.language.title")}
+                value={choice}
+                onValueChange={choose}
+                options={LANGUAGE_CHOICES.map((value) => ({
+                    value,
+                    label: t(`actionBar.language.choice.${value}.title`),
+                    description: t(`actionBar.language.choice.${value}.description`),
+                }))}
+            />
+            {choice === "fixed" && (
+                <LanguageList
+                    className="max-h-[230px] border-t"
+                    selected={[settings.language]}
+                    onPick={(code) => updateSetting("language", code)}
+                />
+            )}
+            {choice === "list" && (
+                <>
+                    <p role="status" className="border-t px-4 pt-3 text-xs text-muted-foreground">
+                        {allowedLanguages.length === 0
+                            ? t("actionBar.language.listEmpty")
+                            : t("actionBar.language.count", { count: allowedLanguages.length })}
+                    </p>
+                    <LanguageList
+                        className="max-h-[230px]"
+                        selected={allowedLanguages}
+                        onPick={(code) =>
+                            updateSetting(
+                                "allowedLanguages",
+                                allowedLanguages.includes(code)
+                                    ? allowedLanguages.filter((allowed) => allowed !== code)
+                                    : [...allowedLanguages, code],
+                            )
+                        }
+                    />
+                </>
+            )}
+        </div>
+    )
+}
+
+// Omni-ASR knows 1600+ languages, many more than the list, so a language that
+// isn't listed is a cue to use it and let it find out.
+const omniAsrIndex = models.findIndex((m) => m.value === "omni-asr-1b-ctc")
+
+/** The language control of every other model, and what it can translate into. */
+function ModelLanguage({ model }: { model: Model | undefined }) {
+    const { t } = useTranslation()
+    const settings = useSettingsStore(
+        useShallow((s) => ({ language: s.language, targetLanguage: s.targetLanguage, translate: s.translate })),
+    )
+    const updateSetting = useSettingsStore((s) => s.updateSetting)
+    const [tab, setTab] = React.useState<"source" | "translate">("source")
+    const inputRef = React.useRef<HTMLInputElement>(null)
+    const targets = translationTargets(model, settings.language)
+    const translates = willTranslate(settings, model)
+    const showTranslation = targets.length > 0 && tab === "translate"
 
     React.useEffect(() => {
         const timer = setTimeout(() => {
-            const input = languageTab === 'source' ? sourceInputRef.current : translateInputRef.current
-            if (input) {
-                input.focus()
-                input.select()
-            }
+            inputRef.current?.focus()
+            inputRef.current?.select()
         }, 50)
         return () => clearTimeout(timer)
-    }, [languageTab])
+    }, [tab])
+
+    const switchTranslation = (on: boolean) => {
+        if (on && !targets.includes(settings.targetLanguage)) updateSetting("targetLanguage", targets[0])
+        updateSetting("translate", on)
+    }
 
     return (
-        <div>
-            {languageTab === "source" ? (
-            <div className="border-b">
-                <Command
+        <div data-region="language-model">
+            {showTranslation ? (
+                <LanguageList
+                    key="translate"
+                    inputRef={inputRef}
                     className="max-h-[280px] rounded-b-none"
-                    onAction={(value) => updateSetting("language", value)}
-                >
-                    <CommandInput ref={sourceInputRef} placeholder={t("actionBar.language.searchSourcePlaceholder")} />
-                    <CommandEmpty className="p-0">
-                        <div className="px-4 py-3 text-center">
-                            <p className="text-sm text-muted-foreground">
-                                {t("actionBar.language.noLanguageFound")}
-                            </p>
-                            {omniAsrIndex !== -1 && (
-                                <>
-                                    <p className="mt-1 text-xs text-muted-foreground">
-                                        {t("actionBar.language.notListedHint")}
-                                    </p>
-                                    <PillButton
-                                        variant="outline"
-                                        size="sm"
-                                        className="mt-2"
-                                        onClick={() => {
-                                            updateSetting("language", "auto")
-                                            updateSetting("model", omniAsrIndex)
-                                        }}
-                                    >
-                                        {t("actionBar.language.useOmniAsr")}
-                                    </PillButton>
-                                </>
-                            )}
-                        </div>
-                    </CommandEmpty>
-                    <CommandList>
-                        {languages.map((lang) => {
-                            const supported = currentModel
-                                ? modelSupportsLanguage(currentModel, lang.value)
-                                : true
-                            // Disable selecting the translation target as the
-                            // source language — translating a language to itself
-                            // is a no-op and almost always a mistake.
-                            const isTargetLang = translate && lang.value === targetLanguage
-                            return (
-                                <CommandItem
-                                    value={lang.value}
-                                    label={lang.label}
-                                    key={lang.value}
-                                    disabled={isTargetLang}
-                                    className={cn(
-                                        !supported && "opacity-40 pointer-events-auto"
-                                    )}
-                                >
-                                    <Check
-                                        className={cn(
-                                            "mr-2 size-4",
-                                            lang.value === language
-                                                ? "opacity-100"
-                                                : "opacity-0"
-                                        )}
-                                    />
-                                    {lang.label}
-                                </CommandItem>
-                            )
-                        })}
-                    </CommandList>
-                </Command>
-            </div>
-            ) : (
-            <div className="border-b">
-                <Command
-                    className="max-h-[280px] rounded-b-none"
-                    onAction={(value) => {
-                        updateSetting("targetLanguage", value)
-                        if (!translate) updateSetting("translate", true)
+                    codes={targets}
+                    searchLabel={t("actionBar.language.searchTargetPlaceholder")}
+                    selected={translates ? [settings.targetLanguage] : []}
+                    onPick={(code) => {
+                        updateSetting("targetLanguage", code)
+                        updateSetting("translate", true)
                     }}
-                >
-                    <CommandInput
-                        ref={translateInputRef}
-                        placeholder={t("actionBar.language.searchTargetPlaceholder")}
-                        className="pr-2"
-                        endControl={
-                            <Switch
-                                aria-label={t("actionBar.language.translate")}
-                                checked={translate}
-                                onCheckedChange={(checked) => updateSetting("translate", checked)}
-                            />
-                        }
-                    />
-                    <CommandEmpty>{t("actionBar.language.noLanguageFound")}</CommandEmpty>
-                    <CommandList>
-                        {translateLanguages.map((lang) => {
-                            const method = currentModel
-                                ? getTranslationMethod(currentModel.engine, language, lang.value)
-                                : "google"
-                            // Disable selecting the source language as the
-                            // translation target — translating a language
-                            // to itself is a no-op and almost always a mistake.
-                            const isSourceLang = lang.value === language
-                            return (
-                            <CommandItem
-                                value={lang.value}
-                                label={lang.label}
-                                key={lang.value}
-                                disabled={isSourceLang}
+                    endControl={
+                        <Switch
+                            aria-label={t("actionBar.language.translate")}
+                            checked={translates}
+                            onCheckedChange={switchTranslation}
+                        />
+                    }
+                />
+            ) : (
+                <LanguageList
+                    key="source"
+                    inputRef={inputRef}
+                    className="max-h-[280px] rounded-b-none"
+                    withAuto
+                    selected={[settings.language]}
+                    onPick={(code) => updateSetting("language", code)}
+                    dimmed={(code) => Boolean(model) && !modelSupportsLanguage(model!, code)}
+                    notFound={omniAsrIndex !== -1 && (
+                        <>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                                {t("actionBar.language.notListedHint")}
+                            </p>
+                            <PillButton
+                                variant="outline"
+                                size="sm"
+                                className="mt-2"
+                                onClick={() => {
+                                    updateSetting("language", "auto")
+                                    updateSetting("model", omniAsrIndex)
+                                }}
                             >
-                                <Check
-                                    className={cn(
-                                        "mr-2 size-4",
-                                        lang.value === targetLanguage
-                                            ? "opacity-100"
-                                            : "opacity-0"
-                                    )}
-                                />
-                                {lang.label}
-                                <Tooltip label={method === "native" ? "Model translation" : "Google Translate"}>
-                                    <div className="ml-auto mr-2" onPointerDown={(e) => e.stopPropagation()}>
-                                        {method === "native" ? (
-                                            <Cpu
-                                                className="size-3.5 text-muted-foreground"
-                                                aria-label={t("actionBar.language.nativeTranslation")}
-                                            />
-                                        ) : (
-                                            <Cloud
-                                                className="size-3.5 text-muted-foreground"
-                                                aria-label={t("actionBar.language.googleTranslation")}
-                                            />
-                                        )}
-                                    </div>
-                                </Tooltip>
-                            </CommandItem>
-                            )
-                        })}
-                    </CommandList>
-                </Command>
-            </div>
+                                {t("actionBar.language.useOmniAsr")}
+                            </PillButton>
+                        </>
+                    )}
+                />
             )}
-            <Segmented
-                size="md"
-                className="m-2"
-                aria-label={t("actionBar.language.source")}
-                value={languageTab}
-                onValueChange={setLanguageTab}
-                options={[
-                    {
-                        value: "source",
-                        label: (
-                            <span className="inline-flex items-center gap-1.5">
-                                <Globe aria-hidden="true" />
-                                {t("actionBar.language.source")}
-                            </span>
-                        ),
-                    },
-                    {
-                        value: "translate",
-                        label: (
-                            <span className="inline-flex items-center gap-1.5">
-                                <Languages aria-hidden="true" />
-                                {t("actionBar.language.translate")}
-                                {translate && <Dot />}
-                            </span>
-                        ),
-                    },
-                ]}
-            />
+            {targets.length > 0 && (
+                <div className="border-t p-2">
+                    <Segmented
+                        aria-label={t("actionBar.language.title")}
+                        value={showTranslation ? "translate" : "source"}
+                        onValueChange={setTab}
+                        options={[
+                            {
+                                value: "source",
+                                label: (
+                                    <span className="inline-flex items-center gap-1.5">
+                                        <Globe aria-hidden="true" />
+                                        {t("actionBar.language.source")}
+                                    </span>
+                                ),
+                            },
+                            {
+                                value: "translate",
+                                label: (
+                                    <span className="inline-flex items-center gap-1.5">
+                                        <Languages aria-hidden="true" />
+                                        {t("actionBar.language.translate")}
+                                        {translates && <Dot />}
+                                    </span>
+                                ),
+                            },
+                        ]}
+                    />
+                </div>
+            )}
         </div>
     )
 }

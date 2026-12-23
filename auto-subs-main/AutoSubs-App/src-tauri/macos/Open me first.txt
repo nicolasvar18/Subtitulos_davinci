@@ -1,0 +1,25 @@
+AUTOSUBS
+
+ENGLISH
+
+1. Drag AutoSubs to the Applications folder.
+2. Open it from Applications. This app is not signed with an Apple certificate, so
+   macOS stops it the first time. Press Done, open System Settings > Privacy &
+   Security, scroll down and press "Open Anyway" next to AutoSubs.
+3. In DaVinci Resolve, run Workspace > Scripts > AutoSubs once after opening it.
+
+To uninstall: in AutoSubs, open Settings and press "Remove from this Mac". Then move
+AutoSubs from Applications to the Trash.
+
+
+ESPAÑOL
+
+1. Arrastra AutoSubs a la carpeta Aplicaciones.
+2. Ábrela desde Aplicaciones. Esta app no está firmada con un certificado de Apple,
+   así que macOS la detiene la primera vez. Pulsa OK, abre Ajustes del Sistema >
+   Privacidad y seguridad, baja y pulsa "Abrir igualmente" junto a AutoSubs.
+3. En DaVinci Resolve, ejecuta Área de trabajo > Secuencias de comandos > AutoSubs
+   una vez cada vez que lo abras.
+
+Para desinstalar: en AutoSubs, abre Ajustes y pulsa "Quitar de este Mac". Después
+lleva AutoSubs de Aplicaciones a la Papelera.
