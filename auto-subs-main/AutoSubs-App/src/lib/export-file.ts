@@ -1,9 +1,9 @@
 import type { Speaker, Subtitle } from "../types";
-import { generateSrt } from "./srt-utils.ts";
+import { generateSrt, generateVtt } from "./srt-utils.ts";
 import { generateTranscriptTxt } from "./transcript-txt.ts";
 
 /** Export formats offered by the subtitle export menu. */
-export type SubtitleExportFormat = "srt" | "srt-speakers" | "srt-colors" | "txt" | "json";
+export type SubtitleExportFormat = "srt" | "srt-speakers" | "srt-colors" | "vtt" | "txt" | "json";
 
 /**
  * Formats whose file body is built straight from cues and speakers. `json`
@@ -30,6 +30,11 @@ export function subtitleExportDialogOptions(
         defaultPath: `${baseName}.srt`,
         filters: [{ name: "SRT Files", extensions: ["srt"] }],
       };
+    case "vtt":
+      return {
+        defaultPath: `${baseName}.vtt`,
+        filters: [{ name: "WebVTT Files", extensions: ["vtt"] }],
+      };
     case "txt":
       return {
         defaultPath: `${baseName}.txt`,
@@ -44,21 +49,22 @@ export function subtitleExportDialogOptions(
 }
 
 /**
- * Builds the file body for an srt or txt export. Only `srt-speakers` prefixes
- * cues with speaker names and only `srt-colors` wraps them in the speaker's
- * `<font color>` (which Resolve imports as per-subtitle styling); plain `srt`
- * stays caption text only, and `txt` is the speaker-grouped transcript.
+ * Builds the file body for an srt, vtt or txt export. Only `srt-speakers`
+ * prefixes cues with speaker names and only `srt-colors` wraps them in the
+ * speaker's `<font color>` (which Resolve imports as per-subtitle styling);
+ * plain `srt` and `vtt` stay caption text only, and `txt` is the
+ * speaker-grouped transcript.
  */
 export function buildSubtitleExportContent(
   format: SubtitleExportTextFormat,
   subtitles: Subtitle[],
   speakers: Speaker[],
 ): string {
-  return format === "txt"
-    ? generateTranscriptTxt(subtitles, speakers)
-    : generateSrt(subtitles, {
-        includeSpeakerLabels: format === "srt-speakers",
-        colorBySpeaker: format === "srt-colors",
-        speakers,
-      });
+  if (format === "txt") return generateTranscriptTxt(subtitles, speakers);
+  if (format === "vtt") return generateVtt(subtitles);
+  return generateSrt(subtitles, {
+    includeSpeakerLabels: format === "srt-speakers",
+    colorBySpeaker: format === "srt-colors",
+    speakers,
+  });
 }

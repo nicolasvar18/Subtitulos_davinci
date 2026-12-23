@@ -6,7 +6,7 @@ const normalize = (text: string) => text.replace(/\s+/g, ' ').trim();
 // Match unchanged words inside a correction, including repeated words. This
 // keeps corrections on both sides of a word from baking its display formatting
 // into the editable source.
-function matchWords(before: string[], after: string[]): Map<number, number> {
+export function matchWords(before: string[], after: string[]): Map<number, number> {
     const lengths = Array.from({ length: before.length + 1 }, () => new Uint32Array(after.length + 1));
     for (let i = before.length - 1; i >= 0; i--) {
         for (let j = after.length - 1; j >= 0; j--) {
@@ -399,8 +399,9 @@ export function preserveSubtitleEdits(
             previous.words.push(entry.word);
             previous.end = entry.word.end;
         } else {
+            const asr = source[entry.group]?.asr;
             segments.push({ id: segments.length, start: entry.word.start, end: entry.word.end,
-                text: '', words: [entry.word], speaker_id: entry.speaker });
+                text: '', words: [entry.word], speaker_id: entry.speaker, ...(asr ? { asr } : {}) });
         }
         previousGroup = entry.group;
         previousSpeaker = entry.speaker;

@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/kit";
 import { SpeakerEditor, SpeakerSwatch } from "@/components/shared/speaker-editor";
-import type { Speaker, Track } from "@/types";
+import type { Speaker } from "@/types";
 
 /**
  * Speakers as a wrapping row of chips rather than a stack of forms. Each chip
@@ -11,11 +11,11 @@ import type { Speaker, Track } from "@/types";
 export function SpeakerChips({
   speakers,
   onSpeakerChange,
-  tracks,
+  offerTrack,
 }: {
   speakers: Speaker[];
   onSpeakerChange: (index: number, speaker: Speaker) => void;
-  tracks?: Track[];
+  offerTrack: boolean;
 }) {
   const { t } = useTranslation();
 
@@ -40,7 +40,7 @@ export function SpeakerChips({
             <SpeakerEditor
               speaker={speaker}
               onChange={(updated) => onSpeakerChange(index, updated)}
-              tracks={tracks}
+              offerTrack={offerTrack}
             />
           </PopoverContent>
         </Popover>

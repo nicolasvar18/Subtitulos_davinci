@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import { AudioLines, BookText, ChevronRight, Globe, SlidersHorizontal, Users } from "lucide-react";
 import { Label, PillButton, Switch } from "@/components/kit";
 import { modelLabel } from "@/lib/models";
+import { willTranslate } from "@/lib/translation";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { SpeakerSelector } from "@/components/panes/setup/diarize-selector";
 import { ExpandableRow, SettingRow, SettingsSection } from "@/components/panes/setup/setting-rows";
@@ -110,11 +111,12 @@ function AdvancedOptions() {
   const enableVad = useSettingsStore((s) => s.enableVad);
   const enableDTW = useSettingsStore((s) => s.enableDTW);
   const enableForcedAlignment = useSettingsStore((s) => s.enableForcedAlignment);
-  const translate = useSettingsStore((s) => s.translate);
   const updateSetting = useSettingsStore((s) => s.updateSetting);
+  const { modelsState } = useModels();
+  const translates = useSettingsStore((s) => willTranslate(s, modelsState[s.model]));
   // Mirrors the backend gate: forced alignment only actually runs (and only
-  // then turns DTW off) when translation is off — see engine.rs `enable_dtw`.
-  const alignmentSupersedesDtw = enableForcedAlignment && !translate;
+  // then turns DTW off) when nothing is translated; see engine.rs `enable_dtw`.
+  const alignmentSupersedesDtw = enableForcedAlignment && !translates;
 
   const option = (
     title: string,
@@ -141,12 +143,12 @@ function AdvancedOptions() {
     <div className="flex flex-col gap-3">
       {option(
         t("settings.forcedAlignment.title"),
-        translate
+        translates
           ? t("settings.forcedAlignment.translationIncompatible")
           : t("settings.forcedAlignment.description"),
         enableForcedAlignment,
         (checked) => updateSetting("enableForcedAlignment", checked),
-        translate,
+        translates,
       )}
       {option(
         t("settings.dtw.title"),

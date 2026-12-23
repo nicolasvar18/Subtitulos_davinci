@@ -4,6 +4,7 @@
 - Edit the eight files with a script to keep them in sync. Preserve UTF-8, two-space indentation, and a trailing newline.
 - For compact UI (settings rows, toggles, buttons, badges, and menus), keep titles at 25 characters or fewer and descriptions at 60 or fewer in every locale. Translate to fit rather than translating literally. Long-form dialog text, errors, and onboarding can exceed the budget.
 - Settings descriptions use balanced wrapping and line clamping: long copy can split into two short lines or lose its ending to an ellipsis.
+- `scripts/locales.test.ts` (part of `npm test`) fails on missing or left over keys, missing plural forms, different placeholders, long dashes and texts the code asks for that don't exist. Add new compact keys to its length budgets.
 - Write for non-technical editors. Refer to another feature by its localized title, and use commas, periods, or parentheses instead of em or en dashes.
 
 ## Check edited copy

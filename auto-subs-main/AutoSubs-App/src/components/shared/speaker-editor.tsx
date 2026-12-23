@@ -1,25 +1,28 @@
 import { Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Label, Segmented, Select, Input, Tooltip } from "@/components/kit";
+import { Label, Segmented, Input, Tooltip } from "@/components/kit";
 import { cn } from "@/lib/utils";
-import type { Speaker, Track } from "@/types";
+import type { Speaker } from "@/types";
 
 const SPEAKER_COLORS = ["#ef4444", "#f97316", "#eab308", "#22c55e", "#06b6d4", "#3b82f6", "#8b5cf6", "#ec4899"];
 const STYLES: Speaker["style"][] = ["None", "Fill", "Outline"];
+/** What the Resolve script reads as "a new track just for this speaker". */
+const OWN_TRACK = "0";
 
 /**
- * One speaker's name, caption colour and (with an editor connected) the track
- * their captions go to. Laid out to sit inside a row that has opened in place.
+ * One speaker's name, caption colour and (with Resolve connected) whether
+ * their captions get a track of their own. Laid out to sit inside a row that
+ * has opened in place.
  */
 export function SpeakerEditor({
   speaker,
   onChange,
-  tracks,
+  offerTrack = false,
 }: {
   speaker: Speaker;
   onChange: (speaker: Speaker) => void;
-  /** Offered only when there is a timeline to send to. */
-  tracks?: Track[];
+  /** Only Text+ titles can go to a track per speaker. */
+  offerTrack?: boolean;
 }) {
   const { t } = useTranslation();
   const style = speaker.style || "None";
@@ -84,14 +87,19 @@ export function SpeakerEditor({
         )}
       </div>
 
-      {tracks && tracks.length > 0 && (
-        <div className="flex items-center justify-between gap-3">
+      {offerTrack && (
+        <div className="flex flex-col gap-2">
           <Label>{t("speakerEditor.outputTrack")}</Label>
-          <Select
+          <Segmented<"shared" | "own">
             aria-label={t("speakerEditor.outputTrack")}
-            value={speaker.track || null}
-            onValueChange={(value) => value && onChange({ ...speaker, track: value })}
-            options={tracks.map((track) => ({ value: track.value, label: track.label }))}
+            // Transcripts from before captions always got a new track can
+            // name an existing one. Each of those gets a new track too.
+            value={speaker.track ? "own" : "shared"}
+            onValueChange={(value) => onChange({ ...speaker, track: value === "own" ? OWN_TRACK : "" })}
+            options={[
+              { value: "shared", label: t("speakerEditor.track.shared") },
+              { value: "own", label: t("speakerEditor.track.own") },
+            ]}
           />
         </div>
       )}

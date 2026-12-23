@@ -10,10 +10,9 @@ import { useBatchStore } from "@/stores/batch-store"
 import { useTranslation } from "react-i18next"
 import { useProgress } from "@/contexts/ProgressContext"
 import { GettingStartedOverlay } from "@/components/dialogs/getting-started-overlay"
-import { WhatsNewDialog } from "@/components/dialogs/whats-new-dialog"
+import { FlowStepsBar } from "@/components/shared/flow-steps-bar"
 import { DEFAULT_SETTINGS, useSettingsStore } from "@/stores/settings-store"
 import { useWorkspaceStore } from "@/stores/workspace-store"
-import { getVersion } from "@tauri-apps/api/app"
 import { EditorWorkspaceProviders } from "@/contexts/GlobalProvider"
 import { useSubtitleDocument } from "@/contexts/SubtitleDocumentContext"
 import { TranscriptionRunProvider } from "@/contexts/TranscriptionRunContext"
@@ -100,8 +99,11 @@ function RightPane(props: RightPaneProps) {
   )
 }
 
+const PANE_KEYBOARD_STEP = 24
+
 function AppContentBody() {
   useNarrowLayout()
+  const { t } = useTranslation()
   const isNarrow = useWorkspaceStore((s) => s.isNarrow)
   const narrowPane = useWorkspaceStore((s) => s.narrowPane)
 
@@ -127,10 +129,8 @@ function AppContentBody() {
   const [hasLoadedTranscriptDocuments, setHasLoadedTranscriptDocuments] =
     React.useState(false)
   const onboardingCompleted = useSettingsStore((s) => s.onboardingCompleted)
-  const lastSeenVersion = useSettingsStore((s) => s.lastSeenVersion)
   const isHydrated = useSettingsStore((s) => s.isHydrated)
   const updateSetting = useSettingsStore((s) => s.updateSetting)
-  const [currentVersion, setCurrentVersion] = React.useState<string>("")
   const mainContentRef = React.useRef<HTMLDivElement>(null)
   const rightPaneRef = React.useRef<HTMLDivElement>(null)
 
@@ -145,30 +145,10 @@ function AppContentBody() {
   }, [])
 
   React.useEffect(() => {
-    let cancelled = false
-    getVersion()
-      .then((v) => {
-        if (!cancelled) setCurrentVersion(v)
-      })
-      .catch(() => {
-        if (!cancelled) setCurrentVersion("")
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [])
-
-  React.useEffect(() => {
     void loadTranscriptDocuments()
   }, [loadTranscriptDocuments])
 
-  // Priority gating: only show one onboarding-style dialog at a time.
   const showGettingStarted = isHydrated && !onboardingCompleted
-  const showWhatsNew =
-    isHydrated &&
-    onboardingCompleted &&
-    !!currentVersion &&
-    lastSeenVersion !== currentVersion
 
   const getMaxRightPaneWidth = React.useCallback(() => {
     const containerWidth = mainContentRef.current?.getBoundingClientRect().width ?? window.innerWidth
@@ -225,6 +205,15 @@ function AppContentBody() {
     window.addEventListener("pointercancel", handlePointerUp)
   }, [getMaxRightPaneWidth, rightPaneWidth, updateSetting])
 
+  const handleResizeKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const delta = event.key === "ArrowLeft" ? PANE_KEYBOARD_STEP : event.key === "ArrowRight" ? -PANE_KEYBOARD_STEP : 0
+    if (!delta) return
+    event.preventDefault()
+    const width = Math.min(getMaxRightPaneWidth(), Math.max(MIN_RIGHT_PANE_WIDTH, rightPaneWidth + delta))
+    setRightPaneWidth(width)
+    if (!import.meta.env.DEV) updateSetting("subtitlePanelWidth", width)
+  }
+
   // Keep the right pane inside the window when the window shrinks.
   React.useEffect(() => {
     if (isNarrow) return
@@ -276,8 +265,13 @@ function AppContentBody() {
                     role="separator"
                     data-region="app-resize-handle"
                     aria-orientation="vertical"
-                    aria-label="Resize panes"
-                    className="absolute inset-y-0 -left-2 z-30 w-5 cursor-col-resize touch-none"
+                    aria-label={t("workspace.resizePanes")}
+                    aria-valuenow={Math.round(rightPaneWidth)}
+                    aria-valuemin={MIN_RIGHT_PANE_WIDTH}
+                    aria-valuemax={Math.round(getMaxRightPaneWidth())}
+                    tabIndex={0}
+                    className="absolute inset-y-0 -left-2 z-30 w-5 cursor-col-resize touch-none outline-none after:absolute after:inset-y-0 after:left-[7px] after:w-[3px] focus-visible:after:bg-[hsl(var(--signal))]"
+                    onKeyDown={handleResizeKeyDown}
                     onPointerDown={handleResizeStart}
                     onPointerEnter={() => setIsResizeHovered(true)}
                     onPointerLeave={() => setIsResizeHovered(false)}
@@ -292,8 +286,9 @@ function AppContentBody() {
             </div>
           </div>
 
+          <FlowStepsBar />
+
           {showGettingStarted && <GettingStartedOverlay />}
-          {showWhatsNew && <WhatsNewDialog />}
         </div>
     </TranscriptionRunProvider>
   )

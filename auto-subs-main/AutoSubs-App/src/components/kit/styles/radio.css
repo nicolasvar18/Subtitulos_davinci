@@ -1,0 +1,122 @@
+/* ---------- Radio cards ---------- */
+
+.k-radio-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.k-radio-cards[data-layout="row"] {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+}
+
+.k-radio-card {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px solid hsl(var(--border));
+    border-radius: 18px;
+    background: hsl(var(--slab-raised));
+    transition:
+        border-color var(--motion-base) var(--motion-ease),
+        background-color var(--motion-base) var(--motion-ease);
+}
+
+.k-radio-cards[data-size="sm"] {
+    gap: 6px;
+}
+
+.k-radio-cards[data-size="sm"] .k-radio-card {
+    padding: 8px 12px;
+    border-radius: 14px;
+}
+
+.k-radio-card:has([data-slot="radio"]:not([data-disabled])):hover {
+    border-color: hsl(var(--muted-foreground) / 0.5);
+}
+
+.k-radio-card:has([data-slot="radio"][data-checked]) {
+    border-color: hsl(var(--signal));
+    box-shadow: inset 0 0 0 1px hsl(var(--signal));
+}
+
+.k-radio-card:has([data-slot="radio"][data-disabled]) {
+    opacity: 0.55;
+}
+
+/* The ring goes around the whole card, which is what the radio stands for. */
+.k-radio-card:has([data-slot="radio"]:focus-visible) {
+    outline: 2px solid hsl(var(--signal));
+    outline-offset: 2px;
+}
+
+.k-radio {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    margin-top: 1px;
+    padding: 0;
+    border: 1.5px solid hsl(var(--muted-foreground));
+    border-radius: 9999px;
+    background: transparent;
+    outline: none;
+}
+
+.k-radio[data-checked] {
+    border-color: hsl(var(--action));
+    background: hsl(var(--action));
+}
+
+.k-radio-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 9999px;
+    background: white;
+}
+
+.k-radio-card-body {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.k-radio-card-label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.35;
+    cursor: pointer;
+}
+
+/* The label covers the card, so a click anywhere on it chooses the option. */
+.k-radio-card-label::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+}
+
+.k-radio-card-description {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: hsl(var(--muted-foreground));
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .k-radio-card {
+        transition: none;
+    }
+}

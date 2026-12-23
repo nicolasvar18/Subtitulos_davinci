@@ -19,13 +19,14 @@ export function subtitleToBackendSegment(subtitle: Subtitle): BackendSegment {
             end: Number(w.end),
             probability: w.probability,
         })),
+        ...(subtitle.asr ? { asr: subtitle.asr } : {}),
     };
 }
 
 /**
  * Convert backend segment format to frontend Subtitle format.
  */
-function backendSegmentToSubtitle(segment: BackendSegment, id: number): Subtitle {
+export function backendSegmentToSubtitle(segment: BackendSegment, id: number): Subtitle {
     // Compute line_number for each word based on newlines in the segment text.
     // The Rust backend joins multi-line cues with '\n', so we walk the text to
     // figure out which line each word belongs to.
@@ -59,6 +60,7 @@ function backendSegmentToSubtitle(segment: BackendSegment, id: number): Subtitle
             probability: w.probability,
             line_number: wordLineMap[i] ?? 0,
         })) ?? [],
+        ...(segment.asr ? { asr: segment.asr } : {}),
     };
 }
 

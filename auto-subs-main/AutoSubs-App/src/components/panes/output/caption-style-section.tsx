@@ -1,13 +1,11 @@
-import * as React from "react";
-import { Check, RefreshCw, Sparkles, Type } from "lucide-react";
+import { RefreshCw, Sparkles, Type } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { Label, PillButton, Spinner } from "@/components/kit";
+import { Label, PillButton, RadioCards, Spinner } from "@/components/kit";
 import { PresetGallery } from "@/components/panes/output/preset-gallery";
 import type { CaptionPresetActions } from "@/components/panes/output/use-caption-presets";
 import type { ResolveTemplatesState } from "@/components/panes/output/use-resolve-templates";
 import { useSettingsStore } from "@/stores/settings-store";
-import { cn } from "@/lib/utils";
 import type { CaptionPreset, CaptionStyle } from "@/types";
 
 interface CaptionStyleSectionProps {
@@ -39,6 +37,7 @@ export function CaptionStyleSection({
     const updateSetting = useSettingsStore((s) => s.updateSetting);
 
     const source = captionStyle.source;
+    const macroMissing = templates.loaded && !templates.hasAutoSubsTemplate;
 
     const selectAutoSubs = () => {
         if (source === "autosubs") return;
@@ -60,26 +59,36 @@ export function CaptionStyleSection({
         <section className="space-y-3">
             <Label className="flex pl-1">{t("captions.style.label")}</Label>
 
-            {/* One column: the panel lives in a ~330px pane, where two cards
-                side by side truncate their own titles. */}
-            <div className="grid gap-2">
-                <SourceCard
-                    icon={<Sparkles className="size-4" />}
-                    title={t("captions.style.autosubs.name")}
-                    description={t("captions.style.autosubs.description")}
-                    selected={source === "autosubs"}
-                    disabled={templates.loaded && !templates.hasAutoSubsTemplate}
-                    disabledReason={t("captions.style.autosubs.unavailable")}
-                    onSelect={selectAutoSubs}
-                />
-                <SourceCard
-                    icon={<Type className="size-4" />}
-                    title={t("captions.style.resolve.name")}
-                    description={t("captions.style.resolve.description")}
-                    selected={source === "resolve"}
-                    onSelect={selectResolve}
-                />
-            </div>
+            <RadioCards<CaptionStyle["source"]>
+                aria-label={t("captions.style.label")}
+                value={source}
+                onValueChange={(next) => (next === "autosubs" ? selectAutoSubs() : selectResolve())}
+                options={[
+                    {
+                        value: "autosubs",
+                        label: (
+                            <>
+                                <Sparkles className="size-4" aria-hidden="true" />
+                                {t("captions.style.autosubs.name")}
+                            </>
+                        ),
+                        description: macroMissing
+                            ? t("captions.style.autosubs.unavailable")
+                            : t("captions.style.autosubs.description"),
+                        disabled: macroMissing,
+                    },
+                    {
+                        value: "resolve",
+                        label: (
+                            <>
+                                <Type className="size-4" aria-hidden="true" />
+                                {t("captions.style.resolve.name")}
+                            </>
+                        ),
+                        description: t("captions.style.resolve.description"),
+                    },
+                ]}
+            />
 
             {source === "autosubs" ? (
                 <PresetGallery
@@ -102,53 +111,6 @@ export function CaptionStyleSection({
 }
 
 // ----------------------------------------------------------------------------
-
-function SourceCard({
-    icon,
-    title,
-    description,
-    selected,
-    disabled,
-    disabledReason,
-    onSelect,
-}: {
-    icon: React.ReactNode;
-    title: string;
-    description: string;
-    selected: boolean;
-    disabled?: boolean;
-    disabledReason?: string;
-    onSelect: () => void;
-}) {
-    return (
-        <button
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            disabled={disabled}
-            onClick={onSelect}
-            className={cn(
-                "flex w-full flex-col gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                selected
-                    ? "border-primary bg-primary/5"
-                    : "border-border bg-background hover:bg-muted/50",
-                disabled && "cursor-not-allowed opacity-60 hover:bg-background",
-            )}
-        >
-            <span className="flex items-center gap-2 text-xs font-medium">
-                <span className={cn(selected ? "text-primary" : "text-muted-foreground")}>
-                    {icon}
-                </span>
-                <span className="min-w-0 flex-1 truncate">{title}</span>
-                {selected && <Check className="size-3.5 shrink-0 text-primary" />}
-            </span>
-            <span className="text-xs leading-relaxed text-muted-foreground">
-                {disabled && disabledReason ? disabledReason : description}
-            </span>
-        </button>
-    );
-}
 
 function ResolveTemplateList({
     state,
@@ -185,35 +147,19 @@ function ResolveTemplateList({
 
     return (
         <div className="space-y-2">
-            <div className="space-y-1">
-                {loaded && templates.length === 0 && (
-                    <p className="px-1 py-3 text-xs text-muted-foreground">
-                        {t("captions.style.noTemplates")}
-                    </p>
-                )}
-                {templates.map((template) => {
-                    const isSelected = selectedTemplate === template.value;
-                    return (
-                        <button
-                            key={template.value}
-                            type="button"
-                            onClick={() => onSelect(template.value)}
-                            className={cn(
-                                "flex w-full items-center justify-between gap-2 rounded-md border px-3 py-2 text-left text-xs font-medium transition-colors",
-                                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                                isSelected
-                                    ? "border-primary bg-primary/5 text-foreground"
-                                    : "border-border bg-background text-foreground hover:bg-muted/50",
-                            )}
-                        >
-                            <span className="min-w-0 truncate">{template.label}</span>
-                            {isSelected && (
-                                <Check className="size-3.5 shrink-0 text-primary" />
-                            )}
-                        </button>
-                    );
-                })}
-            </div>
+            {loaded && templates.length === 0 ? (
+                <p className="px-1 py-3 text-xs text-muted-foreground">
+                    {t("captions.style.noTemplates")}
+                </p>
+            ) : (
+                <RadioCards
+                    size="sm"
+                    aria-label={t("captions.style.resolve.name")}
+                    value={selectedTemplate || null}
+                    onValueChange={onSelect}
+                    options={templates}
+                />
+            )}
             <PillButton
                 type="button"
                 variant="ghost"

@@ -4,6 +4,8 @@ import {
   SegmentedControlIndicator,
   SegmentedControlItem,
 } from "@ui-sdk/react/segmented-control"
+import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field"
+import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio"
 import { Switch as SdkSwitch, SwitchThumb } from "@ui-sdk/react/switch"
 import { Slider, SliderControl, SliderThumb, SliderTrack } from "@ui-sdk/react/slider"
 import { Meter } from "@ui-sdk/react/meter"
@@ -76,6 +78,74 @@ function Segmented<T extends string>({
         </SegmentedControlItem>
       ))}
     </SegmentedControl>
+  )
+}
+
+/* ---------- Radio cards ---------- */
+
+interface RadioCardOption<T extends string> {
+  value: T
+  label: React.ReactNode
+  /** One sentence on what choosing it does. */
+  description?: React.ReactNode
+  /** A tag beside the label, like "Recommended". */
+  badge?: React.ReactNode
+  disabled?: boolean
+}
+
+interface RadioCardsProps<T extends string> {
+  options: RadioCardOption<T>[]
+  value: T | null
+  onValueChange: (value: T) => void
+  /** `row` puts them side by side, for two or three short options. */
+  layout?: "stack" | "row"
+  /** `sm` is for popovers. */
+  size?: "sm" | "md"
+  disabled?: boolean
+  "aria-label": string
+  className?: string
+}
+
+/** One of a few options that need a sentence each. For options that don't, use `Segmented`. */
+function RadioCards<T extends string>({
+  options,
+  value,
+  onValueChange,
+  layout = "stack",
+  size = "md",
+  disabled,
+  "aria-label": ariaLabel,
+  className,
+}: RadioCardsProps<T>) {
+  return (
+    <RadioGroup
+      aria-label={ariaLabel}
+      value={value}
+      onValueChange={(next) => {
+        if (next !== null) onValueChange(next as T)
+      }}
+      disabled={disabled}
+      data-layout={layout}
+      data-size={size === "md" ? undefined : size}
+      className={cn("k-radio-cards", className)}
+    >
+      {options.map((option) => (
+        <Field key={option.value} className="k-radio-card">
+          <Radio value={option.value} disabled={option.disabled} className="k-radio">
+            <RadioIndicator className="k-radio-dot" />
+          </Radio>
+          <div className="k-radio-card-body">
+            <FieldLabel className="k-radio-card-label">
+              {option.label}
+              {option.badge}
+            </FieldLabel>
+            {option.description && (
+              <FieldDescription className="k-radio-card-description">{option.description}</FieldDescription>
+            )}
+          </div>
+        </Field>
+      ))}
+    </RadioGroup>
   )
 }
 
@@ -563,5 +633,5 @@ function TickMeter({ value, max = 5, resolution = 2, size = "sm", "aria-label": 
   )
 }
 
-export { Segmented, Switch, TickSlider, TickField, PillSlider, Stepper, TickMeter }
-export type { SegmentOption }
+export { Segmented, RadioCards, Switch, TickSlider, TickField, PillSlider, Stepper, TickMeter }
+export type { SegmentOption, RadioCardOption }

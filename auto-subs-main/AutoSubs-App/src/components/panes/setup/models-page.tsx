@@ -2,6 +2,7 @@ import * as React from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
 import { ModelList, type ModelFilter } from "@/components/panes/setup/model-list";
+import { useModelDownloads } from "@/contexts/ModelDownloadContext";
 import { useModels } from "@/contexts/ModelsContext";
 import { downloadedAuxiliaryModels, modelLabel } from "@/lib/models";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -17,7 +18,8 @@ export function ModelsPage({ filter, onFilterChange, onBack }: {
   onBack: () => void;
 }) {
   const { t } = useTranslation();
-  const { modelsState, downloadedModelValues, checkDownloadedModels, handleDeleteModel, handleDownloadModel, downloadingModel, downloadProgress } = useModels();
+  const { modelsState, downloadedModelValues, checkDownloadedModels, handleDeleteModel, handleDownloadModel, cancelModelDownload, downloadingModel, downloadProgress } = useModels();
+  const { importFromFolder, cancelImport, importProgress } = useModelDownloads();
   const model = useSettingsStore((s) => s.model);
   const language = useSettingsStore((s) => s.language);
   const maxSpeakers = useSettingsStore((s) => s.maxSpeakers);
@@ -67,8 +69,12 @@ export function ModelsPage({ filter, onFilterChange, onBack }: {
       onDeleteModel={(target) => void handleDelete(target)}
       onRemoveImported={(target) => void handleRemoveImported(target)}
       onDownloadModel={(target) => void handleDownloadModel(target.value)}
+      onCancelDownload={() => void cancelModelDownload()}
       downloadingModel={downloadingModel}
       downloadProgress={downloadProgress}
+      onImportFolder={() => void importFromFolder()}
+      onCancelImport={() => void cancelImport()}
+      importProgress={importProgress}
     />
   );
 }

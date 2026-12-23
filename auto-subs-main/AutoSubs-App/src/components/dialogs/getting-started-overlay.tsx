@@ -1,27 +1,18 @@
-import * as React from "react";
+import { Globe } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { getVersion } from "@tauri-apps/api/app";
 
-import { useSettingsStore } from "@/stores/settings-store";
-import { useResolve } from "@/contexts/ResolveContext";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, PillButton, Select } from "@/components/kit";
+import { ScriptMenuPath } from "@/components/shared/menu-path";
 import { useAdobe } from "@/contexts/AdobeContext";
+import { useResolve } from "@/contexts/ResolveContext";
 import { initI18n, normalizeUiLanguage } from "@/i18n";
-import { models, getFirstRecommendedModelForLanguage } from "@/lib/models";
-import { languages, uiLanguages } from "@/lib/languages";
-import {
-  Command,
-  CommandEmpty,
-  CommandInput,
-  CommandItem,
-  CommandList,
-  PillButton,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/kit";
-import { Globe, Check, MoveRight } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { uiLanguages } from "@/lib/languages";
+import { useSettingsStore } from "@/stores/settings-store";
 
+/**
+ * The first start: the app's language, and how to connect Resolve. What is
+ * spoken is found automatically, so nothing here asks about it.
+ */
 export function GettingStartedOverlay() {
   const uiLanguage = useSettingsStore((s) => s.uiLanguage);
   const onboardingCompleted = useSettingsStore((s) => s.onboardingCompleted);
@@ -30,158 +21,45 @@ export function GettingStartedOverlay() {
   const { t } = useTranslation();
   const { timelineInfo: resolveTimeline } = useResolve();
   const { isConnected: isPremiereConnected } = useAdobe();
-  
-  const isResolveConnected = resolveTimeline.timelineId !== "";
-  const isIntegrationConnected = isResolveConnected || isPremiereConnected;
-  const shouldShow = isHydrated && !onboardingCompleted;
 
-  const [selection, setSelection] = React.useState<string>(() => {
-    return normalizeUiLanguage(uiLanguage);
-  });
-  const [open, setOpen] = React.useState(false);
-
-  React.useEffect(() => {
-    if (shouldShow) {
-      setSelection(normalizeUiLanguage(uiLanguage));
-    }
-  }, [shouldShow, uiLanguage]);
-
-  const handleLanguageSelect = (value: string) => {
-    setSelection(value);
-    setOpen(false);
-
-    // Update UI language immediately if the selected language has a UI translation
-    const normalizedUi = normalizeUiLanguage(value);
-    const hasUiTranslation = uiLanguages.some(
-      (lang) => lang.value === value.toLowerCase()
-    );
-
-    if (hasUiTranslation) {
-      updateSetting("uiLanguage", normalizedUi);
-      initI18n(normalizedUi);
-    }
-  };
-
-  const handleContinue = async () => {
-    const normalizedUi = normalizeUiLanguage(selection);
-    const hasUiTranslation = uiLanguages.some(
-      (lang) => lang.value === selection.toLowerCase()
-    );
-
-    if (hasUiTranslation) {
-      updateSetting("uiLanguage", normalizedUi);
-      initI18n(normalizedUi);
-    }
-
-    updateSetting("language", selection);
-
-    // Auto-select first recommended model that supports the selected language
-    const recommendedModel = getFirstRecommendedModelForLanguage(selection);
-    if (recommendedModel) {
-      const modelIndex = models.findIndex(m => m.value === recommendedModel.value);
-      if (modelIndex !== -1) {
-        updateSetting("model", modelIndex);
-      }
-    }
-
-    // Mark current version as seen so brand-new users don't see the
-    // "What's New" popup immediately after onboarding.
-    try {
-      const version = await getVersion();
-      if (version) updateSetting("lastSeenVersion", version);
-    } catch {
-      /* ignore */
-    }
-
-    updateSetting("onboardingCompleted", true);
-  };
-
-  if (!shouldShow) return null;
+  const isEditorConnected = resolveTimeline.timelineId !== "" || isPremiereConnected;
+  if (!isHydrated || onboardingCompleted) return null;
 
   return (
-    <div className="fixed inset-0 top-9 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div
-        className={cn(
-          "mx-4 grid w-full max-w-md gap-5 border bg-background p-8 shadow-xl",
-          "sm:rounded-xl"
-        )}
-      >
-        <div className="flex flex-col items-center gap-4 text-center">
-          <div className="flex size-16 items-center justify-center rounded-full bg-purple-100 dark:bg-purple-900/30">
-            <Globe className="size-8 text-purple-600 dark:text-purple-400" />
-          </div>
-          <div className="space-y-2">
-            <h2 className="text-xl font-semibold tracking-tight">
-              {t("gettingStarted.title")}
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              {t("gettingStarted.description")}
-            </p>
-          </div>
-        </div>
+    <Dialog open>
+      <DialogContent closeButton={false} data-region="getting-started" className="gap-5 p-8">
+        <DialogHeader className="items-center text-center">
+          <span className="mb-2 flex size-16 items-center justify-center rounded-full bg-purple-100 dark:bg-purple-900/30">
+            <Globe aria-hidden="true" className="size-8 text-purple-600 dark:text-purple-400" />
+          </span>
+          <DialogTitle className="!pe-0">{t("gettingStarted.title")}</DialogTitle>
+          <DialogDescription>{t("gettingStarted.description")}</DialogDescription>
+        </DialogHeader>
 
-        {!isIntegrationConnected && (
-          <div className="flex items-start rounded-lg border text-amber-800 dark:text-amber-200 border-amber-200 bg-amber-50 p-3 text-sm dark:border-amber-800 dark:bg-amber-950/30">
-            <div className="space-y-0.5">
-              <div>{t("gettingStarted.resolveNote.openResolve")}</div>
-              <div className="flex items-center justify-center gap-2">
-                <b>{t("gettingStarted.resolveNote.workspace")}</b>
-                <MoveRight className="size-3" />
-                <b>{t("gettingStarted.resolveNote.scripts")}</b>
-                <MoveRight className="size-3" />
-                <b>{t("gettingStarted.resolveNote.autosubs")}</b>
-              </div>
-            </div>
+        <Select
+          size="lg"
+          className="w-full"
+          aria-label={t("settings.uiLanguage.title")}
+          value={normalizeUiLanguage(uiLanguage)}
+          onValueChange={(value) => {
+            const language = normalizeUiLanguage(value);
+            updateSetting("uiLanguage", language);
+            initI18n(language);
+          }}
+          options={uiLanguages}
+        />
+
+        {!isEditorConnected && (
+          <div className="flex flex-col gap-1.5 rounded-[18px] border bg-slab px-4 py-3 text-sm">
+            <span className="text-muted-foreground">{t("gettingStarted.resolveNote")}</span>
+            <ScriptMenuPath />
           </div>
         )}
 
-        <div className="space-y-4">
-          <Popover open={open} onOpenChange={setOpen}>
-            <PopoverTrigger render={<PillButton
-                variant="outline"
-                size="lg"
-                className="w-full justify-between px-4"
-              >
-                {selection
-                  ? languages.find((opt) => opt.value === selection)?.label
-                  : t("gettingStarted.selectLanguage")}
-                <Globe className="ml-2 size-4 shrink-0 opacity-50" />
-              </PillButton>} />
-            <PopoverContent
-              className="w-[var(--anchor-width)] p-0"
-              align="start"
-              initialFocus="[data-slot=command-input]"
-            >
-              <Command onAction={handleLanguageSelect}>
-                <CommandInput placeholder={t("gettingStarted.searchLanguage")} />
-                <CommandEmpty>{t("gettingStarted.noLanguageFound")}</CommandEmpty>
-                <CommandList>
-                  {languages.map((opt) => (
-                    <CommandItem
-                      key={opt.value}
-                      value={opt.value}
-                      label={opt.label}
-                      keywords={[opt.value]}
-                    >
-                      <Check
-                        className={cn(
-                          "mr-2 size-4",
-                          selection === opt.value ? "opacity-100" : "opacity-0"
-                        )}
-                      />
-                      {opt.label}
-                    </CommandItem>
-                  ))}
-                </CommandList>
-              </Command>
-            </PopoverContent>
-          </Popover>
-
-          <PillButton variant="action" onClick={handleContinue} className="w-full">
-            {t("gettingStarted.continue")}
-          </PillButton>
-        </div>
-      </div>
-    </div>
+        <PillButton variant="action" size="lg" onClick={() => updateSetting("onboardingCompleted", true)}>
+          {t("gettingStarted.continue")}
+        </PillButton>
+      </DialogContent>
+    </Dialog>
   );
 }

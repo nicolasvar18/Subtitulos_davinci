@@ -6,7 +6,7 @@ import {
   useSubtitleDocument,
   type SubtitleDocumentSnapshot,
 } from "@/contexts/SubtitleDocumentContext";
-import { describeError } from "@/lib/transcription";
+import { explainError } from "@/lib/explain-error";
 import {
   FORMAT_SETTING_KEYS,
   formatSettingsEqual,
@@ -83,8 +83,7 @@ export function useBatchReformat(active: boolean) {
         }
       } catch (error) {
         console.error("Failed to reformat batch:", error);
-        const { title, message, detail } = describeError(error, t("errorDialog.reformatFailed"));
-        showError({ title, message, detail });
+        showError(explainError(error, t, t("errorDialog.reformatFailed")));
       } finally {
         if (appliedRef.current === target) setProgress(null);
       }
@@ -105,8 +104,7 @@ export function useBatchReformat(active: boolean) {
       }
     } catch (error) {
       console.error("Failed to undo batch reformat:", error);
-      const { title, message, detail } = describeError(error, t("errorDialog.reformatFailed"));
-      showError({ title, message, detail });
+      showError(explainError(error, t, t("errorDialog.reformatFailed")));
     }
   }, [showError, t]);
 

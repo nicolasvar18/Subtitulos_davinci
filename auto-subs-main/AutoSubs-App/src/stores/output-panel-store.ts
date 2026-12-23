@@ -5,7 +5,7 @@ import { create } from "zustand";
  * the app (the caption-style button in the transcription header, the
  * completion card, or an invalid-config recovery click).
  */
-export type OutputSection = "track" | "style" | "speakers";
+export type OutputSection = "mode" | "style" | "speakers";
 
 /** Keep in sync with the sheet's enter/exit animation duration. */
 export const OUTPUT_SHEET_ANIMATION_MS = 200;

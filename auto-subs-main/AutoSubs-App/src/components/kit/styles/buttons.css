@@ -21,6 +21,10 @@
         transform var(--motion-base) var(--motion-ease);
 }
 
+.k-btn > :where(svg) {
+    flex-shrink: 0;
+}
+
 .k-btn:active:not([data-disabled]) {
     transform: scale(0.98);
 }
