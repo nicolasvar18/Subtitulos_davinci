@@ -918,7 +918,8 @@
         "invalidJson": "这看起来不像是一个有效的预设文件。",
         "captureFailed": "无法从 Resolve 读取字幕设置。",
         "nameRequired": "请输入名称。",
-        "saveFailed": "无法保存预设"
+        "saveFailed": "无法保存预设",
+        "openFailed": "无法在 Resolve 中打开样式"
       },
       "previewFailed": "无法生成预览",
       "needsResolve": "打开 DaVinci Resolve 即可编辑样式。",
@@ -984,7 +985,14 @@
       "resized": "第 {{number}} 条字幕长 {{got}} 帧，而不是 {{want}} 帧。",
       "more": "另有 {{count}} 条",
       "rolledBack": "已添加的内容已移除。您的时间线保持原样。",
-      "notRolledBack": "新轨道上可能还留有字幕。请在 Resolve 中删除该轨道。"
+      "notRolledBack": "新轨道上可能还留有字幕。请在 Resolve 中删除该轨道。",
+      "shortened_other": "{{count}} 条字幕提前结束，因为下一条开始了。",
+      "together_other": "{{count}} 条字幕与同时说出的其他字幕合并在一个标题中。"
+    },
+    "otherTimeline": {
+      "title": "打开的是另一条时间线",
+      "message": "这些字幕来自“{{made}}”，而当前打开的是“{{open}}”。它们可能与其中的语音不符。",
+      "confirm": "添加到这里"
     }
   },
   "errorDialog": {
@@ -1013,7 +1021,8 @@
     "notRestored": {
       "title": "请检查 Resolve 中的项目",
       "message": "导出后有些内容未能恢复。请查看音频轨道、入点和出点以及渲染设置。"
-    }
+    },
+    "timelineChanged": "AutoSubs 现在显示“{{timeline}}”。请检查其音频轨道，然后重新开始。"
   },
   "workspace": {
     "paneSwitch": {
@@ -1289,6 +1298,18 @@
     "bridge_failed": {
       "title": "无法使用共享文件夹",
       "message": "应用通过该文件夹与 Resolve 通信。请检查磁盘是否已满，以及能否在用户文件夹中保存文件，然后重试。"
+    },
+    "export_interrupted": {
+      "title": "音频导出被中断",
+      "message": "在此期间，AutoSubs 脚本在 Resolve 中被重新启动。请在那里检查轨道，然后重试。"
+    },
+    "tracks_left_off": {
+      "title": "有视频轨道处于关闭状态",
+      "message": "预览之后 Resolve 没有重新启用它们。请在时间线中启用。"
+    },
+    "style_not_open": {
+      "title": "该样式未在 Resolve 中打开",
+      "message": "它的字幕已不在时间线上。请在此取消，然后重新编辑样式。"
     }
   },
   "installation": {

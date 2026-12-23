@@ -23,6 +23,12 @@ export function InsertReportText({ report, frameRate }: { report: InsertReport; 
       {report.skipped > 0 && (
         <p className="text-xs text-muted-foreground">{t("captions.result.skipped", { count: report.skipped })}</p>
       )}
+      {report.shortened > 0 && (
+        <p className="text-xs text-muted-foreground">{t("captions.result.shortened", { count: report.shortened })}</p>
+      )}
+      {report.together > 0 && (
+        <p className="text-xs text-muted-foreground">{t("captions.result.together", { count: report.together })}</p>
+      )}
       {report.extra > 0 && (
         <p className="text-xs text-muted-foreground">{t("captions.result.extra", { count: report.extra })}</p>
       )}

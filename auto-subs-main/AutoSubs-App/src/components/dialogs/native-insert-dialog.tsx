@@ -119,26 +119,32 @@ export function NativeInsertDialog({ ticket, frameRate, onDone, onCancel }: Nati
   const cancel = async () => {
     if (!ticket || isCancelling) return;
     setIsCancelling(true);
+    let isCleanedUp = false;
     try {
       // Cancelling takes the new track out, so look first: the subtitles may
-      // have just landed on it.
-      const result = await checkNativeSubtitles(ticket);
-      if (!result.waiting) {
+      // have just landed on it. With another timeline open there is no telling,
+      // and the script finds the track where it is.
+      const result = await checkNativeSubtitles(ticket).catch((error) => {
+        console.warn("Checking the subtitles before cancelling failed:", error);
+        return null;
+      });
+      if (result && !result.waiting) {
         setState({ phase: "done", report: result.report });
         return;
       }
-      await cancelNativeSubtitles();
-      onCancel();
+      isCleanedUp = await cancelNativeSubtitles(ticket);
     } catch (error) {
       console.error("Taking out the empty subtitle track failed:", error);
+    } finally {
+      setIsCancelling(false);
+    }
+    if (!isCleanedUp) {
       toast.warning(t("captions.native.trackLeft.title"), {
         description: t("captions.native.trackLeft.message"),
         duration: Infinity,
       });
-      onCancel();
-    } finally {
-      setIsCancelling(false);
     }
+    onCancel();
   };
 
   return (

@@ -933,7 +933,8 @@
         "invalidJson": "Eso no parece un archivo de preajuste válido.",
         "captureFailed": "No se pudieron leer los ajustes del subtítulo desde Resolve.",
         "nameRequired": "Por favor introduce un nombre.",
-        "saveFailed": "No se pudo guardar el preajuste"
+        "saveFailed": "No se pudo guardar el preajuste",
+        "openFailed": "No se pudo abrir el estilo en Resolve"
       },
       "previewFailed": "No se pudo generar la vista previa",
       "needsResolve": "Abre DaVinci Resolve para editar estilos.",
@@ -1003,7 +1004,16 @@
       "resized": "El subtítulo {{number}} dura {{got}} fotogramas en vez de {{want}}.",
       "more": "Y {{count}} más",
       "rolledBack": "Lo que se había añadido se quitó. Tu línea de tiempo está como antes.",
-      "notRolledBack": "Puede que queden subtítulos en la pista nueva. Borra esa pista en Resolve."
+      "notRolledBack": "Puede que queden subtítulos en la pista nueva. Borra esa pista en Resolve.",
+      "shortened_one": "{{count}} subtítulo termina antes porque empieza el siguiente.",
+      "shortened_other": "{{count}} subtítulos terminan antes porque empieza el siguiente.",
+      "together_one": "{{count}} subtítulo comparte título con otro que se dice a la vez.",
+      "together_other": "{{count}} subtítulos comparten título con otros que se dicen a la vez."
+    },
+    "otherTimeline": {
+      "title": "Hay otra línea abierta",
+      "message": "Estos subtítulos son de «{{made}}» y está abierta «{{open}}». Puede que no coincidan con lo que se dice ahí.",
+      "confirm": "Añadirlos aquí"
     }
   },
   "errorDialog": {
@@ -1032,7 +1042,8 @@
     "notRestored": {
       "title": "Revisa tu proyecto en Resolve",
       "message": "Algo no volvió a su sitio después de exportar. Mira las pistas de audio, los puntos de entrada y salida y los ajustes de exportación."
-    }
+    },
+    "timelineChanged": "AutoSubs muestra ahora «{{timeline}}». Revisa sus pistas de audio y vuelve a empezar."
   },
   "workspace": {
     "paneSwitch": {
@@ -1309,6 +1320,18 @@
     "bridge_failed": {
       "title": "La app no puede usar su carpeta compartida",
       "message": "Por esa carpeta habla con Resolve. Comprueba que el disco no esté lleno y que puedas guardar archivos en tu carpeta de usuario, y vuelve a intentarlo."
+    },
+    "export_interrupted": {
+      "title": "La exportación del audio se interrumpió",
+      "message": "El script de AutoSubs se volvió a iniciar en Resolve mientras tanto. Revisa allí tus pistas e inténtalo de nuevo."
+    },
+    "tracks_left_off": {
+      "title": "Hay pistas de vídeo apagadas",
+      "message": "Resolve no las volvió a activar después de la vista previa. Actívalas en tu línea de tiempo."
+    },
+    "style_not_open": {
+      "title": "El estilo no está abierto en Resolve",
+      "message": "Su subtítulo ya no está en la línea de tiempo. Cancela aquí y vuelve a editar el estilo."
     }
   },
   "installation": {

@@ -933,7 +933,8 @@
         "invalidJson": "That doesn’t look like a valid preset file.",
         "captureFailed": "Couldn’t read the caption settings from Resolve.",
         "nameRequired": "Please enter a name.",
-        "saveFailed": "Couldn't save the preset"
+        "saveFailed": "Couldn't save the preset",
+        "openFailed": "The style could not be opened in Resolve"
       },
       "previewFailed": "Could not render preview",
       "needsResolve": "Open DaVinci Resolve to edit caption styles.",
@@ -1003,7 +1004,16 @@
       "resized": "Caption {{number}} lasts {{got}} frames instead of {{want}}.",
       "more": "And {{count}} more",
       "rolledBack": "What had been added was taken out again. Your timeline is as it was.",
-      "notRolledBack": "Some captions may still be on the new track. Delete that track in Resolve."
+      "notRolledBack": "Some captions may still be on the new track. Delete that track in Resolve.",
+      "shortened_one": "{{count}} caption ends early, because the next one begins.",
+      "shortened_other": "{{count}} captions end early, because the next one begins.",
+      "together_one": "{{count}} caption shares its title with another one said at the same time.",
+      "together_other": "{{count}} captions share a title with others said at the same time."
+    },
+    "otherTimeline": {
+      "title": "Another timeline is open",
+      "message": "These subtitles come from “{{made}}”, and “{{open}}” is open. They may not match what is said there.",
+      "confirm": "Add them here"
     }
   },
   "errorDialog": {
@@ -1032,7 +1042,8 @@
     "notRestored": {
       "title": "Check your project in Resolve",
       "message": "Something was not put back after the export. Look at the audio tracks, the In and Out points and the render settings."
-    }
+    },
+    "timelineChanged": "AutoSubs now shows “{{timeline}}”. Check its audio tracks and start again."
   },
   "workspace": {
     "paneSwitch": {
@@ -1309,6 +1320,18 @@
     "bridge_failed": {
       "title": "The app can't use its shared folder",
       "message": "It talks to Resolve through that folder. Check that the disk isn't full and that you can save files in your user folder, then try again."
+    },
+    "export_interrupted": {
+      "title": "The audio export was interrupted",
+      "message": "The AutoSubs script was started again in Resolve meanwhile. Check your tracks there and try again."
+    },
+    "tracks_left_off": {
+      "title": "Some video tracks are off",
+      "message": "Resolve didn’t turn them on again after the preview. Turn them on in your timeline."
+    },
+    "style_not_open": {
+      "title": "The style is not open in Resolve",
+      "message": "Its caption is no longer on the timeline. Cancel here and edit the style again."
     }
   },
   "installation": {

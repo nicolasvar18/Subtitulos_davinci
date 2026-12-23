@@ -1,5 +1,7 @@
+import * as React from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@ui-sdk/react/toast";
+import type { OtherTimelineQuestion } from "@/components/dialogs/other-timeline-dialog";
 import {
   cancelInsert,
   InsertError,
@@ -19,22 +21,39 @@ import { errorCodeOf } from "@/lib/error-codes";
 import { explainError } from "@/lib/explain-error";
 import { describeMismatches } from "@/lib/insert-report";
 import { useInsertStore } from "@/stores/insert-store";
-import type { InsertMode } from "@/types";
+import type { InsertMode, TimelineInfo } from "@/types";
 
 const updateRun = (patch: { progress?: InsertProgress; isCancelling?: boolean }) =>
   useInsertStore.setState(({ running }) => ({ running: running && { ...running, ...patch } }));
+
+/** Transcripts the user agreed to put on a timeline they were not made from. */
+const agreed = new Set<string>();
 
 /** Puts the open transcript on the timeline, and keeps what the editor answered. */
 export function useInsertCaptions() {
   const { t } = useTranslation();
   const { selectedIntegration } = useIntegration();
-  const { pushToTimeline, timelineInfo } = useResolve();
-  const { pushToTimeline: pushToAdobe } = useAdobe();
+  const { pushToTimeline, timelineInfo, refresh: refreshResolve } = useResolve();
+  const { pushToTimeline: pushToAdobe, refresh: refreshAdobe } = useAdobe();
   const { showError } = useErrorDialog();
-  const { currentSubtitleDocumentFilename: filename, flushPendingSubtitleSave } = useSubtitleDocument();
+  const { currentSubtitleDocumentFilename: filename, sourceTimeline, flushPendingSubtitleSave } = useSubtitleDocument();
   const { inserted, report, markInserted } = useInserted();
   const running = useInsertStore((s) => s.running);
   const ticket = useInsertStore((s) => s.ticket);
+  const [question, setQuestion] = React.useState<OtherTimelineQuestion | null>(null);
+
+  /** The subtitles were made from the open timeline, or the user wants them on this one too. */
+  const belongHere = async (open: TimelineInfo): Promise<boolean> => {
+    if (!sourceTimeline?.id || sourceTimeline.id === open.timelineId) return true;
+    const pair = `${filename} ${open.timelineId}`;
+    if (agreed.has(pair)) return true;
+    const goOn = await new Promise<boolean>((answer) => {
+      setQuestion({ made: sourceTimeline.name, open: open.name, answer });
+    });
+    setQuestion(null);
+    if (goOn) agreed.add(pair);
+    return goOn;
+  };
 
   const explainFailure = (error: unknown) => {
     if (errorCodeOf(error) === "insert_cancelled" && error instanceof InsertError && error.report.rolledBack) {
@@ -49,7 +68,7 @@ export function useInsertCaptions() {
     const lines = describeMismatches(error.report.mismatches, timelineInfo.frameRate, t);
     const left = error.report.rolledBack
       ? t("captions.result.rolledBack")
-      : error.report.mismatches.length > 0
+      : error.report.leftBehind
         ? t("captions.result.notRolledBack")
         : "";
     showError({
@@ -73,15 +92,21 @@ export function useInsertCaptions() {
         showError({ title: t("subtitles.saveFailed.title"), message: t("subtitles.saveFailed.message") });
         return;
       }
+      const open = await (isResolve ? refreshResolve() : refreshAdobe());
+      if (open && !(await belongHere(open))) return;
       if (!isResolve) {
         await pushToAdobe(filename);
         markInserted(null);
-      } else if (mode === "native") {
-        useInsertStore.setState({ ticket: await insertNative(filename) });
+        return;
+      }
+      // Without an answer about it, Resolve still says what is wrong when it is asked to insert.
+      const { timelineId } = open ?? timelineInfo;
+      if (mode === "native") {
+        useInsertStore.setState({ ticket: await insertNative(filename, timelineId) });
       } else {
         const stopListening = await onInsertProgress((progress) => updateRun({ progress }));
         try {
-          markInserted(await pushToTimeline(filename, style.templateName, style.presetSettings));
+          markInserted(await pushToTimeline(filename, timelineId, style.templateName, style.presetSettings));
         } finally {
           stopListening();
         }
@@ -109,11 +134,13 @@ export function useInsertCaptions() {
   /** The user has put the subtitles on the timeline, and this is where they landed. */
   const finishNative = (result: InsertReport) => {
     useInsertStore.setState({ ticket: null });
-    markInserted({ ...result, skipped: ticket?.skipped ?? 0 });
+    const { skipped = 0, shortened = 0, together = 0 } = ticket ?? {};
+    markInserted({ ...result, skipped, shortened, together });
   };
 
   return {
     insert,
+    question,
     running,
     cancel,
     inserted,

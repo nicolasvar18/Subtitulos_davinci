@@ -44,5 +44,5 @@ export function explainError(
 /** The same in one line, for places without room for a dialog. */
 export function errorLine(error: unknown, t: (key: string) => string, fallbackTitle: string): string {
     const { title, message } = explainError(error, t, fallbackTitle);
-    return message === title ? title : `${title}. ${message}`;
+    return message === title || !title ? message : `${title}. ${message}`;
 }

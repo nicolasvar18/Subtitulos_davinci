@@ -9,6 +9,7 @@ import { usePresets } from "@/contexts/PresetsContext";
 import { useSettingsStore } from "@/stores/settings-store";
 import { storePresetPreview } from "@/lib/caption-previews";
 import { AUTOSUBS_CAPTION_TEMPLATE } from "@/lib/caption-style";
+import { errorLine } from "@/lib/explain-error";
 import type { CaptionPreset } from "@/types";
 
 export interface CaptionPresetActions {
@@ -67,7 +68,7 @@ export function useCaptionPresets(): CaptionPresetActions {
                 const file = await storePresetPreview(preset.id, result.path);
                 await setPresetPreview(preset.id, file);
             } catch (err) {
-                toast.error(t("captions.preset.previewFailed"));
+                toast.error(t("captions.preset.previewFailed"), { description: errorLine(err, t, "") || undefined });
                 console.warn("Could not render preset preview:", err);
             } finally {
                 setRenderingPreviewId(null);

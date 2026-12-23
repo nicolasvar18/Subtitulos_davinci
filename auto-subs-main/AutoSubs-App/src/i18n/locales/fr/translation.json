@@ -933,7 +933,8 @@
         "invalidJson": "Cela ne ressemble pas à un fichier de préréglage valide.",
         "captureFailed": "Impossible de lire les paramètres du sous-titre depuis Resolve.",
         "nameRequired": "Veuillez entrer un nom.",
-        "saveFailed": "Impossible d’enregistrer le préréglage"
+        "saveFailed": "Impossible d’enregistrer le préréglage",
+        "openFailed": "Le style n’a pas pu être ouvert dans Resolve"
       },
       "previewFailed": "Aperçu impossible",
       "needsResolve": "Ouvrez DaVinci Resolve pour modifier les styles.",
@@ -1003,7 +1004,16 @@
       "resized": "Le sous-titre {{number}} dure {{got}} images au lieu de {{want}}.",
       "more": "Et {{count}} de plus",
       "rolledBack": "Ce qui avait été ajouté a été retiré. Votre timeline est comme avant.",
-      "notRolledBack": "Il reste peut-être des sous-titres sur la nouvelle piste. Supprimez cette piste dans Resolve."
+      "notRolledBack": "Il reste peut-être des sous-titres sur la nouvelle piste. Supprimez cette piste dans Resolve.",
+      "shortened_one": "{{count}} sous-titre finit plus tôt, car le suivant commence.",
+      "shortened_other": "{{count}} sous-titres finissent plus tôt, car le suivant commence.",
+      "together_one": "{{count}} sous-titre partage son titre avec un autre dit en même temps.",
+      "together_other": "{{count}} sous-titres partagent leur titre avec d’autres dits en même temps."
+    },
+    "otherTimeline": {
+      "title": "Autre timeline ouverte",
+      "message": "Ces sous-titres viennent de « {{made}} », et « {{open}} » est ouverte. Ils ne suivront peut-être pas ce qui s’y dit.",
+      "confirm": "Les ajouter ici"
     }
   },
   "errorDialog": {
@@ -1032,7 +1042,8 @@
     "notRestored": {
       "title": "Vérifiez votre projet dans Resolve",
       "message": "Tout n’a pas été remis en place après l’export. Regardez les pistes audio, les points d’entrée et de sortie et les réglages de rendu."
-    }
+    },
+    "timelineChanged": "AutoSubs affiche maintenant « {{timeline}} ». Vérifiez ses pistes audio et relancez."
   },
   "workspace": {
     "paneSwitch": {
@@ -1309,6 +1320,18 @@
     "bridge_failed": {
       "title": "L’app ne peut pas utiliser son dossier partagé",
       "message": "C’est par ce dossier qu’elle communique avec Resolve. Vérifiez que le disque n’est pas plein et que vous pouvez enregistrer dans votre dossier utilisateur, puis réessayez."
+    },
+    "export_interrupted": {
+      "title": "L’export audio a été interrompu",
+      "message": "Le script AutoSubs a été relancé dans Resolve entre-temps. Vérifiez-y vos pistes et réessayez."
+    },
+    "tracks_left_off": {
+      "title": "Des pistes vidéo sont désactivées",
+      "message": "Resolve ne les a pas réactivées après l’aperçu. Réactivez-les dans votre timeline."
+    },
+    "style_not_open": {
+      "title": "Le style n’est pas ouvert dans Resolve",
+      "message": "Son sous-titre n’est plus sur la timeline. Annulez ici, puis modifiez à nouveau le style."
     }
   },
   "installation": {

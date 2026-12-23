@@ -20,9 +20,11 @@ import { useResolveTemplates } from "@/components/panes/output/use-resolve-templ
 import { InsertProgressBar, InsertResult } from "@/components/panes/output/insert-result";
 import { useInsertCaptions } from "@/components/panes/output/use-insert-captions";
 import { NativeInsertDialog } from "@/components/dialogs/native-insert-dialog";
+import { OtherTimelineDialog } from "@/components/dialogs/other-timeline-dialog";
 import { applyStylesToTimeline } from "@/api/resolve-api";
 import { useIntegration } from "@/contexts/IntegrationContext";
 import { useSubtitleDocument } from "@/contexts/SubtitleDocumentContext";
+import { errorLine } from "@/lib/explain-error";
 import { useSettingsStore } from "@/stores/settings-store";
 import {
   OUTPUT_SHEET_ANIMATION_MS,
@@ -229,7 +231,7 @@ export function OutputPane({ isConnected, onExport, children }: OutputPaneProps)
       }
     } catch (err) {
       console.error("Failed to update timeline styles:", err);
-      toast.error(t("captions.batchStyle.failed"));
+      toast.error(t("captions.batchStyle.failed"), { description: errorLine(err, t, "") || undefined });
     } finally {
       setIsApplyingStyles(false);
     }
@@ -451,6 +453,7 @@ export function OutputPane({ isConnected, onExport, children }: OutputPaneProps)
         </div>
       )}
 
+      <OtherTimelineDialog question={insertion.question} />
       <NativeInsertDialog
         ticket={insertion.ticket}
         frameRate={insertion.frameRate}

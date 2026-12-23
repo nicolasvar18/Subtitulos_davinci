@@ -131,7 +131,7 @@ export function SubtitlesPane({
   );
 
   const { t } = useTranslation();
-  const { startNew } = useTranscriptionRun();
+  const { startNew, isProcessing } = useTranscriptionRun();
   const [historyOpen, setHistoryOpen] = React.useState(false);
   const sourceName = currentSubtitleDocumentSourceName?.trim() || null;
   const documentTitle = sourceName ?? t("subtitles.title");
@@ -303,12 +303,15 @@ export function SubtitlesPane({
                   />
                 </>
               )}
-              <Tooltip label={t("common.startNewTranscription")} side="bottom">
-                <PillButton variant="ink" className="shrink-0" onClick={() => void startNew()}>
-                  <Plus size={14} aria-hidden="true" />
-                  {t("workspace.new")}
-                </PillButton>
-              </Tooltip>
+              {/* While a batch runs, the way back to it takes this place. */}
+              {!isProcessing && (
+                <Tooltip label={t("common.startNewTranscription")} side="bottom">
+                  <PillButton variant="ink" className="shrink-0" onClick={() => void startNew()}>
+                    <Plus size={14} aria-hidden="true" />
+                    {t("workspace.new")}
+                  </PillButton>
+                </Tooltip>
+              )}
             </>
           )
         }

@@ -24,8 +24,14 @@ export interface InsertReport {
   mismatches: InsertMismatch[];
   /** Everything the app had added was taken out again. */
   rolledBack: boolean;
+  /** It failed, and something the app had added may still be on the timeline. */
+  leftBehind: boolean;
   /** Captions left out because they are empty or outside the timeline. */
   skipped: number;
+  /** Captions that end before their time, because the next one begins. */
+  shortened: number;
+  /** Captions shown together with another one that is on screen at the same time. */
+  together: number;
   /** Subtitles on the new track that the app did not ask for. */
   extra: number;
   /** Animated captions whose words don't come in when they are said. */
@@ -44,6 +50,9 @@ export interface NativeCue {
 
 /** The subtitles are in the media pool, waiting for the user to put them on the timeline. */
 export interface NativeInsertTicket {
+  /** With these the script can check and clean up also after it was started again. */
+  timelineId?: string;
+  srtPath?: string;
   clipName: string;
   binName: string;
   trackIndex: number;
@@ -51,6 +60,8 @@ export interface NativeInsertTicket {
   cues: NativeCue[];
   requested: number;
   skipped: number;
+  shortened: number;
+  together: number;
 }
 
 export type NativeCheck = { waiting: true } | { waiting: false; report: InsertReport };
@@ -94,7 +105,11 @@ function toReport(reply: Reply): InsertReport {
     placed: count(reply.placed) ?? 0,
     mismatches: list<InsertMismatch>(reply.mismatches),
     rolledBack: reply.rolledBack === true,
+    // The script only says it when it had added something.
+    leftBehind: reply.ok !== true && reply.rolledBack === false,
     skipped: count(reply.skippedCaptions) ?? 0,
+    shortened: count(reply.shortened) ?? 0,
+    together: count(reply.together) ?? 0,
     extra: count(reply.extra) ?? 0,
     untimed: count(reply.untimed) ?? 0,
     isFitted: Boolean(reply.textFit),
@@ -127,12 +142,13 @@ async function call(func: string, payload: Record<string, unknown>, timeoutSecs:
 /** One Text+ title per caption, on a new video track. */
 export async function insertTextPlus(
   filename: string,
+  timelineId: string,
   templateName: string,
   presetSettings?: Record<string, unknown>,
 ): Promise<InsertReport> {
   const filePath = await getSubtitleDocumentPath(filename);
   const report = toReport(
-    await call("AddSubtitles", { mode: "textplus", filePath, templateName, presetSettings }, INSERT_TIMEOUT_SECS),
+    await call("AddSubtitles", { mode: "textplus", filePath, timelineId, templateName, presetSettings }, INSERT_TIMEOUT_SECS),
   );
   if (!report.ok) {
     throw new InsertError("Resolve did not place every caption where it belongs", undefined, "AddSubtitles", "insert_mismatch", report);
@@ -157,11 +173,13 @@ export async function cancelInsert(): Promise<boolean> {
 }
 
 /** Put the subtitles in the media pool and add the track they go on. The user inserts them. */
-export async function insertNative(filename: string): Promise<NativeInsertTicket> {
+export async function insertNative(filename: string, timelineId: string): Promise<NativeInsertTicket> {
   const filePath = await getSubtitleDocumentPath(filename);
-  const reply = await call("AddSubtitles", { mode: "native", filePath }, INSERT_TIMEOUT_SECS);
+  const reply = await call("AddSubtitles", { mode: "native", filePath, timelineId }, INSERT_TIMEOUT_SECS);
   const cues = list<NativeCue>(reply.cues);
   return {
+    timelineId: typeof reply.timelineId === "string" ? reply.timelineId : undefined,
+    srtPath: typeof reply.srtPath === "string" ? reply.srtPath : undefined,
     clipName: String(reply.clipName ?? ""),
     binName: String(reply.binName ?? "AutoSubs"),
     trackIndex: Number(reply.trackIndex),
@@ -169,21 +187,27 @@ export async function insertNative(filename: string): Promise<NativeInsertTicket
     cues,
     requested: count(reply.requested) ?? cues.length,
     skipped: count(reply.skippedCaptions) ?? 0,
+    shortened: count(reply.shortened) ?? 0,
+    together: count(reply.together) ?? 0,
   };
 }
 
+/** What the script needs to find a ticket's track and clip again. */
+const placeOf = ({ timelineId, trackIndex, trackName, clipName, srtPath, cues }: NativeInsertTicket) =>
+  ({ timelineId, trackIndex, trackName, clipName, srtPath, cues });
+
 /** Whether the user has inserted the subtitles yet, and whether they landed where they belong. */
-export async function checkNativeSubtitles(ticket: Pick<NativeInsertTicket, "trackIndex" | "cues">): Promise<NativeCheck> {
-  const reply = await call(
-    "CheckNativeSubtitles",
-    { trackIndex: ticket.trackIndex, cues: ticket.cues },
-    CHECK_TIMEOUT_SECS,
-  );
+export async function checkNativeSubtitles(ticket: NativeInsertTicket): Promise<NativeCheck> {
+  const reply = await call("CheckNativeSubtitles", placeOf(ticket), CHECK_TIMEOUT_SECS);
   if (reply.waiting === true) return { waiting: true };
   return { waiting: false, report: toReport(reply) };
 }
 
-/** Take out the empty track and the clip of the last `insertNative`, when the user changes their mind. */
-export async function cancelNativeSubtitles(): Promise<void> {
-  await call("CancelNativeSubtitles", {}, CHECK_TIMEOUT_SECS);
+/**
+ * Take out the empty track and the clip of an `insertNative`, when the user
+ * changes their mind. False when something of it may still be in the project.
+ */
+export async function cancelNativeSubtitles(ticket: NativeInsertTicket): Promise<boolean> {
+  const reply = await call("CancelNativeSubtitles", placeOf(ticket), CHECK_TIMEOUT_SECS);
+  return reply.rolledBack === true;
 }

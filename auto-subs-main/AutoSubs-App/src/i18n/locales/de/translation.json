@@ -933,7 +933,8 @@
         "invalidJson": "Das sieht nicht nach einer gültigen Voreinstellungsdatei aus.",
         "captureFailed": "Untertitel-Einstellungen konnten nicht aus Resolve gelesen werden.",
         "nameRequired": "Bitte gib einen Namen ein.",
-        "saveFailed": "Voreinstellung konnte nicht gespeichert werden"
+        "saveFailed": "Voreinstellung konnte nicht gespeichert werden",
+        "openFailed": "Der Stil konnte in Resolve nicht geöffnet werden"
       },
       "previewFailed": "Vorschau fehlgeschlagen",
       "needsResolve": "Öffne DaVinci Resolve, um Stile zu bearbeiten.",
@@ -1003,7 +1004,16 @@
       "resized": "Untertitel {{number}} dauert {{got}} statt {{want}} Frames.",
       "more": "Und {{count}} weitere",
       "rolledBack": "Das bereits Eingefügte wurde wieder entfernt. Deine Timeline ist wie vorher.",
-      "notRolledBack": "Auf der neuen Spur können noch Untertitel liegen. Lösche diese Spur in Resolve."
+      "notRolledBack": "Auf der neuen Spur können noch Untertitel liegen. Lösche diese Spur in Resolve.",
+      "shortened_one": "{{count}} Untertitel endet früher, weil der nächste beginnt.",
+      "shortened_other": "{{count}} Untertitel enden früher, weil der nächste beginnt.",
+      "together_one": "{{count}} Untertitel teilt sich den Titel mit einem anderen, der gleichzeitig gesprochen wird.",
+      "together_other": "{{count}} Untertitel teilen sich den Titel mit anderen, die gleichzeitig gesprochen werden."
+    },
+    "otherTimeline": {
+      "title": "Andere Timeline geöffnet",
+      "message": "Diese Untertitel stammen aus „{{made}}“, und „{{open}}“ ist geöffnet. Sie passen dort vielleicht nicht zum Gesagten.",
+      "confirm": "Hier hinzufügen"
     }
   },
   "errorDialog": {
@@ -1032,7 +1042,8 @@
     "notRestored": {
       "title": "Prüfe dein Projekt in Resolve",
       "message": "Nach dem Export wurde nicht alles zurückgesetzt. Sieh dir die Audiospuren, die In- und Out-Punkte und die Render-Einstellungen an."
-    }
+    },
+    "timelineChanged": "AutoSubs zeigt jetzt „{{timeline}}“. Prüfe die Audiospuren und starte erneut."
   },
   "workspace": {
     "paneSwitch": {
@@ -1309,6 +1320,18 @@
     "bridge_failed": {
       "title": "Der gemeinsame Ordner ist nicht nutzbar",
       "message": "Über diesen Ordner spricht die App mit Resolve. Prüfe, ob der Datenträger voll ist und ob du in deinem Benutzerordner speichern kannst, und versuche es dann erneut."
+    },
+    "export_interrupted": {
+      "title": "Der Audioexport wurde unterbrochen",
+      "message": "Das AutoSubs-Skript wurde in Resolve inzwischen neu gestartet. Prüfe dort deine Spuren und versuche es erneut."
+    },
+    "tracks_left_off": {
+      "title": "Einige Videospuren sind aus",
+      "message": "Resolve hat sie nach der Vorschau nicht wieder eingeschaltet. Schalte sie in deiner Timeline ein."
+    },
+    "style_not_open": {
+      "title": "Der Stil ist in Resolve nicht geöffnet",
+      "message": "Sein Untertitel ist nicht mehr auf der Timeline. Brich hier ab und bearbeite den Stil erneut."
     }
   },
   "installation": {

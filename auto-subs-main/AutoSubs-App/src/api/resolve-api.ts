@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { videoDir } from '@tauri-apps/api/path';
 import { getSubtitleDocumentPath, getAudioExportDir } from '@/lib/file-utils';
+import type { ExportStatus } from '@/lib/timeline-export';
 import { Speaker, Template, TimelineInfo } from '@/types';
 
 /**
@@ -89,7 +90,15 @@ async function callResolve(
 /** Exports of crashed sessions stay behind. Later ones are removed once they have been read. */
 const LEFTOVER_AUDIO_HOURS = 24;
 
-export async function exportAudio(inputTracks: Array<string>, exportRange: 'entire' | 'inout' = 'entire') {
+/**
+ * Start rendering the audio of these tracks. `timelineId` is the timeline they
+ * were chosen on: with another one open, nothing starts.
+ */
+export async function exportAudio(
+  inputTracks: Array<string>,
+  exportRange: 'entire' | 'inout' = 'entire',
+  timelineId?: string,
+) {
   const outputDir = await getAudioExportDir();
   await callResolve({ func: 'CleanExportedAudio', dir: outputDir, olderThanHours: LEFTOVER_AUDIO_HOURS });
   const data = await callResolve({
@@ -99,6 +108,7 @@ export async function exportAudio(inputTracks: Array<string>, exportRange: 'enti
     defaultRenderDir: await videoDir().catch(() => undefined),
     inputTracks,
     exportRange,
+    timelineId: timelineId || undefined,
   });
 
   // Surface any Resolve-side error with underlying detail so the frontend
@@ -117,11 +127,22 @@ export async function exportAudio(inputTracks: Array<string>, exportRange: 'enti
   return data;
 }
 
-/** An export that ended early leaves part of a file. Resolve 21.1 doesn't let the script delete it. */
+/** Give up an export that the script hasn't started yet. False when it doesn't have the request. */
+export async function cancelExportStart(): Promise<boolean> {
+  const data = await callResolve({ func: 'CancelRequest', target: 'ExportAudio' });
+  return data?.cancelled === true;
+}
+
+/** Delete audio that nobody is going to read. Resolve 21.1 doesn't let the script do it. */
+export async function deleteExportedAudio(path: string): Promise<void> {
+  await callResolve({ func: 'DeleteExportedAudio', path });
+}
+
+/** An export that ended early leaves part of a file. */
 async function discardPartialAudio(data: { error?: unknown; cancelled?: boolean; path?: unknown }) {
   if (!(data.error || data.cancelled) || typeof data.path !== 'string') return;
   try {
-    await callResolve({ func: 'DeleteExportedAudio', path: data.path });
+    await deleteExportedAudio(data.path);
   } catch (error) {
     console.warn('[resolve-api] Could not delete the unfinished audio export:', error);
   }
@@ -131,8 +152,16 @@ export async function jumpToTime(seconds: number) {
   return callResolve({ func: 'JumpToTime', seconds });
 }
 
+// A style can only be edited from this window, so one that is still open in
+// Resolve without this is from a window that is gone.
+let isStyleOpen = false;
+
 export async function getTimelineInfo() {
   const data = await callResolve({ func: 'GetTimelineInfo' });
+  if (data.isEditingStyle && !isStyleOpen) {
+    // Refused during an export. The next look at the timeline tries again.
+    cancelPresetEdit().catch((error) => console.warn('[resolve-api] Closing a forgotten style failed:', error));
+  }
   if (!data.timelineId) {
     throw new ResolveApiError('No timeline detected in Resolve.', undefined, 'GetTimelineInfo', 'no_timeline');
   }
@@ -201,6 +230,24 @@ export async function getExportProgress() {
   return data;
 }
 
+/** An answer that is neither under way, complete nor cancelled is a failure, whatever it says. */
+export function exportStatusOf(data: any): ExportStatus {
+  if (data?.completed && typeof data.audioInfo?.path === 'string') {
+    return { state: 'done', path: data.audioInfo.path, offset: Number(data.audioInfo.offset) || 0 };
+  }
+  if (data?.cancelled) return { state: 'cancelled' };
+  if (data?.active) return { state: 'running', percent: Number(data.progress) || 0 };
+  return {
+    state: 'failed',
+    error: new ResolveApiError(
+      typeof data?.message === 'string' ? data.message : 'The audio export ended without a file',
+      typeof data?.detail === 'string' ? data.detail : undefined,
+      'GetExportProgress',
+      typeof data?.code === 'string' ? data.code : 'render_failed',
+    ),
+  };
+}
+
 export async function cancelExport() {
   const data = await callResolve({ func: 'CancelExport' });
   await discardPartialAudio(data);
@@ -227,10 +274,10 @@ export async function generatePreview(
 }
 
 export interface PresetEditSaveResult {
-  settings?: Record<string, unknown>;
+  settings: Record<string, unknown>;
   previewPath?: string;
-  previewError?: string;
-  error?: string;
+  /** Why there is no picture of it. The style itself was read. */
+  previewError?: ResolveApiError;
 }
 
 /**
@@ -243,26 +290,34 @@ export interface PresetEditSaveResult {
  * so the user can tweak the macro's inspector for as long as they like and
  * watch the animation play in Resolve's viewer.
  */
-export async function openPresetEdit(
-  initialSettings?: Record<string, unknown>,
-): Promise<{ ok?: true; error?: string }> {
-  return callResolve({ func: 'OpenPresetEdit', initialSettings });
+export async function openPresetEdit(initialSettings?: Record<string, unknown>): Promise<void> {
+  isStyleOpen = true;
+  throwIfError(await callResolve({ func: 'OpenPresetEdit', initialSettings }), 'OpenPresetEdit');
 }
 
 /**
  * Reads the open caption's current input values, renders its thumbnail and
- * closes the session. Always closes, so the caller can assume the temporary
- * clip is gone whichever way this returns.
+ * closes it. While audio is being exported it is refused, and stays open.
  */
-export async function savePresetEdit(
-  exportDir?: string,
-): Promise<PresetEditSaveResult> {
-  return callResolve({ func: 'SavePresetEdit', exportDir });
+export async function savePresetEdit(exportDir?: string): Promise<PresetEditSaveResult> {
+  const data = await callResolve({ func: 'SavePresetEdit', exportDir });
+  if (data?.code !== 'render_busy') isStyleOpen = false;
+  throwIfError(data, 'SavePresetEdit');
+  if (!data?.settings) throw new ResolveApiError('Resolve did not say how the style looks', undefined, 'SavePresetEdit');
+  const { settings, previewPath, previewError, previewCode } = data;
+  return {
+    settings,
+    previewPath: typeof previewPath === 'string' ? previewPath : undefined,
+    previewError: previewError
+      ? new ResolveApiError(String(previewError), undefined, 'SavePresetEdit', previewCode)
+      : undefined,
+  };
 }
 
-/** Closes the session without reading anything. Safe with no session open. */
-export async function cancelPresetEdit(): Promise<{ ok?: true; error?: string }> {
-  return callResolve({ func: 'CancelPresetEdit' });
+/** Closes the caption without reading anything. Safe with none open. */
+export async function cancelPresetEdit(): Promise<void> {
+  isStyleOpen = false;
+  throwIfError(await callResolve({ func: 'CancelPresetEdit' }), 'CancelPresetEdit');
 }
 
 export async function ensureCaptionPreviewDir(): Promise<string> {

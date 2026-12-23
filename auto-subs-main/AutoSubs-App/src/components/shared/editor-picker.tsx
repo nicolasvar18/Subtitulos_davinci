@@ -25,7 +25,7 @@ export interface EditorInfo {
   connectedText: string;
   disconnectedText: string;
   helperText: string;
-  refresh: () => Promise<void>;
+  refresh: () => Promise<unknown>;
 }
 
 function useEditors(): Record<Editor, EditorInfo> {

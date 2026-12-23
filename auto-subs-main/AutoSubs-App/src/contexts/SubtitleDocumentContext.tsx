@@ -74,6 +74,8 @@ export interface SubtitleDocumentContextType {
    * which case callers should fall back to the document filename.
    */
   currentSubtitleDocumentSourceName: string | null;
+  /** The timeline the open transcript was made from. Null for a file or an import. */
+  sourceTimeline: { id: string; name: string } | null;
   /** Language stored with the open transcript, as passed to reformatting. */
   subtitleLanguage: string | undefined;
   /** Languages heard, most speech first. Empty when the model doesn't report them. */
@@ -184,6 +186,7 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
   const [playbackAudio, setPlaybackAudio] = useState<PlaybackAudio | null>(null);
   const [currentSubtitleDocumentFilename, setCurrentSubtitleDocumentFilename] = useState<string | null>(null);
   const [currentSubtitleDocumentSourceName, setCurrentSubtitleDocumentSourceName] = useState<string | null>(null);
+  const [sourceTimeline, setSourceTimeline] = useState<{ id: string; name: string } | null>(null);
   const [subtitleLanguage, setSubtitleLanguage] = useState<string | undefined>(undefined);
   const [documentFormatSettings, setDocumentFormatSettings] = useState<FormatSettings | null>(null);
   const [reformatGeneration, setReformatGeneration] = useState(0);
@@ -230,6 +233,9 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
     documentFilenameRef.current = filename;
     setCurrentSubtitleDocumentFilename(filename);
     setCurrentSubtitleDocumentSourceName(filename ? sourceName : null);
+    const timelineId = transcript?.timelineId ?? transcript?.metadata?.timelineId;
+    const timelineName = transcript?.timelineName ?? transcript?.metadata?.timelineName;
+    setSourceTimeline(timelineId ? { id: timelineId, name: timelineName ?? "" } : null);
     setSubtitleLanguage(transcript?.language);
     show({
       subtitles: transcript?.segments ?? [],
@@ -450,7 +456,9 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
         speakers: saved.speakers,
         formatSettings: saved.formatSettings,
         run,
-        sourceFilePath: settings.audioInputMode === "file" ? fileInput : undefined,
+        ...(settings.audioInputMode === "file"
+          ? { sourceFilePath: fileInput }
+          : { timelineId, timelineName: saved.sourceName }),
       },
       saved.sourceName,
     );
@@ -745,6 +753,7 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
       speakers,
       currentSubtitleDocumentFilename,
       currentSubtitleDocumentSourceName,
+      sourceTimeline,
       subtitleLanguage,
       detectedLanguages,
       reviewSpans,

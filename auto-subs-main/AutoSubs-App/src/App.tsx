@@ -56,6 +56,8 @@ function RightPane(props: RightPaneProps) {
   const showQueue = useWorkspaceStore((s) => s.showQueue)
   const documentFromBatch = useWorkspaceStore((s) => s.documentFromBatch)
   const batchSize = useBatchStore((s) => s.items.length)
+  // A batch goes on while any transcript is open, so its list stays in reach.
+  const isBatchRunning = useBatchStore((s) => s.items.some((i) => i.status === "queued" || i.status === "running"))
   const { t } = useTranslation()
   const { processingSteps } = useProgress()
   const { currentSubtitleDocumentFilename } = useSubtitleDocument()
@@ -90,7 +92,7 @@ function RightPane(props: RightPaneProps) {
         <SubtitlesPane
           {...props}
           back={
-            documentFromBatch
+            documentFromBatch || isBatchRunning
               ? { label: t("workspace.batch.allFiles"), count: batchSize, onClick: showQueue }
               : undefined
           }

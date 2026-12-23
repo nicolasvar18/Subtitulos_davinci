@@ -2,15 +2,18 @@ import * as React from "react";
 import { AlertCircle, MonitorPlay } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { toast } from "@ui-sdk/react/toast";
 import { FieldLabel, Input, Notice, PillButton, Spinner, Textarea } from "@/components/kit";
 import {
     cancelPresetEdit,
     ensureCaptionPreviewDir,
     openPresetEdit,
     savePresetEdit,
+    type PresetEditSaveResult,
 } from "@/api/resolve-api";
 import { usePresets } from "@/contexts/PresetsContext";
 import { useSettingsStore } from "@/stores/settings-store";
+import { errorCodeOf, isOffline } from "@/lib/error-codes";
 import { errorLine } from "@/lib/explain-error";
 import { storePresetPreview } from "@/lib/caption-previews";
 import type { CaptionPreset } from "@/types";
@@ -21,7 +24,8 @@ interface FusionPresetEditorProps {
     onDone: () => void;
 }
 
-type Phase = "opening" | "editing" | "saving";
+/** After "failed" there is nothing left in Resolve to save. */
+type Phase = "opening" | "editing" | "saving" | "failed";
 
 /**
  * Editing wrapper around Fusion.
@@ -44,43 +48,59 @@ export function FusionPresetEditor({ preset, onDone }: FusionPresetEditorProps) 
     const [name, setName] = React.useState(preset?.name ?? "");
     const [description, setDescription] = React.useState(preset?.description ?? "");
 
-    // Tracks whether Resolve still holds a clip for us, so every exit path
-    // (Cancel, unmount, the panel closing underneath us) can clean it up.
+    // The caption in Resolve belongs to this editor. Leaving it in any way but
+    // with a save takes the caption out again, also while it is still opening:
+    // Resolve gets the requests in the order they are made.
     const hasSessionRef = React.useRef(false);
-    // React 18 StrictMode double-mounts in dev, which would otherwise open two
-    // sessions and leave one stranded.
-    const didOpenRef = React.useRef(false);
+    // What Resolve answered to a save that could not be stored here. Its
+    // caption is gone by then, so another try uses this.
+    const readRef = React.useRef<PresetEditSaveResult | null>(null);
 
     React.useEffect(() => {
-        if (didOpenRef.current) return;
-        didOpenRef.current = true;
-
-        openPresetEdit(preset?.macroSettings)
-            .then((result) => {
-                if (result.error) {
-                    setError(result.error);
-                    return;
-                }
-                hasSessionRef.current = true;
-                setPhase("editing");
-            })
-            .catch((err) => setError(err instanceof Error ? err.message : String(err)));
+        let hasLeft = false;
+        // Not at once: in development React mounts twice, and the first time
+        // is over before this runs.
+        const timer = window.setTimeout(() => {
+            hasSessionRef.current = true;
+            openPresetEdit(preset?.macroSettings)
+                .then(() => !hasLeft && setPhase("editing"))
+                .catch((err) => {
+                    console.error("Opening the style in Resolve failed:", err);
+                    if (hasLeft) return;
+                    setError(errorLine(err, t, t("captions.preset.errors.openFailed")));
+                    setPhase("failed");
+                });
+        }, 0);
 
         return () => {
+            hasLeft = true;
+            window.clearTimeout(timer);
             if (!hasSessionRef.current) return;
-            // Fire and forget: we are unmounting and cannot await.
-            cancelPresetEdit().catch(() => {});
             hasSessionRef.current = false;
+            cancelPresetEdit().catch((err) => console.warn("Closing the style in Resolve failed:", err));
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    async function handleCancel() {
-        if (hasSessionRef.current) {
-            hasSessionRef.current = false;
-            await cancelPresetEdit().catch(() => {});
+    /** The values as they are in Resolve now. Null when they could not be read, which is then on screen. */
+    async function readStyle(): Promise<PresetEditSaveResult | null> {
+        let exportDir: string | undefined;
+        try {
+            exportDir = await ensureCaptionPreviewDir();
+        } catch (err) {
+            console.warn("Preset preview directory unavailable:", err);
         }
-        onDone();
+        try {
+            const result = await savePresetEdit(exportDir);
+            hasSessionRef.current = false;
+            return result;
+        } catch (err) {
+            console.error("Reading the style from Resolve failed:", err);
+            setError(errorLine(err, t, t("captions.preset.errors.captureFailed")));
+            // It is still open when Resolve was busy or didn't answer.
+            setPhase(errorCodeOf(err) === "render_busy" || isOffline(err) ? "editing" : "failed");
+            return null;
+        }
     }
 
     async function handleSave() {
@@ -92,37 +112,9 @@ export function FusionPresetEditor({ preset, onDone }: FusionPresetEditorProps) 
 
         setPhase("saving");
         setError(null);
-
-        let exportDir: string | undefined;
-        try {
-            exportDir = await ensureCaptionPreviewDir();
-        } catch (err) {
-            console.warn("Preset preview directory unavailable:", err);
-        }
-
-        const result = await savePresetEdit(exportDir).catch((err) => ({
-            error: err instanceof Error ? err.message : String(err),
-        }));
-
-        // `SavePresetEdit` closes the session on both its success and error
-        // paths, so the clip is gone either way.
-        hasSessionRef.current = false;
-
-        if ("error" in result && result.error) {
-            setError(result.error);
-            setPhase("editing");
-            return;
-        }
-
-        const { settings, previewPath, previewError } =
-            result as Awaited<ReturnType<typeof savePresetEdit>>;
-        if (previewError) console.warn("Preset preview render failed:", previewError);
-
-        if (!settings) {
-            setError(t("captions.preset.errors.captureFailed"));
-            setPhase("editing");
-            return;
-        }
+        readRef.current ??= await readStyle();
+        if (!readRef.current) return;
+        const { settings, previewPath, previewError } = readRef.current;
 
         try {
             let id: string;
@@ -139,6 +131,12 @@ export function FusionPresetEditor({ preset, onDone }: FusionPresetEditorProps) 
                 } catch (err) {
                     console.warn("Could not store preset preview:", err);
                 }
+            }
+            if (previewError) {
+                console.warn("Preset preview render failed:", previewError);
+                toast.warning(t("captions.preset.previewFailed"), {
+                    description: errorLine(previewError, t, "") || undefined,
+                });
             }
 
             updateSetting("captionStyle", { source: "autosubs", presetId: id });
@@ -165,31 +163,33 @@ export function FusionPresetEditor({ preset, onDone }: FusionPresetEditorProps) 
                 </Notice>
             )}
 
-            <div className="rounded-lg border bg-muted/40 p-5">
-                <div className="flex items-start gap-4">
-                    <div className="shrink-0 rounded-md border bg-background p-2">
-                        {busy ? (
-                            <Spinner className="size-6 text-primary" />
-                        ) : (
-                            <MonitorPlay className="size-6 text-primary" />
-                        )}
-                    </div>
-                    <div className="space-y-1">
-                        <h4 className="text-sm font-medium">
-                            {phase === "opening"
-                                ? t("captions.preset.phase.openingTitle")
-                                : phase === "saving"
-                                  ? t("captions.preset.phase.savingTitle")
-                                  : t("captions.preset.phase.editingTitle")}
-                        </h4>
-                        <p className="text-xs leading-relaxed text-muted-foreground">
-                            {phase === "saving"
-                                ? t("captions.preset.phase.savingBody")
-                                : t("captions.preset.phase.editingBody")}
-                        </p>
+            {phase !== "failed" && (
+                <div className="rounded-lg border bg-muted/40 p-5">
+                    <div className="flex items-start gap-4">
+                        <div className="shrink-0 rounded-md border bg-background p-2">
+                            {busy ? (
+                                <Spinner className="size-6 text-primary" />
+                            ) : (
+                                <MonitorPlay className="size-6 text-primary" />
+                            )}
+                        </div>
+                        <div className="space-y-1">
+                            <h4 className="text-sm font-medium">
+                                {phase === "opening"
+                                    ? t("captions.preset.phase.openingTitle")
+                                    : phase === "saving"
+                                      ? t("captions.preset.phase.savingTitle")
+                                      : t("captions.preset.phase.editingTitle")}
+                            </h4>
+                            <p className="text-xs leading-relaxed text-muted-foreground">
+                                {phase === "saving"
+                                    ? t("captions.preset.phase.savingBody")
+                                    : t("captions.preset.phase.editingBody")}
+                            </p>
+                        </div>
                     </div>
                 </div>
-            </div>
+            )}
 
             <div className="space-y-2">
                 <FieldLabel htmlFor="preset-name-input">
@@ -225,7 +225,7 @@ export function FusionPresetEditor({ preset, onDone }: FusionPresetEditorProps) 
                     type="button"
                     variant="ghost"
                     size="sm"
-                    onClick={handleCancel}
+                    onClick={onDone}
                     disabled={phase === "saving"}
                 >
                     {t("captions.preset.action.cancel")}

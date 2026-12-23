@@ -12,7 +12,7 @@ import { useAdobe } from "@/contexts/AdobeContext";
 import { useIntegration } from "@/contexts/IntegrationContext";
 import { useErrorDialog } from "@/contexts/ErrorDialogContext";
 import { useModelDownloads } from "@/contexts/ModelDownloadContext";
-import { ResolveApiError } from "@/api/resolve-api";
+import { deleteExportedAudio, ResolveApiError } from "@/api/resolve-api";
 import { deleteSessionAudio } from "@/api/local-api";
 import type { EnsureModelsRequest, EnsureModelsResponse, Model, Settings, TimelineInfo } from "@/types";
 import type { Integration } from "@/contexts/IntegrationContext";
@@ -37,6 +37,8 @@ interface TranscriptionResult {
   translationError?: string | null;
 }
 
+const CANCEL_REPEAT_MS = 300;
+
 /** Nobody speaks in the audio: there is neither text nor speech to look at. */
 const isSilent = (result: TranscriptionResult) => !result.segments?.length && !result.reviewSpans?.length;
 
@@ -57,7 +59,7 @@ interface TranscriptionRunContextValue {
   setAudioInputMode: (mode: "file" | "timeline") => void;
   selectedIntegration: Integration;
   timelineInfo: TimelineInfo;
-  refreshAudioTracks: () => Promise<void>;
+  refreshAudioTracks: () => Promise<unknown>;
   /** The first chosen file: the one a single run transcribes. */
   fileInput: string | null;
   /** Replace the chosen files with this one (or none). */
@@ -118,13 +120,9 @@ export function TranscriptionRunProvider({
   const {
     timelineInfo: resolveTimeline,
     refresh: refreshResolve,
-    cancelExport: resolveCancelExport,
     isExporting: resolveIsExporting,
     exportProgress: resolveExportProgress,
-    setIsExporting: resolveSetIsExporting,
-    setExportProgress: resolveSetExportProgress,
-    cancelRequestedRef: resolveCancelRequestedRef,
-    getSourceAudio: resolveGetSourceAudio,
+    exportTimelineAudio: exportFromResolve,
   } = useResolve();
 
   const {
@@ -132,7 +130,7 @@ export function TranscriptionRunProvider({
     refresh: refreshPremiere,
     isExporting: premiereIsExporting,
     exportProgress: premiereExportProgress,
-    getSourceAudio: premiereGetSourceAudio,
+    exportTimelineAudio: exportFromAdobe,
   } = useAdobe();
 
   const { selectedIntegration } = useIntegration();
@@ -145,10 +143,7 @@ export function TranscriptionRunProvider({
     selectedIntegration === "premiere" || selectedIntegration === "aftereffects";
   const timelineInfo = isPremiereActive ? premiereTimeline : resolveTimeline;
   const refreshAudioTracks = isPremiereActive ? refreshPremiere : refreshResolve;
-  const getSourceAudio = isPremiereActive
-    ? premiereGetSourceAudio
-    : resolveGetSourceAudio;
-  const cancelRequestedRef = resolveCancelRequestedRef;
+  const exportTimelineAudio = isPremiereActive ? exportFromAdobe : exportFromResolve;
   const isExporting = isPremiereActive
     ? premiereIsExporting
     : resolveIsExporting;
@@ -159,9 +154,6 @@ export function TranscriptionRunProvider({
   // Senior Pattern: derive active tracks from the app-aware map instead of a global list
   const activeSelectedTracks =
     selectedInputTracksByApp[selectedIntegration] || [];
-  const cancelExport = resolveCancelExport; // Fallback for cancel
-  const setIsExporting = resolveSetIsExporting; // Fallback
-  const setExportProgress = resolveSetExportProgress; // Fallback
   const {
     processingSteps,
     clearProgressSteps,
@@ -196,8 +188,8 @@ export function TranscriptionRunProvider({
     (path: string) => setFileInputs((current) => current.filter((p) => p !== path)),
     [],
   );
-  // Set by Cancel; the batch loop stops before its next file.
-  const batchCancelRef = React.useRef(false);
+  // Set by Cancel. A run looks at it before each of its steps.
+  const cancelRequestedRef = React.useRef(false);
 
   React.useEffect(() => {
     if (effectiveMode === "timeline" && isExporting) {
@@ -215,26 +207,26 @@ export function TranscriptionRunProvider({
   ]);
 
   const handleStartNewTranscription = React.useCallback(async () => {
+    // A batch goes on while its files are read. Its progress and its Cancel are there.
+    if (isProcessing) {
+      showQueue();
+      return;
+    }
     clearProgressSteps();
-    setIsProcessing(false);
     setTranscriptionProgress(0);
-    setIsExporting(false);
-    setExportProgress(0);
     setLabeledProgress(null);
-    cancelRequestedRef.current = false;
     setFileInputs([]);
     showSource();
     if (effectiveMode === "timeline") {
       await refreshAudioTracks();
     }
   }, [
+    isProcessing,
+    showQueue,
     showSource,
-    cancelRequestedRef,
     clearProgressSteps,
     refreshAudioTracks,
     effectiveMode,
-    setExportProgress,
-    setIsExporting,
   ]);
 
   /** The steps this run will go through, for the progress list. */
@@ -316,7 +308,6 @@ export function TranscriptionRunProvider({
       return;
     }
 
-    batchCancelRef.current = false;
     cancelRequestedRef.current = false;
     setIsProcessing(true);
     showQueue();
@@ -327,7 +318,7 @@ export function TranscriptionRunProvider({
       try {
         modelPaths = await invoke<EnsureModelsResponse>("ensure_models", { request });
       } catch (error) {
-        const cancelled = batchCancelRef.current || isCancellation(error);
+        const cancelled = cancelRequestedRef.current || isCancellation(error);
         const { title, message } = explainError(error, t, t("errorDialog.modelsFailed"));
         for (const item of items) {
           updateBatchItem(item.id, cancelled ? { status: "cancelled" } : { status: "failed", error: `${title}. ${message}` });
@@ -336,14 +327,13 @@ export function TranscriptionRunProvider({
       }
 
       for (const item of items) {
-        if (batchCancelRef.current) break;
+        if (cancelRequestedRef.current) break;
         updateBatchItem(item.id, { status: "running", error: undefined });
         clearProgressSteps();
         followProgress(setup, "file");
 
         try {
-          const audioInfo = await getSourceAudio("file", item.path, []);
-          if (!audioInfo) throw new Error("cancelled");
+          const audioInfo = { path: item.path, offset: 0 };
           const options = toTranscriptionOptions(settings, model, audioInfo, modelPaths, getActiveCensorWords(settings));
           const transcript = await invoke<TranscriptionResult>("transcribe_audio", { options });
           completeAllProgressSteps();
@@ -365,7 +355,7 @@ export function TranscriptionRunProvider({
           });
           await onTranscriptCreated?.();
         } catch (error) {
-          if (batchCancelRef.current || isCancellation(error)) {
+          if (cancelRequestedRef.current || isCancellation(error)) {
             updateBatchItem(item.id, { status: "cancelled" });
             break;
           }
@@ -376,7 +366,7 @@ export function TranscriptionRunProvider({
         }
       }
     } finally {
-      if (batchCancelRef.current) cancelRemainingBatch();
+      if (cancelRequestedRef.current) cancelRemainingBatch();
       setIsProcessing(false);
       setTranscriptionProgress(0);
       await checkDownloadedModels();
@@ -410,6 +400,24 @@ export function TranscriptionRunProvider({
       return;
     }
 
+    // The tracks were chosen on the timeline on screen, and another one may be open by now.
+    if (effectiveMode === "timeline") {
+      try {
+        const open = await refreshAudioTracks();
+        if (open && open.timelineId !== timelineInfo.timelineId) {
+          showError({
+            title: t("errors.timeline_changed.title"),
+            message: t("errorDialog.timelineChanged", { timeline: open.name }),
+            reportable: false,
+          });
+          return;
+        }
+      } catch (error) {
+        showError(explainError(error, t, t("errorDialog.exportFailed")));
+        return;
+      }
+    }
+
     const setup = readSetup();
     const { settings, model } = setup;
     const request = await prepareRun(setup);
@@ -426,8 +434,11 @@ export function TranscriptionRunProvider({
 
     followProgress(setup, effectiveMode);
 
+    const isCancelled = () => cancelRequestedRef.current;
     try {
-      const exporting = getSourceAudio(effectiveMode, fileInput, activeSelectedTracks);
+      const exporting = effectiveMode === "timeline"
+        ? exportTimelineAudio(activeSelectedTracks, isCancelled)
+        : Promise.resolve({ path: fileInput ?? "", offset: 0 });
       const preparing = invoke<EnsureModelsResponse>("ensure_models", { request });
       let audioInfo: { path: string; offset: number } | null;
       let modelPaths: EnsureModelsResponse;
@@ -442,12 +453,11 @@ export function TranscriptionRunProvider({
         throw error;
       }
 
-      if (!audioInfo) {
-        // `getSourceAudio` returns null only on user-initiated cancellation.
-        // Silently clean up without showing an error dialog.
-        console.log("Audio source unavailable (cancelled or missing)");
-        return;
+      // The backend forgets what was cancelled before, so this is the last moment to stop here.
+      if (isCancelled() && audioInfo && effectiveMode === "timeline") {
+        await deleteExportedAudio(audioInfo.path).catch((error) => console.warn("Could not delete the exported audio:", error));
       }
+      if (isCancelled() || !audioInfo) return;
 
       const options = toTranscriptionOptions(
         settings,
@@ -488,7 +498,7 @@ export function TranscriptionRunProvider({
       succeeded = true;
       showDocument();
     } catch (error) {
-      // User-initiated cancellation is a normal path, not an error.
+      // Stopping it is a normal path, not an error.
       if (isCancellation(error)) return;
       console.error("Transcription failed:", error);
 
@@ -497,9 +507,8 @@ export function TranscriptionRunProvider({
       // panel to a draft transcript that will never finish.
       cancelAllProgressSteps();
 
-      // Distinguish export-stage failures (thrown by `getSourceAudio` via
-      // `exportAudio`) from transcription-stage failures so the dialog title
-      // accurately reflects where things went wrong.
+      // Distinguish export-stage failures from transcription-stage ones, so the
+      // dialog title accurately reflects where things went wrong.
       const isExportFailure =
         error instanceof ResolveApiError &&
         (error.func === "ExportAudio" || error.func === "GetExportProgress");
@@ -509,8 +518,6 @@ export function TranscriptionRunProvider({
     } finally {
       setIsProcessing(false);
       setTranscriptionProgress(0);
-      setIsExporting(false);
-      setExportProgress(0);
       setLabeledProgress(null);
       if (!succeeded) showSource();
       await checkDownloadedModels();
@@ -518,36 +525,17 @@ export function TranscriptionRunProvider({
   };
 
   const handleCancelTranscription = async () => {
-    console.log("Cancelling process...");
     cancelRequestedRef.current = true;
-    batchCancelRef.current = true;
-
-    try {
-      if (isProcessing) {
-        await invoke("cancel_transcription");
-        console.log("Transcription cancellation request sent to backend");
-      }
-
-      if (isExporting && !isProcessing) {
-        const cancelResult = await cancelExport();
-        console.log("Export cancellation result:", cancelResult);
-      }
-
-      cancelAllProgressSteps();
-      setIsProcessing(false);
-      setTranscriptionProgress(0);
-      setIsExporting(false);
-      setExportProgress(0);
-      setLabeledProgress(null);
-    } catch (error) {
-      console.error("Failed to cancel process:", error);
-      setIsProcessing(false);
-      setTranscriptionProgress(0);
-      setIsExporting(false);
-      setExportProgress(0);
-      setLabeledProgress(null);
-    } finally {
-      cancelRequestedRef.current = true;
+    cancelAllProgressSteps();
+    setIsProcessing(false);
+    setTranscriptionProgress(0);
+    setLabeledProgress(null);
+    // Said until the run has ended, because the backend forgets it when it
+    // arrives just before the next job begins. The export of a timeline looks
+    // at the ref by itself.
+    while (startLockRef.current) {
+      await invoke("cancel_transcription").catch((error) => console.error("Stopping the run failed:", error));
+      await new Promise((resolve) => setTimeout(resolve, CANCEL_REPEAT_MS));
     }
   };
 

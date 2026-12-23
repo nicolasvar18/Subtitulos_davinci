@@ -1,7 +1,17 @@
 import React, { createContext, useContext, useState, useRef, useEffect, useCallback } from 'react';
 import { toast } from "@ui-sdk/react/toast";
 import { Template, TimelineInfo } from '@/types';
-import { getTimelineInfo, getTemplates, cancelExport as stopExport, ResolveApiError } from '@/api/resolve-api';
+import {
+  cancelExport,
+  cancelExportStart,
+  deleteExportedAudio,
+  exportAudio,
+  exportStatusOf,
+  getExportProgress,
+  getTimelineInfo,
+  getTemplates,
+  jumpToTime,
+} from '@/api/resolve-api';
 import { insertTextPlus, type InsertReport } from '@/api/insert-api';
 import i18n from '@/i18n';
 import { errorCodeOf, isNothingOpen, isOffline } from '@/lib/error-codes';
@@ -9,6 +19,7 @@ import { useConnectionStore } from '@/stores/connection-store';
 import { useIntegration } from '@/contexts/IntegrationContext';
 import { useSettingsStore } from '@/stores/settings-store';
 import { validateExportedAudioFile } from '@/lib/file-utils';
+import { exportTimeline, type TimelineAudio } from '@/lib/timeline-export';
 
 /** The script puts the project back after every export. Say so when Resolve didn't let it. */
 function warnIfNotRestored(result: { restored?: boolean; notRestored?: string[] } | null | undefined) {
@@ -20,12 +31,6 @@ function warnIfNotRestored(result: { restored?: boolean; notRestored?: string[] 
   });
 }
 
-async function cancelExport() {
-  const result = await stopExport();
-  warnIfNotRestored(result);
-  return result;
-}
-
 interface ResolveContextType {
   timelineInfo: TimelineInfo;
   templates: Template[];
@@ -33,16 +38,14 @@ interface ResolveContextType {
   templatesLoaded: boolean;
   isExporting: boolean;
   exportProgress: number;
-  cancelRequestedRef: React.MutableRefObject<boolean>;
-  refresh: () => Promise<void>;
+  /** Look at the timeline again. Resolves with what is open now, or null with nothing open. */
+  refresh: () => Promise<TimelineInfo | null>;
   /** Loads the project's Fusion title templates; `force` bypasses the cache. */
   refreshTemplates: (options?: { force?: boolean }) => Promise<Template[]>;
-  /** Add one Text+ title per caption on a new video track. */
-  pushToTimeline: (filename: string, selectedTemplate: string, presetSettings?: Record<string, unknown>) => Promise<InsertReport>;
-  getSourceAudio: (audioInputMode: "file" | "timeline", fileInput: string | null, inputTracks: string[]) => Promise<{ path: string, offset: number } | null>;
-  setIsExporting: (isExporting: boolean) => void;
-  setExportProgress: (progress: number) => void;
-  cancelExport: () => Promise<any>;
+  /** Add one Text+ title per caption on a new video track of this timeline, which has to be the open one. */
+  pushToTimeline: (filename: string, timelineId: string, selectedTemplate: string, presetSettings?: Record<string, unknown>) => Promise<InsertReport>;
+  /** Render these tracks of the timeline on screen. Null when it was cancelled. */
+  exportTimelineAudio: (inputTracks: string[], isCancelled: () => boolean) => Promise<TimelineAudio | null>;
   jumpToTime: (seconds: number) => Promise<void>;
 }
 
@@ -84,7 +87,6 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
   // Export state
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [exportProgress, setExportProgress] = useState<number>(0);
-  const cancelRequestedRef = useRef<boolean>(false);
 
   const setConnection = useConnectionStore((s) => s.setResolve);
 
@@ -101,7 +103,9 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      showTimeline(await getTimelineInfo());
+      const info = await getTimelineInfo();
+      showTimeline(info);
+      return info;
     } catch (error) {
       if (isNothingOpen(error)) showNoTimeline("nothing_open");
       // While connected, one missed answer can be Resolve being busy; the
@@ -109,6 +113,7 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
       else if (isOffline(error)) {
         if (useConnectionStore.getState().resolve !== "connected") showNoTimeline("offline");
       } else throw error;
+      return null;
     }
   }, [showTimeline, showNoTimeline]);
 
@@ -215,9 +220,13 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
         void pollTimeline();
       }, delay),
     );
+    // Whoever comes back from Resolve may have opened another timeline there.
+    const onFocus = () => void pollTimeline();
+    window.addEventListener("focus", onFocus);
 
     return () => {
       cancelled = true;
+      window.removeEventListener("focus", onFocus);
       startupTimers.forEach((timer) => window.clearTimeout(timer));
       if (pollTimer !== null) window.clearTimeout(pollTimer);
     };
@@ -225,10 +234,11 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
 
   async function pushToTimeline(
     filename: string,
+    timelineId: string,
     selectedTemplate: string,
     presetSettings?: Record<string, unknown>,
   ): Promise<InsertReport> {
-    const report = await insertTextPlus(filename, selectedTemplate, presetSettings);
+    const report = await insertTextPlus(filename, timelineId, selectedTemplate, presetSettings);
     // The script picks another font when the caption's own can't draw the
     // language, so say why the captions look different.
     const { fontSwap } = report;
@@ -245,132 +255,29 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
     return report;
   }
 
-  // Function to get source audio based on current mode
-  const getSourceAudio = async (
-    audioInputMode: "file" | "timeline",
-    fileInput: string | null,
-    inputTracks: string[]
-  ): Promise<{ path: string, offset: number } | null> => {
-    if (timelineInfo && audioInputMode === "timeline") {
-      // Reset cancellation flag at the start of export
-      cancelRequestedRef.current = false;
-      setIsExporting(true);
+  const exportTimelineAudio = async (inputTracks: string[], isCancelled: () => boolean) => {
+    setIsExporting(true);
+    setExportProgress(0);
+    const { timelineId } = timelineInfo;
+    try {
+      return await exportTimeline(
+        {
+          start: () => exportAudio(inputTracks, exportRange || "entire", timelineId),
+          cancelStart: cancelExportStart,
+          status: async () => {
+            const answer = await getExportProgress();
+            warnIfNotRestored(answer);
+            return exportStatusOf(answer);
+          },
+          cancel: async () => warnIfNotRestored(await cancelExport()),
+          check: validateExportedAudioFile,
+          discard: deleteExportedAudio,
+        },
+        { isCancelled, onProgress: setExportProgress },
+      );
+    } finally {
+      setIsExporting(false);
       setExportProgress(0);
-
-      try {
-        // Import the required functions directly
-        const { exportAudio, getExportProgress } = await import('@/api/resolve-api');
-
-        // Start the export (non-blocking)
-        const exportResult = await exportAudio(inputTracks, exportRange || "entire");
-        console.log("Export started:", exportResult);
-
-        // Poll for export progress until completion.
-        // Resolve can stall its own Lua scripting engine during rendering, so
-        // individual GetExportProgress requests may time out even while the
-        // export is still running normally. We tolerate up to
-        // MAX_CONSECUTIVE_ERRORS consecutive network/timeout errors before
-        // giving up, so a long-running export doesn't kill the UI prematurely.
-        let exportCompleted = false;
-        let audioInfo = null;
-        let consecutiveErrors = 0;
-        const MAX_CONSECUTIVE_ERRORS = 10;
-
-        while (!exportCompleted && !cancelRequestedRef.current) {
-          // Check if cancellation was requested before making the next API call
-          if (cancelRequestedRef.current) {
-            console.log("Export polling interrupted by cancellation request");
-            await cancelExport();
-            break;
-          }
-
-          let progressResult;
-          try {
-            progressResult = await getExportProgress();
-            consecutiveErrors = 0;
-            warnIfNotRestored(progressResult);
-          } catch (pollErr) {
-            consecutiveErrors++;
-            console.warn(
-              `Export progress poll failed (${consecutiveErrors}/${MAX_CONSECUTIVE_ERRORS}):`,
-              pollErr,
-            );
-            if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
-              throw pollErr;
-            }
-            // Back off before retrying — Resolve may be busy rendering
-            await new Promise(resolve => setTimeout(resolve, 3000));
-            // Cancellation may have been requested during the backoff; send
-            // the cancel to Resolve before exiting so the render doesn't keep
-            // running after the UI has stopped.
-            if (cancelRequestedRef.current) {
-              await cancelExport();
-              break;
-            }
-            continue;
-          }
-
-          console.log("Export progress:", progressResult);
-
-          // Update progress
-          setExportProgress(progressResult.progress || 0);
-
-          if (progressResult.completed) {
-            exportCompleted = true;
-            audioInfo = progressResult.audioInfo;
-            console.log("Export completed:", audioInfo);
-          } else if (progressResult.cancelled) {
-            console.log("Export was cancelled");
-            setIsExporting(false);
-            setExportProgress(0);
-            return null;
-          } else if (progressResult.error) {
-            console.error("Export error:", progressResult.message, progressResult.detail);
-            setIsExporting(false);
-            setExportProgress(0);
-            throw new ResolveApiError(
-              progressResult.message || "Export failed",
-              progressResult.detail,
-              "GetExportProgress",
-              progressResult.code,
-            );
-          }
-
-          // Wait before next poll (avoid overwhelming the server)
-          if (!exportCompleted && !cancelRequestedRef.current) {
-            await new Promise(resolve => setTimeout(resolve, 500));
-
-            // Check again after timeout in case cancellation happened during the wait
-            if (cancelRequestedRef.current) {
-              console.log("Export polling interrupted during wait interval");
-              await cancelExport();
-              break;
-            }
-          }
-        }
-
-        setIsExporting(false);
-        setExportProgress(0);
-
-        // If audioInfo is null, the export was cancelled or failed
-        if (!audioInfo) {
-          console.log("Export cancelled or failed - no audio info available");
-          return null;
-        }
-
-        let audioPath = audioInfo["path"];
-        audioPath = await validateExportedAudioFile(audioPath);
-
-        let audioOffset = audioInfo["offset"];
-        return { path: audioPath, offset: audioOffset };
-
-      } catch (error) {
-        setIsExporting(false);
-        setExportProgress(0);
-        throw error;
-      }
-    } else {
-      return { path: fileInput || "", offset: 0 };
     }
   };
 
@@ -382,18 +289,11 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
       templatesLoaded,
       isExporting,
       exportProgress,
-      cancelRequestedRef,
       refresh,
       refreshTemplates,
       pushToTimeline,
-      getSourceAudio,
-      setIsExporting,
-      setExportProgress,
-      cancelExport,
-      jumpToTime: async (seconds: number) => {
-        const { jumpToTime: resolveJump } = await import("@/api/resolve-api");
-        await resolveJump(seconds);
-      },
+      exportTimelineAudio,
+      jumpToTime,
     }}>
 
       {children}

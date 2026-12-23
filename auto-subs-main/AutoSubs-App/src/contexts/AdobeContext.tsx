@@ -6,6 +6,7 @@ import { TimelineInfo } from '@/types';
 import { requestSequenceInfo, requestAudioExport, requestImportSRT, requestJumpToTime } from '@/api/adobe-api';
 import { getAudioExportDir, getSubtitleDocumentPath, loadSubtitleDocumentSubtitles } from '@/lib/file-utils';
 import { generateSrt } from '@/lib/srt-utils';
+import type { TimelineAudio } from '@/lib/timeline-export';
 import { writeTextFile } from '@tauri-apps/plugin-fs';
 import { useSettingsStore } from '@/stores/settings-store';
 import { useIntegration } from '@/contexts/IntegrationContext';
@@ -20,11 +21,12 @@ interface AdobeContextType {
   isAfterEffectsConnected: boolean;
   isExporting: boolean;
   exportProgress: number;
-  refresh: () => Promise<void>;
+  /** Look at the sequence again. Resolves with what is open now, or null without an answer. */
+  refresh: () => Promise<TimelineInfo | null>;
   /** Import the captions into the active sequence. Rejects with what the editor said when it can't. */
   pushToTimeline: (filename?: string) => Promise<void>;
-  getSourceAudio: (audioInputMode: "file" | "timeline", fileInput: string | null, inputTracks: string[]) => Promise<{ path: string, offset: number } | null>;
-
+  /** Render these tracks of the sequence on screen. Null when it was cancelled. */
+  exportTimelineAudio: (inputTracks: string[], isCancelled: () => boolean) => Promise<TimelineAudio | null>;
   jumpToTime: (seconds: number) => Promise<void>;
 }
 
@@ -37,6 +39,10 @@ const emptyTimeline: TimelineInfo = {
   outputTracks: [],
   projectName: ""
 };
+
+const ANSWER_TIMEOUT_MS = 30_000;
+/** The editor answers when the audio is written, which takes minutes for a long sequence. */
+const EXPORT_TIMEOUT_MS = 60 * 60_000;
 
 const HOST_NAMES = { premiere: 'Premiere Pro', aftereffects: 'After Effects' };
 
@@ -99,29 +105,31 @@ export function AdobeProvider({ children }: { children: React.ReactNode }) {
       });
   }, [selectedIntegration]);
 
-  const refreshApp = useCallback(async (app: 'premiere' | 'aftereffects', connected: boolean) => {
-    if (!connected) return;
+  const refreshApp = useCallback(async (app: 'premiere' | 'aftereffects', connected: boolean): Promise<TimelineInfo | null> => {
+    if (!connected) return null;
 
     try {
       const result = await sendRequestAndWait((sid) => requestSequenceInfo(sid, app));
       const data = typeof result === 'string' ? JSON.parse(result) : result;
 
       if (data && data.success) {
-        if (app === 'premiere') setPremiereTimeline(toTimelineInfo(data));
-        else if (app === 'aftereffects') setAeTimeline(toTimelineInfo(data));
+        const info = toTimelineInfo(data);
+        if (app === 'premiere') setPremiereTimeline(info);
+        else setAeTimeline(info);
+        return info;
       }
     } catch (error) {
       console.error(`Failed to refresh info for ${app}:`, error);
     }
+    return null;
     // sendRequestAndWait is a stable function (defined outside useCallback and only reads a ref);
     // it does not need to be in the dep array.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const refresh = useCallback(async () => {
-    if (selectedIntegration === 'premiere' || selectedIntegration === 'aftereffects') {
-      await refreshApp(selectedIntegration, isConnected);
-    }
+    if (selectedIntegration !== 'premiere' && selectedIntegration !== 'aftereffects') return null;
+    return refreshApp(selectedIntegration, isConnected);
   }, [selectedIntegration, isConnected, refreshApp]);
 
   useEffect(() => {
@@ -184,13 +192,13 @@ export function AdobeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [selectedIntegration]); // isConnected excluded intentionally — see comment above
 
-  const sendRequestAndWait = (fn: (sessionId: string) => Promise<string>): Promise<any> => {
+  const sendRequestAndWait = (fn: (sessionId: string) => Promise<string>, timeoutMs = ANSWER_TIMEOUT_MS): Promise<any> => {
     return new Promise((resolve, reject) => {
       const sessionId = `session_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
       const timeout = setTimeout(() => {
         pendingRequests.current.delete(sessionId);
         reject(new Error(i18n.t("adobe.noAnswer")));
-      }, 30000);
+      }, timeoutMs);
       pendingRequests.current.set(sessionId, (val) => {
         clearTimeout(timeout);
         resolve(val);
@@ -216,26 +224,35 @@ export function AdobeProvider({ children }: { children: React.ReactNode }) {
     toast.success(i18n.t(data.method === 'createCaptionTrack' ? "adobe.trackCreated" : "adobe.srtImported"));
   }
 
-  async function getSourceAudio(audioInputMode: "file" | "timeline", fileInput: string | null, inputTracks: string[]): Promise<{ path: string, offset: number } | null> {
-    if (audioInputMode === "file" || !isConnected || !selectedIntegration) return { path: fileInput || "", offset: 0 };
+  async function exportTimelineAudio(inputTracks: string[], isCancelled: () => boolean): Promise<TimelineAudio | null> {
+    if (!isConnected || !selectedIntegration) throw new Error(i18n.t("adobe.noAnswer"));
 
     setIsExporting(true);
     setExportProgress(10);
+    let timer: ReturnType<typeof setInterval> | undefined;
     try {
       const exportDir = await getAudioExportDir();
       const tracks = inputTracks.map(Number).filter(n => !isNaN(n));
-      const result = await sendRequestAndWait((sid) => requestAudioExport(exportDir, tracks, exportRange || 'entire', '', sid, selectedIntegration));
-      const data = typeof result === 'string' ? JSON.parse(result) : result;
-      if (data && data.success) {
-        setExportProgress(100);
-        setIsExporting(false);
-        return { path: data.outputPath, offset: data.timeOffsetSeconds || 0 };
+      const exporting = sendRequestAndWait(
+        (sid) => requestAudioExport(exportDir, tracks, exportRange || 'entire', '', sid, selectedIntegration),
+        EXPORT_TIMEOUT_MS,
+      );
+      // The editor can't be stopped, so a cancel only stops waiting for it.
+      const cancelled = new Promise<null>((resolve) => {
+        timer = setInterval(() => isCancelled() && resolve(null), 100);
+      });
+      const result = await Promise.race([exporting, cancelled]);
+      if (result === null) {
+        exporting.catch(() => {});
+        return null;
       }
-      throw new Error(data?.error || i18n.t("adobe.noAnswer"));
-    } catch (error) {
+      const data = typeof result === 'string' ? JSON.parse(result) : result;
+      if (!data?.success) throw new Error(data?.error || i18n.t("adobe.noAnswer"));
+      return { path: data.outputPath, offset: data.timeOffsetSeconds || 0 };
+    } finally {
+      clearInterval(timer);
       setIsExporting(false);
       setExportProgress(0);
-      throw error;
     }
   }
 
@@ -261,7 +278,7 @@ export function AdobeProvider({ children }: { children: React.ReactNode }) {
       exportProgress,
       refresh,
       pushToTimeline,
-      getSourceAudio,
+      exportTimelineAudio,
       jumpToTime
     }}>
       {children}

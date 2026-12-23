@@ -918,7 +918,8 @@
         "invalidJson": "有効なプリセットファイルのように見えません。",
         "captureFailed": "Resolveから字幕設定を読み取れませんでした。",
         "nameRequired": "名前を入力してください。",
-        "saveFailed": "プリセットを保存できませんでした"
+        "saveFailed": "プリセットを保存できませんでした",
+        "openFailed": "Resolve でスタイルを開けませんでした"
       },
       "previewFailed": "プレビューを作成できません",
       "needsResolve": "DaVinci Resolve を開くと編集できます。",
@@ -984,7 +985,14 @@
       "resized": "字幕 {{number}} の長さが {{want}} フレームではなく {{got}} フレームです。",
       "more": "ほか {{count}} 件",
       "rolledBack": "追加した分は取り除きました。タイムラインは元のままです。",
-      "notRolledBack": "新しいトラックに字幕が残っている場合があります。Resolve でそのトラックを削除してください。"
+      "notRolledBack": "新しいトラックに字幕が残っている場合があります。Resolve でそのトラックを削除してください。",
+      "shortened_other": "次の字幕が始まるため、{{count}} 件の字幕が早く終わります。",
+      "together_other": "{{count}} 件の字幕は、同時に話される別の字幕と 1 つのタイトルにまとめました。"
+    },
+    "otherTimeline": {
+      "title": "別のタイムラインです",
+      "message": "この字幕は「{{made}}」のものですが、「{{open}}」が開いています。話している内容と合わない場合があります。",
+      "confirm": "ここに追加"
     }
   },
   "errorDialog": {
@@ -1013,7 +1021,8 @@
     "notRestored": {
       "title": "Resolve のプロジェクトを確認してください",
       "message": "書き出しの後、元に戻せなかったものがあります。オーディオトラック、イン点とアウト点、レンダー設定を確認してください。"
-    }
+    },
+    "timelineChanged": "AutoSubs に「{{timeline}}」を表示しました。オーディオトラックを確認して、もう一度開始してください。"
   },
   "workspace": {
     "paneSwitch": {
@@ -1289,6 +1298,18 @@
     "bridge_failed": {
       "title": "共有フォルダを使えません",
       "message": "アプリはこのフォルダを通して Resolve とやり取りします。ディスクに空きがあるか、ユーザーフォルダに保存できるかを確認して、もう一度お試しください。"
+    },
+    "export_interrupted": {
+      "title": "オーディオの書き出しが中断されました",
+      "message": "その間に Resolve で AutoSubs スクリプトがもう一度起動されました。Resolve でトラックを確認して、もう一度お試しください。"
+    },
+    "tracks_left_off": {
+      "title": "オフのビデオトラックがあります",
+      "message": "プレビューの後、Resolve がトラックをオンに戻しませんでした。タイムラインでオンにしてください。"
+    },
+    "style_not_open": {
+      "title": "スタイルが Resolve で開かれていません",
+      "message": "その字幕はもうタイムラインにありません。ここでキャンセルして、もう一度スタイルを編集してください。"
     }
   },
   "installation": {
