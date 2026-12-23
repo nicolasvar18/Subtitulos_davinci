@@ -1,167 +1,103 @@
-
-# Contributing to auto-subs
-
-Thank you for considering contributing to AutoSubs! <br>
-I welcome contributions from everyone. I will try to review any pull requests as soon possible 😊
+# Contributing to AutoSubs
 
 ## Documentation
 
-- **[CLI Guide](CLI.md)** - Command-line interface reference
-- **[AutoSubs-App README](AutoSubs-App/README.md)** - Technical architecture and code organization
-- **[Resolve Integration](Resolve-Integration/README.md)** - DaVinci Resolve integration architecture and development
-- **[Adobe Extension](Adobe-Extension/README.md)** - Adobe Premiere Pro/After Effects integration details
-- **[AGENTS.md](AGENTS.md)** - AI agent context with architecture gotchas and bridge details
-- **[Arch Linux](docs/arch-linux.md)** - Dependency mapping, Wayland compositing, and Resolve paths on Arch
+- [CLI guide](CLI.md): the command line
+- [AutoSubs-App README](AutoSubs-App/README.md): how the app is made and where things are
+- [Local subtitles: design and contracts](docs/local-subtitles-design.md): the automatic model, times, segmentation and the messages with Resolve
+- [Measurements](docs/measurements.md) and [how they are made](evaluation/README.md)
+- [Resolve integration](Resolve-Integration/README.md) and [Adobe extension](Adobe-Extension/README.md)
+- [AGENTS.md](AGENTS.md): the same, shorter, for AI agents
+- [Arch Linux](docs/arch-linux.md)
 
-## Dev Setup
+## What you need
 
-1. Clone the repo.
-2. Navigate to the app directory and install dependencies:
-   ```bash
-   cd AutoSubs-App
-   npm install
-   ```
+Everywhere: [Node.js](https://nodejs.org) 22 or later, [Rust](https://rustup.rs) 1.100 or
+later and [CMake](https://cmake.org).
 
-3. (Optional) For **DaVinci Resolve** integration during development, run:
-   ```bash
-   npm run setup-resolve
-   ```
-   This generates a self-contained `AutoSubs (Dev).lua` launcher in your Resolve scripts folder, automatically detecting the correct path for your platform.
+- **macOS**: the command line tools of Xcode (`xcode-select --install`).
+- **Windows**: Visual Studio 2022 with *Desktop development with C++*,
+  [LLVM](https://github.com/llvm/llvm-project/releases) with
+  `LIBCLANG_PATH=C:\Program Files\LLVM\bin`, and the
+  [Vulkan SDK](https://vulkan.lunarg.com/sdk/home#windows). Set a short folder for the build
+  once, because the paths of the Vulkan shaders are too long for Windows otherwise:
+  `[Environment]::SetEnvironmentVariable("CARGO_TARGET_DIR", "C:\t", "User")`.
+- **Linux**: what
+  [the workflow installs](../.github/actions/build-tools/action.yml): GTK 3, WebKitGTK 4.1,
+  libclang, the Vulkan headers and `glslc`.
 
-   The dev launcher points Resolve at your repo and starts the local server in dev mode (without opening the app window). Open it from Resolve via **Workspace → Scripts → AutoSubs (Dev)**.
+You don't need FFmpeg or Python.
 
-   If you close the app window, the server stops — relaunch the script to restart it.
+## Running it
 
-   Edits to the Lua under `src-tauri/resources/` (e.g. `modules/autosubs_core.lua`, the Resolve integration) take effect the next time you run the "AutoSubs (Dev)" script in Resolve — no rebuild or restart needed. Re-run `npm run setup-resolve` only if you move the repository.
-
-4. (Optional) For **Premiere Pro / After Effects** integration during development, build the CEP extension and symlink it into Adobe's extensions folder:
-   ```bash
-   cd ../Adobe-Extension
-   npm install
-   npm run symlink   # links the extension into the Adobe CEP extensions folder
-   npm run dev       # live-reload dev server for the panel
-   ```
-   The Bolt-CEP tooling also enables `PlayerDebugMode` so the unsigned dev extension loads. Run `npm run delsymlink` to remove it.
-
-5. Start the app in dev mode:
-   ```bash
-   cd ../AutoSubs-App
-   npm run dev
-   ```
-   This automatically detects your platform and architecture (macOS ARM/Intel, Windows, Linux) and passes the correct Cargo feature flags to Tauri.
-
-   If you only want to run the React frontend without the Rust backend:
-   ```bash
-   npm run dev:frontend
-   ```
-
-### Platform-Specific Build Commands
-
-The app uses platform-specific Cargo features for AI acceleration:
-
-- **macOS (Apple Silicon)**: `--features mac-aarch` (Metal + CoreML)
-- **Windows**: `--features windows` (Vulkan + DirectML)
-- **Linux**: `--features linux` (Vulkan)
-
-These are passed automatically by the npm scripts:
-
-| Command | Purpose |
-|---|---|
-| `npm run dev` | Auto-detect platform and run dev mode |
-| `npm run dev:mac:arm64` | macOS Apple Silicon dev mode |
-| `npm run dev:mac:x86_64` | macOS Intel dev mode |
-| `npm run dev:win` | Windows dev mode |
-| `npm run dev:linux` | Linux dev mode |
-| `npm run build:mac:arm64` | Build for macOS Apple Silicon |
-| `npm run build:mac:x86_64` | Build for macOS Intel |
-| `npm run build:win` | Build for Windows |
-| `npm run build:linux` | Build for Linux |
-
-### Windows Prerequisites
-
-In addition to the standard Tauri prerequisites, Windows builds require:
-
-1. **LLVM** — needed by `bindgen` to generate FFI bindings:
-   ```powershell
-   winget install LLVM.LLVM
-   ```
-   Then set the environment variable: `LIBCLANG_PATH=C:\Program Files\LLVM\bin`
-
-2. **Vulkan SDK** — needed for GPU-accelerated transcription via Whisper:
-   Download from [vulkan.lunarg.com](https://vulkan.lunarg.com/sdk/home#windows) and install. The installer sets `VULKAN_SDK` automatically.
-
-3. **Short Cargo target directory** — the Vulkan shader build generates deeply nested paths that exceed Windows' 260-character limit. Set a short output directory once as a user environment variable (no admin required):
-   ```powershell
-   [System.Environment]::SetEnvironmentVariable("CARGO_TARGET_DIR", "C:\cargo-target", "User")
-   ```
-   Open a new terminal after running this for it to take effect.
-
-Backend code lives under `AutoSubs-App/src-tauri/`. For a full breakdown of the codebase before diving in, see the **[AutoSubs DeepWiki](https://deepwiki.com/tmoroney/auto-subs)**.
-
-For detailed information about the DaVinci Resolve integration (architecture, Lua server, Fusion macro system, and development workflow), see [Resolve-Integration/README.md](Resolve-Integration/README.md).
-
----
-
-## Getting Started
-
-### Fork and Clone the Repository
-
-1. Fork the repository by clicking the "Fork" button at the top right of the repository page.
-2. Clone your forked repository to your local machine:
-   ```sh
-   git clone https://github.com/YOUR-USERNAME/auto-subs.git
-   ```
-3. Navigate to the cloned directory:
-   ```sh
-   cd auto-subs
-   ```
-
-### Create a Branch
-
-Create a new branch for your work. Use a descriptive name for your branch (e.g., `fix-bug-123` or `add-new-feature`):
-```sh
-git checkout -b my-branch-name
+```bash
+cd AutoSubs-App
+npm install
+npm run dev            # the app, for this computer
+npm run dev:frontend   # only the interface, in a browser
 ```
 
-### Install Dependencies
+On Linux and on Intel Macs, run `node scripts/runtime-libraries.mjs` once before: it
+downloads Microsoft's ONNX Runtime, checks its SHA-256 and leaves it in `src-tauri/runtime`.
 
-Ensure you have the necessary dependencies installed (guide in the readme.md)
+Each system has its Cargo features, which these scripts choose: `mac-aarch` (Metal),
+`mac-x86_64` (Metal, ONNX Runtime from a file), `windows` (Vulkan and DirectML) and `linux`
+(Vulkan, ONNX Runtime from a file). The processor does the work unless the user turns the
+graphics card on.
 
-### Making Changes
+**DaVinci Resolve.** `npm run setup-resolve` puts `AutoSubs (Dev).lua` in Resolve's scripts
+folder. It loads the Lua of your copy, so a change is there the next time you run it from
+**Workspace > Scripts > AutoSubs (Dev)**. Resolve 21.1.2 and later can't load files from a
+script: there, build the app and use the script it installs.
 
-1. Make sure your changes follow the project's coding style and guidelines.
-2. Write clear and concise commit messages.
-3. Test your changes thoroughly.
+**Premiere Pro and After Effects.** In `Adobe-Extension`: `npm install`, `npm run symlink`
+and `npm run dev`. `npm run delsymlink` removes it.
 
-### Commit and Push Your Changes
+## Tests
 
-1. Add and commit your changes:
-   ```sh
-   git add .
-   git commit -m "A brief description of your changes"
-   ```
-2. Push your changes to your fork:
-   ```sh
-   git push origin my-branch-name
-   ```
+```bash
+cd AutoSubs-App
+npm run build:web                      # types, and that the interface builds
+npm test                               # the interface's logic
+npm run test:lua                       # the script for Resolve, against a model of Resolve
+cd src-tauri && cargo test --workspace # engine, audio reader, bridge and app
+```
 
-## Submitting a Pull Request
+`npm run test:lua` needs [LuaJIT](https://luajit.org), the Lua that Resolve has inside. What
+only a real Resolve can tell is in the
+[manual checklist](Resolve-Integration/docs/manual-checklist.md): run it after changing the
+Lua or the bridge.
 
-1. Navigate to your fork on GitHub.
-2. Click the "Compare & pull request" button.
-3. Provide a clear and detailed description of your changes.
-4. Submit the pull request.
+After changing the engine, measure: [`evaluation/`](evaluation/README.md) takes about 20
+minutes and prints the tables of [docs/measurements.md](docs/measurements.md).
 
-## Review Process
+GitHub runs the tests on Linux, Windows and macOS for every pull request
+([tests.yml](../.github/workflows/tests.yml)).
 
-1. Your pull request will be reviewed by me (the repository maintainer).
-2. Ensure you address any feedback and make the necessary changes.
-3. Once your pull request is approved, it will be merged into the `main` branch.
+## Installers
 
-## Getting Help
+```bash
+cd AutoSubs-App && npm install && npm install --prefix ../Adobe-Extension
+npm run installers                                    # for this computer
+npm run installers -- --target x86_64-apple-darwin    # for Intel Macs, on any Mac
+```
 
-If you need any help, feel free to open an issue on GitHub and I will try to get back to you.
+They end up in `AutoSubs-App/installers` with their SHA-256. A Linux package only works on
+systems as new as the one that made it, so the ones that are published come from
+[installers.yml](../.github/workflows/installers.yml), which also installs each one on a
+clean system, transcribes without internet, opens the window and uninstalls it. Start it with
+**Actions > Installers > Run workflow**. A tag such as `v4.0.1` does the same and leaves a
+draft of the release.
 
----
+## Changes
 
-Thank you for your contributions and for helping improve AutoSubs!
+- Work in a branch and open a pull request against `main`.
+- Code, comments, identifiers and commits in English. Messages follow
+  [Conventional Commits](https://www.conventionalcommits.org): `fix(resolve): …`.
+- Texts of the interface go in the eight languages at once:
+  [translation guide](AutoSubs-App/src/i18n/README.md).
+- If a dependency is added, `npm run build:tauri-prep` collects its licence, and stops if it
+  can't. A new model also needs its row in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+This project starts from [AutoSubs](https://github.com/tmoroney/auto-subs) by Tom Moroney.
+Changes that are useful there too are worth offering to it.
