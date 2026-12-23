@@ -36,8 +36,8 @@ They are downloaded from there and are not in this repository.
 - `unseen`: the rest. Nothing was adjusted with them.
 - `onsets`: where the voice starts in 48 of the unseen clips, in seconds. They were read on
   spectrograms at 1 ms per pixel, without knowing what the app had answered. The reading was
-  made by the AI model that wrote this version, not by a person: a reader's own error is
-  around 10 to 20 ms, more for voices that start softly.
+  made by the AI model that wrote this version, not by a person, and its own error was not
+  measured.
 
 "Wrong words" is the word error rate: words changed, missing or extra, divided by the words
 of the sentence, without capitals or punctuation. Numbers count as wrong when the app writes
