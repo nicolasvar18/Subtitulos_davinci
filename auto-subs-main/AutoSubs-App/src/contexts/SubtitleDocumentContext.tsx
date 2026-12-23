@@ -36,6 +36,7 @@ import { loadFontForLanguage } from '@/lib/font-loader';
 import { preserveSubtitleEdits } from '@/lib/subtitle-edits';
 import { carryReviewed } from '@/lib/asr-review';
 import { emptyHistory, recordEdit, redoEdit, undoEdit } from '@/lib/edit-history';
+import { createDocumentSaver, type DocumentSaver } from '@/lib/document-saver';
 import { languagesOf, replaceSection, type SectionRange } from '@/lib/section-update';
 import type { RetranscribeResult } from '@/api/local-api';
 import {
@@ -199,10 +200,8 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
   // What is stored as the edited source, for the undo steps that change it.
   const editedSourceRef = useRef<Subtitle[] | null>(null);
 
-  // Debounce subtitle file writes to prevent concurrent read-parse-stringify-write
-  // cycles from accumulating in the V8 heap when the user types quickly.
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingSaveRef = useRef<{ filename: string; patch: SubtitleDocumentPatch } | null>(null);
+  // Counts the changes made by hand, so that work done meanwhile can tell it is out of date.
+  const editsRef = useRef(0);
   const { timelineInfo: resolveTimeline } = useResolve();
   const { timelineInfo: adobeTimeline } = useAdobe();
   const { selectedIntegration } = useIntegration();
@@ -270,53 +269,33 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
     openDocument(transcript ? filename : null, transcript);
   }, [openDocument]);
 
-  // Write waiting edits immediately. Call before any operation that requires
-  // the on-disk file to be current (add to timeline, reformat, export).
-  const flushPendingSubtitleSave = useCallback(async (): Promise<boolean> => {
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    const pending = pendingSaveRef.current;
-    if (!pending) return true;
-    pendingSaveRef.current = null;
-    try {
-      await updateSubtitleDocument(pending.filename, pending.patch);
+  const saverRef = useRef<DocumentSaver<SubtitleDocumentPatch> | null>(null);
+  saverRef.current ??= createDocumentSaver({
+    write: updateSubtitleDocument,
+    delayMs: SAVE_DELAY_MS,
+    onSaved: () => {
       setSaveFailed(false);
       toast.dismiss(SAVE_TOAST);
-      return true;
-    } catch (error) {
+    },
+    onFailed: (error) => {
       console.error('Failed to save the transcript:', error);
-      // Keep it for the next try, under any edit made meanwhile.
-      const newer = pendingSaveRef.current as typeof pending | null;
-      if (!newer || newer.filename === pending.filename) {
-        pendingSaveRef.current = { filename: pending.filename, patch: { ...pending.patch, ...newer?.patch } };
-      }
       setSaveFailed(true);
       toast.error(i18n.t("subtitles.saveFailed.title"), {
         id: SAVE_TOAST,
         description: i18n.t("subtitles.saveFailed.message"),
         duration: Infinity,
-        action: { label: i18n.t("common.tryAgain"), onAction: () => void flushRef.current() },
+        action: { label: i18n.t("common.tryAgain"), onAction: () => void saverRef.current?.flush() },
       });
-      return false;
-    }
-  }, []);
-  const flushRef = useRef(flushPendingSubtitleSave);
+    },
+  });
+  const saver = saverRef.current;
+  // Call before anything that reads the file (add to timeline, reformat, export).
+  const flushPendingSubtitleSave = saver.flush;
 
-  /**
-   * Save this soon. Each write reads the full document (including
-   * originalSegments and word timing data), parses it and re-serialises it, so
-   * one per keystroke would pile up in memory on a large transcript.
-   */
   const scheduleSave = useCallback((patch: SubtitleDocumentPatch) => {
     const filename = documentFilenameRef.current;
-    if (!filename) return;
-    if (pendingSaveRef.current && pendingSaveRef.current.filename !== filename) void flushPendingSubtitleSave();
-    pendingSaveRef.current = { filename, patch: { ...pendingSaveRef.current?.patch, ...patch } };
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = setTimeout(() => void flushPendingSubtitleSave(), SAVE_DELAY_MS);
-  }, [flushPendingSubtitleSave]);
+    if (filename) saver.schedule(filename, patch);
+  }, [saver]);
 
   // Leaving the window is the last sure moment to save before it closes.
   useEffect(() => {
@@ -334,6 +313,7 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
     const { source, ...rest } = change;
     show({ ...contentRef.current, ...rest });
     if (source !== undefined) editedSourceRef.current = source;
+    editsRef.current++;
     setEditGeneration((n) => n + 1);
     scheduleSave({ ...rest, ...(source !== undefined ? { editedSegments: source } : {}) });
   }, [scheduleSave, show]);
@@ -478,21 +458,8 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
     return saved.filename;
   };
 
-  // Reformats can be requested faster than they finish; only the newest one
-  // may land, or a slow earlier result could overwrite a later one.
-  const reformatRequestRef = useRef(0);
-
-  const reformatSubtitles = async (
-    format: FormatSettings,
-    targetFilename: string | null = documentFilenameRef.current,
-  ) => {
-    const filename = targetFilename;
-    if (!filename) return;
-    // Only reformats of the open transcript race each other (live edits);
-    // other transcripts (a batch) are reformatted one after another.
-    const isOpenDocument = filename === documentFilenameRef.current;
-    const request = isOpenDocument ? ++reformatRequestRef.current : 0;
-    await flushPendingSubtitleSave();
+  /** The transcript as stored, laid out in this format with the corrections made by hand. */
+  const layOut = async (filename: string, format: FormatSettings) => {
     const transcript = await readSubtitleDocument(filename);
     if (!transcript) {
       throw new Error("Failed to read transcript");
@@ -532,26 +499,64 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
         }),
       ),
     );
+    return {
+      language: transcript.language as string | undefined,
+      segments,
+      // Keep the raw transcription intact and persist corrections separately so
+      // another reformat (including after reopening the app) retains them.
+      editedSegments: editedSource.changed ? editedSource.segments : null,
+    };
+  };
 
-    // A newer request, or a switch to another transcript, supersedes this one.
-    if (isOpenDocument && (request !== reformatRequestRef.current || documentFilenameRef.current !== filename)) return;
+  // Reformats can be requested faster than they finish; only the newest one
+  // may land, or a slow earlier result could overwrite a later one.
+  const reformatRequestRef = useRef(0);
 
-    // Keep the raw transcription intact and persist corrections separately so
-    // another reformat (including after reopening the app) retains them.
-    await updateSubtitleDocument(filename, {
-      subtitles: segments,
-      editedSegments: editedSource.changed ? editedSource.segments : undefined,
-      formatSettings: format,
-    });
-    if (documentFilenameRef.current !== filename) return;
-    console.log("Subtitle list updated with", segments.length, "subtitles");
-    // Format changes have their own Undo, which puts the settings back too.
-    if (editedSource.changed) editedSourceRef.current = editedSource.segments;
-    setHistory(emptyHistory());
-    show({ ...contentRef.current, subtitles: segments, speakers: transcript.speakers || [] });
-    setSubtitleLanguage(transcript.language);
-    setDocumentFormatSettings(format);
-    setReformatGeneration((n) => n + 1);
+  const reformatSubtitles = async (
+    format: FormatSettings,
+    targetFilename: string | null = documentFilenameRef.current,
+  ) => {
+    const filename = targetFilename;
+    if (!filename) return;
+    // Only reformats of the open transcript race each other (live edits);
+    // other transcripts (a batch) are reformatted one after another.
+    const request = filename === documentFilenameRef.current ? ++reformatRequestRef.current : null;
+    for (;;) {
+      // It starts from the file, where the last edits have to be.
+      if (!(await flushPendingSubtitleSave())) throw new Error(i18n.t("subtitles.saveFailed.message"));
+      const edits = editsRef.current;
+      const { language, segments, editedSegments } = await layOut(filename, format);
+
+      const isOpen = documentFilenameRef.current === filename;
+      // A newer request, or a switch to another transcript, supersedes this one.
+      if (request !== null && (request !== reformatRequestRef.current || !isOpen)) return;
+      // An edit made meanwhile isn't in it. Start again with that one.
+      if (isOpen && edits !== editsRef.current) continue;
+
+      const patch: SubtitleDocumentPatch = {
+        subtitles: segments,
+        formatSettings: format,
+        ...(editedSegments ? { editedSegments } : {}),
+      };
+      if (!isOpen) {
+        await updateSubtitleDocument(filename, patch);
+        // Opened while it was written, so the screen can show it as it was before.
+        if (documentFilenameRef.current === filename) continue;
+        return;
+      }
+      console.log("Subtitle list updated with", segments.length, "subtitles");
+      // Shown before it is written, so that the next edit is made on this one.
+      // Format changes have their own Undo, which puts the settings back too.
+      if (editedSegments) editedSourceRef.current = editedSegments;
+      setHistory(emptyHistory());
+      show({ ...contentRef.current, subtitles: segments });
+      setSubtitleLanguage(language);
+      setDocumentFormatSettings(format);
+      setReformatGeneration((n) => n + 1);
+      saver.schedule(filename, patch);
+      await flushPendingSubtitleSave();
+      return;
+    }
   };
 
   const captureDocumentSnapshot = async (
@@ -572,17 +577,16 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
   const restoreDocumentSnapshot = async (snapshot: SubtitleDocumentSnapshot) => {
     // Supersede any reformat still in flight, so it can't land on top.
     reformatRequestRef.current++;
-    await updateSubtitleDocument(snapshot.filename, {
-      subtitles: snapshot.segments,
-      editedSegments: snapshot.editedSegments,
-      ...(snapshot.formatSettings ? { formatSettings: snapshot.formatSettings } : {}),
-    });
-    if (documentFilenameRef.current !== snapshot.filename) return;
-    editedSourceRef.current = snapshot.editedSegments;
-    setHistory(emptyHistory());
-    show({ ...contentRef.current, subtitles: snapshot.segments });
-    setDocumentFormatSettings(snapshot.formatSettings);
-    setReformatGeneration((n) => n + 1);
+    const { filename, segments, editedSegments, formatSettings } = snapshot;
+    if (documentFilenameRef.current === filename) {
+      editedSourceRef.current = editedSegments;
+      setHistory(emptyHistory());
+      show({ ...contentRef.current, subtitles: segments });
+      setDocumentFormatSettings(formatSettings);
+      setReformatGeneration((n) => n + 1);
+    }
+    saver.schedule(filename, { subtitles: segments, editedSegments, ...(formatSettings ? { formatSettings } : {}) });
+    await flushPendingSubtitleSave();
   };
 
   async function exportSubtitlesAs(
@@ -731,13 +735,7 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
   const openStoredSubtitleDocument = (filename: string, transcript: any) => openDocument(filename, transcript);
 
   const closeDeletedSubtitleDocument = (filename: string) => {
-    if (pendingSaveRef.current?.filename === filename) {
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
-      pendingSaveRef.current = null;
-    }
+    saver.drop(filename);
     if (documentFilenameRef.current === filename) openDocument(null, null);
   };
 

@@ -83,6 +83,8 @@ export function useLiveReformat() {
 
   // The format the subtitles on screen were made with.
   const appliedRef = React.useRef<FormatSettings | null>(null);
+  const filenameRef = React.useRef(filename);
+  filenameRef.current = filename;
   const [undoPoint, setUndoPoint] = React.useState<UndoPoint | null>(null);
   const undoPointRef = React.useRef(undoPoint);
   undoPointRef.current = undoPoint;
@@ -127,9 +129,15 @@ export function useLiveReformat() {
 
   React.useEffect(() => {
     if (!isReviewing || !filename || !appliedRef.current) return;
-    if (formatSettingsEqual(format, appliedRef.current)) return;
+    // As they are now: when a transcript was just opened, the effect above has
+    // set them to its format and `format` is still the one of the last render.
+    // Going by that one would lay the transcript out again, and with it lose
+    // the captions split, joined or broken into lines by hand.
+    const target = pickFormatSettings(useSettingsStore.getState());
+    if (formatSettingsEqual(target, appliedRef.current)) return;
 
-    const target = pickFormatSettings(format);
+    // Another transcript can be opened while this one is laid out.
+    const isOpen = () => filenameRef.current === filename;
     const run = async () => {
       const previous = appliedRef.current;
       appliedRef.current = target;
@@ -141,19 +149,21 @@ export function useLiveReformat() {
         if (!undoTakenRef.current && previous) {
           claimed = true;
           undoTakenRef.current = true;
-          const snapshot = await actionsRef.current.captureDocumentSnapshot();
-          if (snapshot) {
+          const snapshot = await actionsRef.current.captureDocumentSnapshot(filename);
+          if (snapshot && isOpen()) {
             pointTaken = true;
             setUndoPoint((point) => point ?? { snapshot, format: previous, reformatGeneration: generationBefore });
-          } else {
+          } else if (isOpen()) {
             undoTakenRef.current = false;
           }
         }
-        await actionsRef.current.reformatSubtitles(target);
+        await actionsRef.current.reformatSubtitles(target, filename);
       } catch (error) {
         console.error("Failed to reformat subtitles:", error);
-        appliedRef.current = previous;
-        if (claimed && !pointTaken) undoTakenRef.current = false;
+        if (isOpen()) {
+          appliedRef.current = previous;
+          if (claimed && !pointTaken) undoTakenRef.current = false;
+        }
         showError(explainError(error, t, t("errorDialog.reformatFailed")));
       }
     };
