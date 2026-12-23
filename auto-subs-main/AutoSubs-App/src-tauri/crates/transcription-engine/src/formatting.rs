@@ -1414,7 +1414,9 @@ const FRAGMENT_COST: f64 = 6.0;
 // Words a subtitle may hold. Far more than any readable subtitle; it bounds the
 // splitter's work when a loose limit and dense timestamps (a crafted file) leave nothing else to.
 const MAX_CUE_TOKENS: usize = 200;
+// Part of a sentence sharing a subtitle with another sentence: a few words, or more.
 const DANGLING_COST: f64 = 3.0;
+const MIXED_COST: f64 = 2.0;
 const SHORT_DURATION_COST: f64 = 4.0;
 const READING_SPEED_COST: f64 = 20.0;
 
@@ -1461,8 +1463,9 @@ struct Block {
 /// cheapest is kept (dynamic programming over split points). A subtitle must
 /// fit in `max_lines` lines and last no longer than the maximum duration; it
 /// costs more when it reads faster than the reading speed, stays up for less
-/// than the minimum duration, is a short scrap of a sentence, or ends at a
-/// weak point (mid-clause rather than at a sentence end, comma or pause).
+/// than the minimum duration, is a short scrap of a sentence, mixes parts of
+/// two sentences, or ends at a weak point (mid-clause rather than at a sentence
+/// end, comma or pause).
 fn split_into_cues(measure: &Measure, cfg: &PostProcessConfig, hold_until: f64) -> Vec<Range<usize>> {
     let toks = measure.toks;
     let mut cues = Vec::new();
@@ -1572,47 +1575,23 @@ fn cue_cost(measure: &Measure, range: Range<usize>, block: &Block, cfg: &PostPro
         cost += SHORT_DURATION_COST * (1.0 - shown / cfg.min_sub_dur);
     }
 
-    // A sentence's first or last few words stranded at an edge of the
-    // subtitle, the rest of the sentence in the next or previous one:
-    // "...speaks like that. This" or "of tow. Right. I think".
-    // Only the words within a stub of each edge matter, so the scans stop there.
-    let stub = (cfg.max_chars_per_line.min(60) as f64 / 4.0).max(1.0);
-    let separator = |t: &Tok| if t.leading_space { 1.0 } else { 0.0 };
-    if next.is_some() && !last.ends_sentence {
-        // Width of the words after the sentence's end, built from the last word back.
-        let mut after = 0.0;
-        for k in (0..slice.len()).rev() {
-            if slice[k].ends_sentence {
-                if k + 1 < slice.len() && after < stub {
-                    cost += DANGLING_COST;
-                }
-                break;
-            }
-            after += lines::width(&slice[k]) as f64 + slice.get(k + 1).map_or(0.0, separator);
-            if after >= stub {
-                break;
-            }
-        }
-    }
+    // The end of one sentence and the start of another in one subtitle: the
+    // rest of one of them is in the subtitle before or after. Worst when it
+    // strands a few words: "...speaks like that. This" or "of tow. Right. I think".
     let starts_clean = range.start == block.range.start || toks[range.start - 1].ends_sentence;
-    if !starts_clean {
-        let mut before = 0.0;
-        for (k, t) in slice.iter().enumerate() {
-            before += lines::width(t) as f64 + if k > 0 { separator(t) } else { 0.0 };
-            if t.ends_sentence {
-                if k + 1 < slice.len() && before < stub {
-                    cost += DANGLING_COST;
-                }
-                break;
-            }
-            if before >= stub {
-                break;
-            }
-        }
+    let ends_clean = next.is_none() || last.ends_sentence;
+    let stub = (cfg.max_chars_per_line.min(60) as f64 / 4.0).max(1.0);
+    let part_cost = |part: Range<usize>| if (measure.width(part) as f64) < stub { DANGLING_COST } else { MIXED_COST };
+    let first_sentence_end = measure.sentence(range.start).end;
+    if !starts_clean && first_sentence_end < range.end {
+        cost += part_cost(range.start..first_sentence_end);
+    }
+    let last_sentence_start = measure.sentence(range.end - 1).start;
+    if !ends_clean && last_sentence_start > range.start {
+        cost += part_cost(last_sentence_start..range.end);
     }
 
     // A scrap of a sentence: short, and not a whole sentence on its own.
-    let ends_clean = next.is_none() || last.ends_sentence;
     if !(starts_clean && ends_clean) {
         let room = measure.fill(range);
         if room < 0.5 {

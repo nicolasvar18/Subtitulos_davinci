@@ -342,6 +342,23 @@ fn lines_end_between_phrases() {
 }
 
 #[test]
+fn a_subtitle_does_not_join_the_end_of_a_sentence_with_the_next() {
+    // Said too fast to read, so two full lines each time would even out the
+    // speed: "...por nuestro querido | Arturo Molina. Número tres. El mejor...".
+    let text = "Este premio se lo habría llevado sin duda el capitán, obviamente por nuestro querido Arturo Molina. \
+                Número tres. El mejor regreso o el mejor debut del año. \
+                Y es que muchos no lo saben, pero esta copa ya existía desde la primera edición del torneo allá en 1994.";
+    let cues = process_segments(&[speech(text)], &styled("es", FormatStyle::Standard));
+    assert_eq!(texts(&cues), [
+        "Este premio se lo habría llevado",
+        "sin duda el capitán, obviamente\npor nuestro querido Arturo Molina.",
+        "Número tres. El mejor regreso\no el mejor debut del año.",
+        "Y es que muchos no lo saben,",
+        "pero esta copa ya existía desde la primera\nedición del torneo allá en 1994.",
+    ]);
+}
+
+#[test]
 fn a_hesitation_after_an_article_does_not_end_the_subtitle() {
     let pause_after = |index: usize, pause: f64| {
         let mut segment = speech("Vimos la casa grande");

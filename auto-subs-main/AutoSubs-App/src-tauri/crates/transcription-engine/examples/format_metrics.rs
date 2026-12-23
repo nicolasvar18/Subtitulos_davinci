@@ -1,13 +1,14 @@
 //! Measure how the formatter's subtitles compare with common subtitling
 //! guidelines, on saved AutoSubs transcripts.
 //!
-//! cargo run --example format_metrics -- <transcript.json>... [--examples] [--dump]
+//! cargo run --example format_metrics -- <transcript.json>... [--examples] [--dump=<setup>]
 //!
 //! Each transcript's `originalSegments` (raw engine words), or a plain list of
-//! segments, is formatted with four setups: the legacy baseline (1 line, Standard
-//! length, the formatter's timing from before caption styles) and the Standard,
-//! Broadcast and Film & TV caption styles. For each, the tool counts
-//! subtitles that break a guideline and prints a few examples of each kind.
+//! segments, is formatted as the app did before caption styles (one line,
+//! Standard length) and with every caption style of today, with the style's own
+//! limits for the script of the text. For each, the tool counts subtitles that
+//! break a guideline and, with `--examples`, prints a few of each kind;
+//! `--dump=Standard` prints every subtitle of one of the setups.
 //!
 //! "phrase" and "word" judge every place a line or a subtitle ends in the middle
 //! of speech. They use word lists of their own, so they don't just repeat what
@@ -15,44 +16,21 @@
 
 use serde_json::Value;
 use transcription_engine::formatting::process_segments_until;
-use transcription_engine::{CueTiming, PostProcessConfig, Segment, SegmentAsr, TextDensity, WordTimestamp};
+use transcription_engine::{CueTiming, FormatStyle, PostProcessConfig, Segment, SegmentAsr, TextDensity, WordTimestamp, style_script};
 use unicode_segmentation::UnicodeSegmentation;
 
-struct Setup {
-    name: &'static str,
-    lines: usize,
-    chars: Option<usize>,
-    timing: CueTiming,
-    /// Reading speed to judge against; the legacy setup has no limit of its own.
-    judge_cps: f64,
-}
+/// A name, and the style it stands for; the oldest setup had none.
+const SETUPS: [(&str, Option<FormatStyle>); 6] = [
+    ("Legacy", None),
+    ("Standard", Some(FormatStyle::Standard)),
+    ("YouTube", Some(FormatStyle::Youtube)),
+    ("Shorts", Some(FormatStyle::Social)),
+    ("Broadcast", Some(FormatStyle::Broadcast)),
+    ("Film & TV", Some(FormatStyle::Film)),
+];
 
-fn setups() -> Vec<Setup> {
-    vec![
-        Setup { name: "Legacy", lines: 1, chars: None, timing: CueTiming::default(), judge_cps: 20.0 },
-        Setup {
-            name: "Standard",
-            lines: 2,
-            chars: Some(42),
-            timing: CueTiming { max_chars_per_sec: Some(17.0), min_duration: Some(0.833), max_duration: Some(7.0), min_gap: Some(0.083) },
-            judge_cps: 17.0,
-        },
-        Setup {
-            name: "Broadcast",
-            lines: 2,
-            chars: Some(37),
-            timing: CueTiming { max_chars_per_sec: Some(17.0), min_duration: Some(1.0), max_duration: Some(7.0), min_gap: Some(0.08) },
-            judge_cps: 17.0,
-        },
-        Setup {
-            name: "Film & TV",
-            lines: 2,
-            chars: Some(42),
-            timing: CueTiming { max_chars_per_sec: Some(20.0), min_duration: Some(0.833), max_duration: Some(7.0), min_gap: Some(0.083) },
-            judge_cps: 20.0,
-        },
-    ]
-}
+/// Reading speed the oldest setup is judged against: it had no limit of its own.
+const LEGACY_CPS: f64 = 20.0;
 
 fn load(path: &str) -> (String, Vec<Segment>) {
     let json: Value = serde_json::from_str(&std::fs::read_to_string(path).expect("read")).expect("json");
@@ -83,22 +61,19 @@ fn load(path: &str) -> (String, Vec<Segment>) {
     (lang, segments)
 }
 
-fn config(lang: &str, segments: &[Segment], setup: &Setup) -> PostProcessConfig {
-    let mut cfg = if lang == "auto" || lang == "None" {
-        let text: Vec<&str> = segments.iter().map(|s| s.text.as_str()).collect();
-        PostProcessConfig::for_text(&text.join(" "))
-    } else {
-        PostProcessConfig::for_language(lang)
-    };
-    match setup.chars {
-        Some(c) => {
-            cfg.apply_density(TextDensity::Custom);
-            cfg.apply_custom_limit(Some(c), None);
+fn config(lang: &str, segments: &[Segment], style: Option<FormatStyle>) -> PostProcessConfig {
+    let text: Vec<&str> = segments.iter().map(|s| s.text.as_str()).collect();
+    let text = text.join(" ");
+    let lang = if lang == "None" { "auto" } else { lang };
+    let mut cfg = if lang == "auto" { PostProcessConfig::for_text(&text) } else { PostProcessConfig::for_language(lang) };
+    match style {
+        Some(style) => cfg.apply_style(style, style_script(lang, &text)).expect("a style's own values are valid"),
+        None => {
+            cfg.apply_density(TextDensity::Standard);
+            cfg.max_lines = 1;
+            cfg.apply_timing(&CueTiming::default()).expect("the default timing is valid");
         }
-        None => cfg.apply_density(TextDensity::Standard),
     }
-    cfg.max_lines = setup.lines;
-    cfg.apply_timing(&setup.timing).expect("timing");
     cfg
 }
 
@@ -140,6 +115,14 @@ fn splits_phrase(before: &str, after: &str, lang: &str) -> bool {
     leaning_words(lang).split(' ').any(|word| word == last.to_lowercase()) || (name && last.ends_with(char::is_alphanumeric)) || number
 }
 
+/// Whether a sentence ends inside a subtitle that doesn't hold whole sentences:
+/// it starts or ends in the middle of another one.
+fn mixes_sentences(text: &str, starts_sentence: bool) -> bool {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let Some((_, before_last)) = words.split_last() else { return false };
+    before_last.iter().any(|word| ends_sentence(word)) && !(starts_sentence && ends_sentence(text))
+}
+
 /// Whether a break falls inside a number or a word written in letters.
 fn cuts_word(before: &str, after: &str, spaced: bool) -> bool {
     let part = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
@@ -160,6 +143,9 @@ struct Tally {
     /// A whole short sentence (under a third of the line) on its own, right
     /// after another subtitle: a candidate to share a subtitle.
     lone_short_sentences: usize,
+    /// Subtitles with the end of one sentence and the start of the next, where
+    /// at least one of the two goes on in another subtitle.
+    mixed: usize,
     /// Two-line subtitles whose shorter line is under half the longer.
     unbalanced: usize,
     two_line: usize,
@@ -174,8 +160,9 @@ struct Tally {
     examples: Vec<(&'static str, String)>,
 }
 
-fn measure(cues: &[Segment], spoken: &[Segment], setup: &Setup, cfg: &PostProcessConfig, lang: &str) -> Tally {
+fn measure(cues: &[Segment], spoken: &[Segment], cfg: &PostProcessConfig, lang: &str) -> Tally {
     let mut t = Tally { cues: cues.len(), ..Default::default() };
+    let limit = cfg.max_chars_per_sec.unwrap_or(LEGACY_CPS);
     let cpl = cfg.max_chars_per_line.min(200) as f64;
     let min_dur = cfg.min_sub_dur;
     let gap = cfg.min_gap_sec;
@@ -190,12 +177,12 @@ fn measure(cues: &[Segment], spoken: &[Segment], setup: &Setup, cfg: &PostProces
         let dur = cue.end - cue.start;
         let n = chars(&cue.text) as f64;
         t.durations.push(dur);
-        if dur > 0.0 && n / dur > setup.judge_cps + 1e-6 {
+        if dur > 0.0 && n / dur > limit + 1e-6 {
             t.too_fast += 1;
             add(&mut t, "too fast", fmt(cue));
         }
         let spoken_dur = spoken[i].end - spoken[i].start;
-        if spoken_dur <= 0.0 || n / spoken_dur > setup.judge_cps + 1e-6 {
+        if spoken_dur <= 0.0 || n / spoken_dur > limit + 1e-6 {
             t.too_fast_spoken += 1;
         }
         if dur + 1e-3 < min_dur {
@@ -218,6 +205,11 @@ fn measure(cues: &[Segment], spoken: &[Segment], setup: &Setup, cfg: &PostProces
                 t.cut_words += 1;
                 add(&mut t, "cut word", format!("{line} | {}", after.split('\n').next().unwrap_or("")));
             }
+        }
+        let goes_on = i > 0 && !ends_sentence(&cues[i - 1].text) && cues[i - 1].speaker_id == cue.speaker_id && cue.start - spoken[i - 1].end < 0.5;
+        if mixes_sentences(&cue.text, !goes_on) {
+            t.mixed += 1;
+            add(&mut t, "mixed", fmt(cue));
         }
         if lines.len() == 2 {
             t.two_line += 1;
@@ -255,7 +247,7 @@ fn pct(n: usize, of: usize) -> String {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let show_examples = args.iter().any(|a| a == "--examples");
-    let dump = args.iter().any(|a| a == "--dump");
+    let dump = args.iter().find_map(|a| a.strip_prefix("--dump="));
     for path in args.iter().filter(|a| !a.starts_with("--")) {
         let (lang, segments) = load(path);
         if segments.is_empty() {
@@ -267,11 +259,11 @@ fn main() {
         let media_end = segments.last().map_or(0.0, |s| s.end) + 2.0;
         println!("\n## {name}  ({lang}, {words} words, {:.0} min)", (media_end - segments[0].start) / 60.0);
         println!(
-            "{:<10} {:>5} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>6}",
-            "setup", "cues", "phrase", "word", "fast", "spoken", "short", "leftov", "lone", "unbal", "blink", "median"
+            "{:<10} {:>5} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>6}",
+            "setup", "cues", "phrase", "word", "mixed", "fast", "spoken", "short", "leftov", "lone", "unbal", "blink", "median"
         );
-        for setup in setups() {
-            let cfg = config(&lang, &segments, &setup);
+        for (setup, style) in SETUPS {
+            let cfg = config(&lang, &segments, style);
             let cues = process_segments_until(&segments, &cfg, media_end);
             // Each subtitle as spoken: from its first word to its last.
             let spoken: Vec<Segment> = cues
@@ -286,15 +278,16 @@ fn main() {
                     s
                 })
                 .collect();
-            let mut t = measure(&cues, &spoken, &setup, &cfg, &lang);
+            let mut t = measure(&cues, &spoken, &cfg, &lang);
             t.durations.sort_by(f64::total_cmp);
             let median = t.durations.get(t.durations.len() / 2).copied().unwrap_or(0.0);
             println!(
-                "{:<10} {:>5} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>5.2}s",
-                setup.name,
+                "{:<10} {:>5} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>5.2}s",
+                setup,
                 t.cues,
                 pct(t.split_phrases, t.breaks),
                 pct(t.cut_words, t.breaks),
+                pct(t.mixed, t.cues),
                 pct(t.too_fast, t.cues),
                 pct(t.too_fast_spoken, t.cues),
                 pct(t.too_short, t.cues),
@@ -304,8 +297,8 @@ fn main() {
                 pct(t.blink_gaps, t.gaps),
                 median,
             );
-            if dump && setup.name == "Film & TV" {
-                for c in cues.iter().take(40) {
+            if dump == Some(setup) {
+                for c in &cues {
                     println!("    {:>7.2}-{:>7.2} [{}] {}", c.start, c.end, c.speaker_id.as_deref().unwrap_or("-"), c.text.replace('\n', " / "));
                 }
             }

@@ -24,17 +24,23 @@ pub(super) struct Measure<'a> {
     /// Characters and words before each token.
     chars: Vec<usize>,
     words: Vec<usize>,
+    /// The sentence each token is in.
+    sentences: Vec<Range<usize>>,
 }
 
 impl<'a> Measure<'a> {
     pub fn new(toks: &'a [Tok], cfg: &PostProcessConfig) -> Self {
         let mut chars = Vec::with_capacity(toks.len() + 1);
         let mut words = Vec::with_capacity(toks.len() + 1);
+        let mut sentences = Vec::with_capacity(toks.len());
         chars.push(0);
         words.push(0);
         for (index, tok) in toks.iter().enumerate() {
             chars.push(chars[index] + usize::from(tok.leading_space) + width(tok));
             words.push(words[index] + usize::from(tok.starts_unit));
+            if tok.ends_sentence || index + 1 == toks.len() {
+                sentences.resize(index + 1, sentences.len()..index + 1);
+            }
         }
         Self {
             toks,
@@ -43,7 +49,13 @@ impl<'a> Measure<'a> {
             line_words: cfg.max_words_per_line.unwrap_or(usize::MAX).max(1),
             chars,
             words,
+            sentences,
         }
+    }
+
+    /// The sentence a token is in, from its first token to its last.
+    pub fn sentence(&self, index: usize) -> Range<usize> {
+        self.sentences[index].clone()
     }
 
     /// Characters in a range set on one line. The space before its first word doesn't show.
