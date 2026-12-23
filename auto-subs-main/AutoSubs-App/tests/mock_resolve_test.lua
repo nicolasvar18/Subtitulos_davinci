@@ -912,6 +912,24 @@ local function scenarios(sandbox)
             end)
     end
 
+    -- The script sends each byte outside ASCII as a sign of its own, and the app puts them
+    -- together again.
+    local function received(text)
+        return (text:gsub("\238([\128-\131])([\128-\191])", function(a, b)
+            return string.char((a:byte() - 128) * 64 + b:byte() - 128)
+        end))
+    end
+    scene("a folder with letters outside ASCII", { timeline = export_timeline() }, function(app, world, tl)
+        fill(tl)
+        local folder = app.out .. "/Jos\195\169"
+        mock.real.execute('mkdir -p "' .. folder .. '"')
+        -- As Resolve could say it on a computer whose own code doesn't have them.
+        world.said_folder = function(dir) return (dir:gsub("\195\169", "?")) end
+        local path = received(app:export({ inputTracks = { "1" }, outputDir = folder }).audioInfo.path)
+        same(path:sub(1, #folder + 1), folder .. "/", "is spelled as the app does")
+        check(mock.read_file(path) ~= nil, "and the file is there", path)
+    end)
+
     scene("export the In to Out range", { timeline = export_timeline() }, function(app, _, tl)
         fill(tl)
         tl:SetMarkInOut(100, 299)

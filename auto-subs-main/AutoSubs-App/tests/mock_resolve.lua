@@ -650,7 +650,15 @@ local function new_project(world)
         })
         return render.jobs[#render.jobs].JobId
     end
-    function project:GetRenderJobList() return render.jobs end
+    -- `world.said_folder` is the folder that Resolve answers, which may not be spelled as asked.
+    function project:GetRenderJobList()
+        if not world.said_folder then return render.jobs end
+        local jobs = {}
+        for n, job in ipairs(render.jobs) do
+            jobs[n] = setmetatable({ TargetDir = world.said_folder(job.TargetDir) }, { __index = job })
+        end
+        return jobs
+    end
     function project:DeleteRenderJob(id)
         local _, n = find(id)
         if n then table.remove(render.jobs, n) end

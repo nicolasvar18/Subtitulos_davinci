@@ -429,6 +429,14 @@ local function stop_render(project)
     end
 end
 
+-- Where the render goes: the folder as the app wrote it, unless Resolve chose another
+-- one. On Windows its answer may have the letters outside ASCII in the system's own code.
+local function render_folder(asked, answered)
+    local function plain(path) return (path:gsub("[^A-Za-z0-9]", "")) end
+    if type(answered) == "string" and plain(answered) ~= plain(asked) then return answered end
+    return asked
+end
+
 local function start_render(ctx, job, request, name)
     local project, timeline, rate = job.project, job.timeline, job.rate
     local id, entry = queue_audio(job, {
@@ -445,7 +453,7 @@ local function start_render(ctx, job, request, name)
     local first = tonumber(entry.MarkIn) or job.first
     local last = tonumber(entry.MarkOut) or (job.stop - 1)
     job.audio = {
-        path = ctx.join(entry.TargetDir or request.outputDir, entry.OutputFilename or (name .. ".wav")),
+        path = ctx.join(render_folder(request.outputDir, entry.TargetDir), entry.OutputFilename or (name .. ".wav")),
         markIn = first,
         markOut = last,
         offset = timecode.to_seconds(first - timeline:GetStartFrame(), rate),
