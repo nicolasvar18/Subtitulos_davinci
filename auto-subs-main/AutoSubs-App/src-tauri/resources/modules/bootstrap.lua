@@ -9,7 +9,8 @@
 --   * a `require` replacement (AutoSubs_require) that takes modules from the
 --     launcher's bundle and falls back to files
 --   * AutoSubs_loadfile, a loadfile that also works on 21.1.2 (fu:OpenFile)
---   * a base64 encoder for the bridge's response channel
+--   * AutoSubs_read_text, the plain read underneath it (see files.lua)
+--   * a base64 encoder for replies that have to go through Fusion.prefs
 --   * the mailbox path the file-bridge shares with the desktop app
 --
 -- The chunk returns the boot function. The installed launcher carries this file
@@ -81,8 +82,8 @@ local function fusion_object()
 end
 
 -- fu:OpenFile + ReadLine is the one way left to read a file on 21.1.2. ReadLine
--- returns text with its line ending and cuts a line at 65535 bytes, so nothing
--- read here may have longer lines (resolve_bridge.rs splits requests for this).
+-- returns text with its line ending, at most 65535 bytes at a time; the rest of
+-- a longer line comes with the next call, so joining the pieces is exact.
 -- FILE_MODE_READ is documented but no longer defined; its value is 1.
 local function read_text_file(path)
     local fu = fusion_object()
@@ -186,6 +187,7 @@ local function boot(resources_folder, app_executable, dev_mode, opts)
     _G.AUTOSUBS_MAILBOX = (opts and opts.mailbox_dir) or mailbox_dir(platform)
     _G.AutoSubs_base64 = base64_encode
     _G.AutoSubs_loadfile = load_lua_file
+    _G.AutoSubs_read_text = read_text_file
     _G.AutoSubs_bundle = opts and opts.modules or nil
 
     -- Launch-mode coordination (see the handshake comment above).

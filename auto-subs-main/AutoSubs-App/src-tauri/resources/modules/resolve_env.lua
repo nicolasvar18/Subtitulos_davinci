@@ -58,4 +58,59 @@ function M.get_fusion()
     return fu
 end
 
+-- Resolve hands out folders, clips and timelines as tables or userdata depending
+-- on the host version, so never test for "table" alone.
+function M.is_object(obj)
+    local t = type(obj)
+    return t == "table" or t == "userdata"
+end
+
+-- Call a Resolve method that this version may not have, or that may throw while
+-- a project is loading. nil in every such case.
+function M.call(obj, method, ...)
+    if not M.is_object(obj) then
+        return nil
+    end
+    local found, fn = pcall(function() return obj[method] end)
+    if not found or type(fn) ~= "function" then
+        return nil
+    end
+    local ok, result = pcall(fn, obj, ...)
+    if not ok then
+        return nil
+    end
+    return result
+end
+
+-- Whether Resolve is still there. The script runs in a process of its own that
+-- outlives Resolve, and from then on every method of every object is nil.
+function M.is_connected(resolve)
+    local found, method = pcall(function() return resolve.GetVersionString end)
+    return found and method ~= nil
+end
+
+-- One of the project's timelines by unique id, or nil.
+function M.timeline_by_id(project, id)
+    for i = 1, id and M.call(project, "GetTimelineCount") or 0 do
+        local timeline = M.call(project, "GetTimelineByIndex", i)
+        if M.call(timeline, "GetUniqueId") == id then return timeline end
+    end
+    return nil
+end
+
+-- Run `work` with `timeline` open. Resolve changes tracks and clips only on the
+-- timeline that is open, and the user may have opened another one since.
+function M.on_timeline(project, timeline, work)
+    local open = M.call(project, "GetCurrentTimeline")
+    local id = M.call(timeline, "GetUniqueId")
+    if id == nil or M.call(open, "GetUniqueId") == id then
+        return work()
+    end
+    M.call(project, "SetCurrentTimeline", timeline)
+    local ok, result = pcall(work)
+    if open then M.call(project, "SetCurrentTimeline", open) end
+    if not ok then error(result, 0) end
+    return result
+end
+
 return M
