@@ -89,7 +89,7 @@ lo detienes, quita solo lo que ella añadió.
 ## Con un archivo, Premiere Pro o After Effects
 
 - **Archivo.** Elige **Archivo** y suelta uno o varios, de audio o video. Exporta SRT, VTT, texto o JSON.
-- **Premiere Pro y After Effects.** Elige el editor en la app: instala su extensión y se conecta sola. En Premiere los subtítulos llegan como pista de subtítulos; en After Effects, como capas de texto.
+- **Premiere Pro y After Effects**, en Windows y macOS. Elige el editor en la app: instala su extensión y se conecta sola. En Premiere los subtítulos llegan como pista de subtítulos; en After Effects, como capas de texto.
 - **Terminal.** `autosubs entrevista.mp4 -o entrevista.srt`. [Todas las opciones](CLI.md) (en inglés).
 
 ## Estilos

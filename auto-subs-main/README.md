@@ -90,7 +90,7 @@ something fails or you stop it, it removes only what it added.
 ## With a file, Premiere Pro or After Effects
 
 - **File.** Choose **File** and drop one or several, of audio or video. It exports SRT, VTT, text or JSON.
-- **Premiere Pro and After Effects.** Choose the editor in the app: it installs its extension and connects on its own. In Premiere the subtitles arrive as a caption track; in After Effects, as text layers.
+- **Premiere Pro and After Effects**, on Windows and macOS. Choose the editor in the app: it installs its extension and connects on its own. In Premiere the subtitles arrive as a caption track; in After Effects, as text layers.
 - **Terminal.** `autosubs interview.mp4 -o interview.srt`. [Every option](CLI.md).
 
 ## Styles
