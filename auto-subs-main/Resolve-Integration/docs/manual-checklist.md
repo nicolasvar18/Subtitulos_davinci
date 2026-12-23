@@ -66,6 +66,8 @@ seleccionados en… > Línea de tiempo con código de tiempo**.
 | B4 | Cancel an export of the whole timeline halfway | Within some 10 seconds everything is as before |
 | B5 | Start a render of your own and transcribe | The app says that Resolve is rendering. Your render goes on |
 | B6 | Look at the folder of exported audio in the settings after closing the app | The audio of this session is gone, unless you chose to keep it |
+| B7 | Cancel within a second of pressing **Generate** | No export goes on in Resolve, and everything is as before |
+| B8 | With the app open, open another timeline in Resolve and press **Generate** at once | The app says that another timeline is open. Nothing is exported |
 
 ### C. Text+ titles
 
@@ -82,6 +84,8 @@ seleccionados en… > Línea de tiempo con código de tiempo**.
 | C9 | Send them twice | Two new tracks. The first one is not touched |
 | C10 | Two speakers with a colour and a track each | Each on a new track of its own, in its colour |
 | C11 | Change the style and choose **Update timeline styles** | Only AutoSubs captions change |
+| C12 | Open another timeline and send the captions of the first one | The app asks before it adds them there |
+| C13 | Edit a caption, quit the app at once (Cmd+Q, or close the window) and open it again | The edit is there |
 
 ### D. Subtitle track
 
@@ -102,6 +106,7 @@ seleccionados en… > Línea de tiempo con código de tiempo**.
 | E2 | The same after clicking a video in the media pool | The caption, not the video |
 | E3 | Edit a style, change its colour in the inspector, save | The new colour in the app. The track `AutoSubs Preview` is gone |
 | E4 | Edit a style and cancel | The timeline as before |
+| E5 | Edit a style and quit the app with it open | The track `AutoSubs Preview` is gone |
 
 ### F. The system
 
