@@ -214,13 +214,14 @@ export function SourcePane({
         </div>
       </div>
 
-      <div data-region="source-actions" className="flex shrink-0 gap-2 px-4 pb-4 pt-1">
+      {/* Side by side, or one row each where a language needs more room. */}
+      <div data-region="source-actions" className="flex shrink-0 flex-wrap gap-2 px-4 pb-4 pt-1">
         {audioInputMode === "file" && fileInputs.length > 0 && (
           <PillButton
             variant="outline"
             size="xl"
             mono
-            className="px-5"
+            className="grow px-5"
             onClick={async () => addFiles(await pickMediaFiles(t))}
           >
             <Plus size={14} aria-hidden="true" />
@@ -230,7 +231,7 @@ export function SourcePane({
         <PillButton
           variant="action"
           size="xl"
-          className="flex-1"
+          className="grow-[1000]"
           onClick={() => void start()}
           disabled={startDisabled}
         >
