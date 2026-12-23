@@ -158,19 +158,19 @@ end
 -- playhead can't be read, and Deliver has one of its own and ignores changes to tracks.
 local TIMELINE_PAGES = { edit = true, cut = true, color = true }
 
--- Go to the edit page unless the timeline is in view. Returns the page to go back to.
+-- Go to the edit page unless the timeline is in view. Returns the page it was on.
 local function show_timeline()
     local page = call_api(resolve, "GetCurrentPage")
-    if TIMELINE_PAGES[page] then return nil end
-    call_api(resolve, "OpenPage", "edit")
+    if not TIMELINE_PAGES[page] then call_api(resolve, "OpenPage", "edit") end
     return page
 end
 
--- Do some work with the timeline in view, then put the page back.
+-- Do some work with the timeline in view, then put the page back. Placing a clip opens
+-- the edit page by itself on Cut and Color.
 local function with_timeline_shown(work)
     local page = show_timeline()
     local ok, result = pcall(work)
-    if page then call_api(resolve, "OpenPage", page) end
+    if page and call_api(resolve, "GetCurrentPage") ~= page then call_api(resolve, "OpenPage", page) end
     if not ok then error(result, 0) end
     return result
 end
@@ -591,7 +591,10 @@ local function find_subtitle_clips(timeline, transcriptId, subtitles, targetSpea
                 if not styleTool then return end
 
                 local taggedTranscript = styleTool:GetData("AutoSubsTranscriptId")
-                local segmentIndex = tonumber(styleTool:GetData("AutoSubsSegmentIndex"))
+                -- GetData gives no value at all for a title that isn't ours, and
+                -- tonumber() takes that as an error.
+                local segmentIndex = styleTool:GetData("AutoSubsSegmentIndex")
+                segmentIndex = tonumber(segmentIndex)
                 local speakerId = styleTool:GetData("AutoSubsSpeakerId")
 
                 -- Migrate legacy AutoSubs Caption clips conservatively: require

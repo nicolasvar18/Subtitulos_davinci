@@ -93,7 +93,8 @@ local function new_tool(world, inputs, connected)
         return self.__inputs[name]
     end
     function methods:SetData(name, value) self.__data[name] = value end
-    function methods:GetData(name) return self.__data[name] end
+    -- Measured: no value at all when there is none, which isn't the same as nil.
+    function methods:GetData(name) if self.__data[name] ~= nil then return self.__data[name] end end
     return setmetatable(tool, { __index = function(self, name)
         if methods[name] then return methods[name] end
         if name == "Output" and self.__inputs.Size then return { GetValue = function() return M.draw(world, self) end } end
@@ -436,6 +437,7 @@ local function new_pool(world)
     function pool:AppendToTimeline(clips)
         self.appends = self.appends + 1
         if world.before_append then world.before_append(self.appends) end
+        if world.page == "cut" or world.page == "color" then world.page = "edit" end
         local tl, results = world.timeline, {}
         for n, info in ipairs(clips) do
             local clip = info.mediaPoolItem or info

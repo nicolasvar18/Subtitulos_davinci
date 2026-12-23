@@ -969,7 +969,7 @@ local function scenarios(sandbox)
         same(spans(tl.tracks.video[2]), "0+60 61+57", "without overlaps")
     end)
 
-    for _, page in ipairs({ "edit", "color", "fusion", "media", "fairlight", "deliver" }) do
+    for _, page in ipairs({ "edit", "cut", "color", "fusion", "media", "fairlight", "deliver" }) do
         scene("preview from the " .. page .. " page", {
             page = page, timeline = { video = { {}, { enabled = false } }, subtitle = { {} }, timecode = "00:00:03:00" },
         }, function(app, world, tl)
