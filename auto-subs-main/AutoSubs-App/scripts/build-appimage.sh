@@ -73,7 +73,11 @@ while read -r package; do
   echo "Source: https://gitlab.archlinux.org/archlinux/packaging/packages/$base/-/tree/${version/:/-}"
   echo "Package: https://archive.archlinux.org/packages/${package::1}/$package/"
   echo
-  if [ -d "/usr/share/licenses/$package" ]; then cp -rL "/usr/share/licenses/$package" "$licenses/"; fi
+  # Some are links into /usr/share/doc, which the container leaves out. What those say
+  # is in spdx.
+  if [ -d "/usr/share/licenses/$package" ]; then
+    (cd /usr/share/licenses && find -L "$package" -type f -exec cp -L --parents -t "$licenses" {} +)
+  fi
 done <"$work/packages" >"$licenses/packages.txt"
 cp -rL /usr/share/licenses/spdx "$licenses/"
 echo "$(wc -l <"$work/packages") packages inside"

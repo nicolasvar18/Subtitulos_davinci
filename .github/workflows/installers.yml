@@ -41,13 +41,17 @@ jobs:
     name: Models to test with
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      key: ${{ steps.key.outputs.key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: key
+        run: echo "key=models-${{ hashFiles('auto-subs-main/AutoSubs-App/models.json') }}" >> "$GITHUB_OUTPUT"
       - id: models
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: &models-cache
+        with:
           path: models
-          key: models-${{ hashFiles('auto-subs-main/AutoSubs-App/models.json') }}
+          key: ${{ steps.key.outputs.key }}
           enableCrossOsArchive: true
           lookup-only: true
       - if: steps.models.outputs.cache-hit != 'true'
@@ -106,7 +110,7 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: &models-restore
           path: models
-          key: models-${{ hashFiles('auto-subs-main/AutoSubs-App/models.json') }}
+          key: ${{ needs.models.outputs.key }}
           enableCrossOsArchive: true
           fail-on-cache-miss: true
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb imagemagick
