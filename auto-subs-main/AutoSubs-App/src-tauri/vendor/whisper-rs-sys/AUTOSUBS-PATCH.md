@@ -42,8 +42,15 @@ the processor.
 installer could carry a library made before with every instruction of the computer that
 builds it, which ends with an error on an older one.
 
+## 4. Shaders for the newest Vulkan SDK
+
+`whisper.cpp/ggml/src/ggml-vulkan/vulkan-shaders/rte.glsl` can only be included once.
+`copy_to_quant.comp` includes it by two ways, and the compiler of the Vulkan SDK 1.4.370
+rejects the result: "RoundingModeRTE execution mode must not be specified multiple times".
+The shaders come out the same as before.
+
 ## Removal
 
 Delete this directory and the `[patch.crates-io] whisper-rs-sys` entry in
 `AutoSubs-App/src-tauri/Cargo.toml` once whisper-rs-sys ships a whisper.cpp
-that guards the median filter, unless patches 2 and 3 are still needed.
+that guards the median filter, unless patches 2 to 4 are still needed.
