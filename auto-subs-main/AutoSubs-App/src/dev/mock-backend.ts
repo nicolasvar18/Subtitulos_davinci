@@ -68,7 +68,8 @@ function pickFile({ directory, multiple, filters }: Args) {
   const extensions: string[] = filters?.[0]?.extensions ?? [];
   if (extensions.includes("srt")) {
     const path = `${HOME}/Downloads/Entrevista.srt`;
-    files.set(path, new TextEncoder().encode("1\n00:00:01,000 --> 00:00:03,000\nHola a todos\n\n2\n00:00:03,500 --> 00:00:06,000\nEsto viene de un archivo\n"));
+    const text = "1\n00:00:01,000 --> 00:00:03,000\nHola a todos\n\n2\n00:00:03,500 --> 00:00:06,000\nEsto viene de un archivo\n";
+    if (!files.has(path)) files.set(path, new TextEncoder().encode(text));
     return path;
   }
   if (extensions.includes("bin")) return `${HOME}/Downloads/ggml-custom.bin`;
@@ -190,6 +191,7 @@ async function transcribe({ options }: Args) {
   const automatic = options.model === "auto";
   const spoken = speechFor(options).map((segment) => (options.enableDiarize ? segment : { ...segment, speaker_id: undefined }));
   await step("prepare.normalize", "Prepare", 500);
+  if (options.audioPath === exportedAudio()) files.delete(options.audioPath);
   if (options.enableDiarize) {
     await step("analyze.diarize", "Analyze", 900);
     void emit("speakers-identified", { count: 2 });
@@ -344,6 +346,7 @@ const START_FRAME = 86400;
 const toFrame = (seconds: number) => START_FRAME + Math.round((seconds * FRAME_RATE.num) / FRAME_RATE.den);
 
 let exportPercent = 0;
+const exportedAudio = () => [...files.keys()].find((path) => path.endsWith("/export.wav"));
 let isInserting = false;
 let isInsertCancelled = false;
 let isEditingStyle = false;
@@ -395,12 +398,11 @@ const resolveRequests: Record<string, (payload: Args) => unknown> = {
   DeleteExportedAudio: ({ path }) => ({ deleted: files.delete(path) ? 1 : 0 }),
   GetExportProgress: () => {
     exportPercent = Math.min(100, exportPercent + 20 * pace);
-    const path = [...files.keys()].find((file) => file.endsWith("/export.wav"));
     return exportPercent < 100
       ? { active: true, progress: exportPercent }
-      : { completed: true, progress: 100, audioInfo: { path, offset: 0 } };
+      : { completed: true, progress: 100, audioInfo: { path: exportedAudio(), offset: 0 } };
   },
-  CancelExport: () => ({ success: true }),
+  CancelExport: () => ({ success: true, cancelled: true, path: exportedAudio() }),
   CancelRequest: () => {
     isInsertCancelled = isInserting;
     return { cancelled: isInserting };
