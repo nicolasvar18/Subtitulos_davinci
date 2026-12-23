@@ -23,6 +23,13 @@ test('models that only write what they hear offer no translation', () => {
   assert.deepEqual(translationTargets(undefined, 'es'), [])
 })
 
+test('an imported model translates when the one it was made from does', () => {
+  const imported = (baseModel?: string) => ({ ...model('small'), value: 'custom:1', baseModel })
+  assert.deepEqual(translationTargets(imported('large-v3'), 'es'), ['en'])
+  assert.deepEqual(translationTargets(imported('large-v3-turbo'), 'es'), [])
+  assert.deepEqual(translationTargets(imported(), 'es'), ['en'])
+})
+
 test('Canary translates between its own languages when it knows which one is spoken', () => {
   const targets = translationTargets(model('canary'), 'es')
   assert.ok(targets.includes('fr') && targets.includes('en'))

@@ -254,6 +254,17 @@ fn strip_embedded_control_markers(s: &str) -> String {
     result
 }
 
+/// Whisper now and then ends a segment in the middle of a character. The two
+/// halves mean nothing, so they are left out.
+fn whole_characters(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).replace(char::REPLACEMENT_CHARACTER, "")
+}
+
+/// Whether the last character of `bytes` is still missing a part.
+fn is_unfinished(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).is_err_and(|e| e.error_len().is_none())
+}
+
 pub(crate) fn get_token_timestamps(seg: &WhisperSegment) -> Vec<WordTimestamp> {
     #[derive(Clone)]
     struct Tok {
@@ -306,8 +317,8 @@ pub(crate) fn get_token_timestamps(seg: &WhisperSegment) -> Vec<WordTimestamp> {
         pend_probs.push(td.p);
 
         // If the buffer now ends on a complete codepoint, flush it.
-        if let Ok(decoded) = std::str::from_utf8(&pending) {
-            let clean = strip_embedded_control_markers(decoded);
+        if !is_unfinished(&pending) {
+            let clean = strip_embedded_control_markers(&whole_characters(&pending));
             if !clean.trim_matches('\0').trim().is_empty() {
                 let mean_p = pend_probs.iter().sum::<f32>() / pend_probs.len() as f32;
                 toks.push(Tok {
@@ -325,11 +336,9 @@ pub(crate) fn get_token_timestamps(seg: &WhisperSegment) -> Vec<WordTimestamp> {
         }
     }
 
-    // Tail: if anything is left mid-codepoint at the end of the segment,
-    // decode lossily so we don't silently drop characters.
+    // Tail: what comes before a character that is cut in half at the end.
     if !pending.is_empty() {
-        let decoded = String::from_utf8_lossy(&pending).into_owned();
-        let clean = strip_embedded_control_markers(&decoded);
+        let clean = strip_embedded_control_markers(&whole_characters(&pending));
         if !clean.trim_matches('\0').trim().is_empty() {
             let mean_p = if pend_probs.is_empty() {
                 0.0
@@ -505,9 +514,8 @@ pub async fn run_transcription_pipeline(
         let base_offset = speech_segment.start + user_offset;
 
         for seg in state.as_iter() {
-            // Get the transcribed text from the state
-            let mut text: String = seg.to_str().unwrap().to_string();
-            text = text.trim_start().to_string(); // remove Whisper's typical leading space
+            // Whisper puts a space in front.
+            let text = whole_characters(seg.to_bytes().context("failed to read the text")?).trim_start().to_string();
 
             // Use the segment's start/end times (convert from centiseconds to seconds)
             // and offset by the speech segment's start to get absolute times
@@ -606,6 +614,18 @@ mod tests {
             samples: vec![0i16; len],
             speaker_id: Some("S1".into()),
         }
+    }
+
+    #[test]
+    fn a_character_cut_in_half_is_left_out() {
+        let text = "今天天气".as_bytes();
+        assert_eq!(whole_characters(&text[..text.len() - 1]), "今天天");
+        assert_eq!(whole_characters(&text[2..]), "天天气");
+        assert_eq!(whole_characters(&text[..2]), "");
+        assert!(is_unfinished(&text[..4]));
+        assert!(!is_unfinished(text));
+        // The rest of a character that began in the segment before.
+        assert!(!is_unfinished(&text[2..]));
     }
 
     #[test]

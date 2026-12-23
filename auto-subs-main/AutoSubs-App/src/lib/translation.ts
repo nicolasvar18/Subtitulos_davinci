@@ -10,12 +10,13 @@ const TRANSCRIBE_ONLY = ['large-v3-turbo'];
  * of its languages, and needs to be told which one is spoken.
  */
 export function translationTargets(
-    model: Pick<Model, 'value' | 'engine' | 'languageSupport'> | undefined,
+    model: Pick<Model, 'value' | 'engine' | 'languageSupport' | 'baseModel'> | undefined,
     source: string,
 ): string[] {
     if (!model) return [];
     if (model.engine === 'whisper') {
-        const translates = model.languageSupport.kind === 'multilingual' && !TRANSCRIBE_ONLY.includes(model.value);
+        const translates =
+            model.languageSupport.kind === 'multilingual' && !TRANSCRIBE_ONLY.includes(model.baseModel ?? model.value);
         return translates && source !== 'en' ? ['en'] : [];
     }
     if (model.engine === 'canary' && CANARY_TRANSLATE_LANGUAGES.includes(source)) {
@@ -30,7 +31,7 @@ export function translationTargets(
  */
 export function willTranslate(
     settings: Pick<Settings, 'translate' | 'targetLanguage' | 'language'>,
-    model: Pick<Model, 'value' | 'engine' | 'languageSupport'> | undefined,
+    model: Pick<Model, 'value' | 'engine' | 'languageSupport' | 'baseModel'> | undefined,
 ): boolean {
     return settings.translate && translationTargets(model, settings.language).includes(settings.targetLanguage);
 }

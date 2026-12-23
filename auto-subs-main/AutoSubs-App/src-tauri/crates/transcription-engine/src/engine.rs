@@ -1,5 +1,6 @@
 use crate::auto::{self, AutoModels, AutoOptions, DetectedLanguage, Hooks, ReviewSpan, Stage, Turn};
 use crate::captions::{format_captions, CaptionOptions};
+use crate::ggml_header::WhisperHeader;
 use crate::manifest::{self, Engine as ModelEngine};
 use crate::post_process::vad_snap::{extract_vad_intervals, snap_timestamps_to_vad, VadSnapConfig};
 use crate::types::{Callbacks, DiarizeBackend, LabeledProgressFn, ProgressType, Segment, SegmentStage, SpeechSegment};
@@ -612,9 +613,15 @@ impl Engine {
         let user_offset = options.offset.unwrap_or(0.0);
         let vad_intervals = extract_vad_intervals(&speech_segments, user_offset);
 
+        // The name of an imported file says nothing, and what is in it does.
+        let base = match manifest::get(&options.model) {
+            Some(_) => None,
+            None => WhisperHeader::read(&model_path).ok().and_then(|header| header.base_model()),
+        };
         let wanted = options.translate_target.take();
-        options.translate_target =
-            wanted.clone().filter(|target| translates(engine_kind, &options.model, &from_lang, target));
+        options.translate_target = wanted
+            .clone()
+            .filter(|target| translates(engine_kind, base.unwrap_or(&options.model), &from_lang, target));
         let native_target = options.translate_target.clone();
         let enable_forced_alignment = options.enable_forced_alignment.unwrap_or(false);
 

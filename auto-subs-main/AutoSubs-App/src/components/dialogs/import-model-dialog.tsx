@@ -86,6 +86,7 @@ export function ImportModelDialog({ pending, onClose, onImported }: ImportModelD
       name: resolveImportedModelName(name, importedModels),
       path: pending.path,
       multilingual: pending.multilingual,
+      baseModel: pending.baseModel ?? undefined,
     });
     onImported(index);
     // English-only models aren't offered for other languages or auto-detect,

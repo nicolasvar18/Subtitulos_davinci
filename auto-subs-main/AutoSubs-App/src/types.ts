@@ -154,6 +154,8 @@ export interface Model {
     details: string
     badge: string
     engine: string
+    /** What an imported model was made from. */
+    baseModel?: string
     languageSupport:
     | { kind: "multilingual" }
     | { kind: "single_language"; language: string }
@@ -198,6 +200,8 @@ export interface ImportedModel {
     path: string
     /** From the file header: false means English only. */
     multilingual: boolean
+    /** The Whisper model it was made from, also from the header, when it is one we know. */
+    baseModel?: string
 }
 
 // Settings Interface

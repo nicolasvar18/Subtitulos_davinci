@@ -55,6 +55,7 @@ export function importedModelToModel(m: ImportedModel): Model {
     details: "models.imported.details",
     badge: m.multilingual ? "models.imported.badge" : "models.imported.englishBadge",
     engine: "whisper",
+    baseModel: m.baseModel,
     languageSupport: m.multilingual
       ? { kind: "multilingual" }
       : { kind: "single_language", language: "en" },

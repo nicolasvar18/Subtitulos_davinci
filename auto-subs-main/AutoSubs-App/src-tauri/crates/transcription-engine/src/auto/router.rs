@@ -133,6 +133,15 @@ fn alone(audio: Audio<'_>, phrase: Span, own: Span) -> Span {
     )
 }
 
+fn within(span: Span, room: Span) -> Span {
+    Span::new(span.start.max(room.start), span.end.min(room.end))
+}
+
+/// Whether a text can be believed when nothing else says that somebody spoke.
+fn stands_alone(verdict: &Verdict, needed: f32) -> bool {
+    verdict.problems.iter().all(|p| *p == Problem::LowConfidence) && verdict.confidence.is_some_and(|c| c >= needed)
+}
+
 /// The voice in `phrase` during which nothing was written, one entry for each pause
 /// or word that interrupts it.
 fn skipped(words: &[WordTimestamp], speech: &[Span], phrase: Span) -> Vec<Span> {
@@ -229,6 +238,8 @@ impl Router<'_> {
         let mut out = Vec::new();
         for (span, own, secs) in phrases(chunk, Span::new(f64::NEG_INFINITY, f64::INFINITY)) {
             let words = inside(&words, own);
+            // The next tries hear more audio, also what the neighbours write.
+            let own = within(own, room);
             let verdict = judge(&words, secs, language);
             let phrase = Phrase {
                 span,
@@ -241,9 +252,7 @@ impl Router<'_> {
             };
             if !self.sure.iter().any(|s| s.start < span.end && span.start < s.end) {
                 // Most likely an instrument or a noise.
-                let needed = if use_parakeet { PARAKEET_ALONE } else { WHISPER_ALONE };
-                let fits = phrase.verdict.problems.iter().all(|p| *p == Problem::LowConfidence);
-                if fits && phrase.verdict.confidence.is_some_and(|c| c >= needed) {
+                if stands_alone(&phrase.verdict, if use_parakeet { PARAKEET_ALONE } else { WHISPER_ALONE }) {
                     out.push(phrase);
                 }
                 continue;
@@ -271,7 +280,7 @@ impl Router<'_> {
                 out.push(phrase);
                 continue;
             }
-            let mut parts = self.fill(audio, phrase, &chunk.speech)?;
+            let mut parts = self.fill(audio, phrase, &chunk.speech, room)?;
             if silent && parts.iter().all(|p| p.verdict.problems.contains(&Problem::NoText)) {
                 parts = vec![self.second_opinion(audio, parts.remove(0), own, secs)?];
             }
@@ -283,7 +292,7 @@ impl Router<'_> {
     /// When people interrupt each other, a recogniser goes on with one voice and may
     /// leave out the other. Heard alone, it writes that one too. Returns the phrase cut
     /// where something was missing.
-    fn fill(&mut self, audio: Audio<'_>, phrase: Phrase, speech: &[Span]) -> Result<Vec<Phrase>> {
+    fn fill(&mut self, audio: Audio<'_>, phrase: Phrase, speech: &[Span], room: Span) -> Result<Vec<Phrase>> {
         let holes = skipped(&phrase.words, speech, phrase.span);
         let written = phrase.words.clone();
         let mut out = Vec::new();
@@ -292,11 +301,11 @@ impl Router<'_> {
             // Up to the middle of the pause on both sides, and up to the words next to it.
             let before = speech.iter().map(|s| s.end).chain(written.iter().map(|w| w.end)).filter(|t| *t <= hole.start);
             let after = speech.iter().map(|s| s.start).chain(written.iter().map(|w| w.start)).filter(|t| *t >= hole.end);
-            let room = Span::new(
+            let own = Span::new(
                 before.fold(f64::NEG_INFINITY, f64::max).midpoint(hole.start),
                 after.fold(f64::INFINITY, f64::min).midpoint(hole.end),
             );
-            let Some(found) = self.hear_alone(audio, hole, room, &rest)?.filter(|f| !repeats(&f.words, &written)) else {
+            let Some(found) = self.hear_alone(audio, hole, within(own, room), &rest)?.filter(|f| !repeats(&f.words, &written)) else {
                 continue;
             };
             let later = rest.words.split_off(rest.words.partition_point(|w| w.start.midpoint(w.end) < hole.start));
@@ -324,8 +333,7 @@ impl Router<'_> {
             };
             let words = run(engine, audio.samples, span, &phrase.language)?;
             let verdict = judge(&words, hole.secs(), &phrase.language);
-            let fits = verdict.problems.iter().all(|p| *p == Problem::LowConfidence);
-            if fits && verdict.confidence.is_some_and(|c| c >= SKIPPED_CONFIDENCE) {
+            if stands_alone(&verdict, SKIPPED_CONFIDENCE) {
                 let engine = engine.name();
                 return Ok(Some(Phrase { span: hole, words, engine, reason, verdict, ..phrase.clone() }));
             }
@@ -359,7 +367,7 @@ impl Router<'_> {
     fn second_opinion(&mut self, audio: Audio<'_>, first: Phrase, own: Span, secs: f64) -> Result<Phrase> {
         let language = first.language.clone();
         let mut best = first;
-        let own = Span::new(own.start.max(best.span.start - STRAY_SECS), own.end.min(best.span.end + STRAY_SECS));
+        let own = within(own, Span::new(best.span.start - STRAY_SECS, best.span.end + STRAY_SECS));
 
         // The text may be right and the language wrong: somebody quoting English
         // in a Spanish video. The listener settles it for this phrase alone.
@@ -400,7 +408,7 @@ impl Router<'_> {
 
         let words = run(&mut *self.whisper, audio.samples, alone(audio, best.span, own), &language)?;
         let verdict = judge(&words, secs, &language);
-        let invented = best.words.is_empty() && verdict.confidence.is_none_or(|c| c < WHISPER_ALONE);
+        let invented = best.words.is_empty() && !stands_alone(&verdict, WHISPER_ALONE);
         Ok(if verdict.score() > best.verdict.score() && !invented {
             Phrase { words, verdict, engine: self.whisper.name(), reason: Reason::ParakeetFailed, ..best }
         } else {
@@ -459,6 +467,17 @@ mod tests {
     const LANGUAGES: [&str; 3] = ["en", "es", "ja"];
 
     fn recognise(parakeet: Option<&mut Fake>, whisper: &mut Fake, forced: Option<Forced>, speech: &[Span], language: &str) -> Vec<Phrase> {
+        recognise_in(Span::new(0.0, 40.0), parakeet, whisper, forced, speech, language)
+    }
+    /// The same with somebody else's speech outside `room`.
+    fn recognise_in(
+        room: Span,
+        parakeet: Option<&mut Fake>,
+        whisper: &mut Fake,
+        forced: Option<Forced>,
+        speech: &[Span],
+        language: &str,
+    ) -> Vec<Phrase> {
         let samples = vec![0.0; SAMPLE_RATE * 40];
         let audio = Audio { samples: &samples, start_pad: 0.2, end_pad: 0.2 };
         let chunk = Chunk {
@@ -468,7 +487,7 @@ mod tests {
         };
         let mut router =
             Router { parakeet: parakeet.map(|p| p as &mut dyn AsrEngine), whisper, languages: &LANGUAGES, forced, sure: speech };
-        router.recognise(audio, &chunk, Span::new(0.0, 40.0), language).unwrap()
+        router.recognise(audio, &chunk, room, language).unwrap()
     }
     /// The same for speech that may be an instrument.
     fn recognise_unsure(parakeet: Option<&mut Fake>, whisper: &mut Fake, language: &str) -> Vec<Phrase> {
@@ -544,6 +563,34 @@ mod tests {
         assert!(out[0].verdict.is_fine());
         assert!(p.calls[1].0 > 15.0, "the second try hears more: {:?}", p.calls);
         assert!(out[0].words.iter().all(|w| w.start > 8.0 && w.end < 14.0), "only its own words: {:?}", out[0].words);
+    }
+
+    #[test]
+    fn a_second_try_leaves_the_words_of_the_neighbours_to_them() {
+        // Somebody speaks up to 9.8 s and from 12.2 s on.
+        let room = Span::new(9.9, 12.1);
+        // One word every second from 2 s on, so "antes" is at 9.5 s and "luego" at 12.5 s.
+        let around = "x x x x x x x antes puerto cava luego x x x x x x x";
+        let mut p = Fake::new("parakeet", &[("Поуту Кава", 0.9), (around, 0.9)]);
+        let mut w = Fake::new("whisper-base", &[]);
+        let out = recognise_in(room, Some(&mut p), &mut w, None, &TWO_SECS, "es");
+        assert_eq!(out.iter().map(text).collect::<Vec<_>>(), ["puerto cava"]);
+
+        let mut p = Fake::new("parakeet", &[("Поуту Кава", 0.9), ("Поуту Кава", 0.9)]);
+        let mut w = Fake::new("whisper-base", &[("puerto cava", 0.7)]);
+        recognise_in(room, Some(&mut p), &mut w, None, &TWO_SECS, "es");
+        assert!((w.calls[0].0 - 2.2).abs() < 1e-6, "Whisper hears no more than the room: {:?}", w.calls);
+
+        let mut w = Fake::new("whisper-base", &[("ありがとう ありがとう ありがとう ありがとう ありがとう ありがとう", 0.9), ("今日は天気がいい", 0.8)]);
+        recognise_in(room, None, &mut w, None, &TWO_SECS, "ja");
+        assert!((w.calls[1].0 - 2.2).abs() < 1e-6, "{:?}", w.calls);
+
+        // The same for a voice that was skipped at the end.
+        let speech = [Span::new(10.0, 12.0), Span::new(12.3, 15.3)];
+        let mut p = Fake::new("parakeet", &[("uno dos tres cuatro _ _ _ _ _ _", 0.9), ("cinco seis siete ocho", 0.9)]);
+        let mut w = Fake::new("whisper-base", &[]);
+        recognise_in(Span::new(9.9, 15.4), Some(&mut p), &mut w, None, &speech, "es");
+        assert!((p.calls[1].0 - 3.23).abs() < 0.02, "{:?}", p.calls);
     }
 
     #[test]
@@ -665,6 +712,13 @@ mod tests {
         let out = recognise(Some(&mut p), &mut w, None, &TWO_SECS, "es");
         assert!(out[0].words.is_empty());
         assert_eq!((out[0].reason, out[0].verdict.problems.clone()), (Reason::ParakeetKept, vec![Problem::NoText]));
+
+        // However sure it is of a loop.
+        let stuck: &'static str = Box::leak("no ".repeat(30).into_boxed_str());
+        let mut p = Fake::new("parakeet", &[("", 0.0), ("", 0.0), ("", 0.0)]);
+        let mut w = Fake::new("whisper-base", &[(stuck, 0.95), (stuck, 0.95)]);
+        let out = recognise(Some(&mut p), &mut w, None, &TWO_SECS, "es");
+        assert_eq!((text(&out[0]).as_str(), out[0].verdict.problems.clone()), ("", vec![Problem::NoText]));
 
         let mut p = Fake::new("parakeet", &[("", 0.0), ("", 0.0)]);
         let mut w = Fake::new("whisper-base", &[("ya voy para allá", 0.9)]);
