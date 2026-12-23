@@ -13,6 +13,8 @@ Install and usage: see README.md next to this file. In short:
     test timelines and measures audio export, Text+ placement and SRT import.
     That takes two runs: the SRT clips are inserted by hand in between, because
     no safe API call does it. The report lists the steps at the end.
+  * Whole frame rates are measured in one project. A fractional rate needs a
+    project of its own that says so in its name, like "AUTOSUBS PROBE 29.97 DF".
 
 It never looks up fu.UIManager (the lookup alone opens an upgrade dialog in the
 free edition), never uses fusion:Execute (it blocks Fusion's script executor),
@@ -21,7 +23,7 @@ Resolve 21.0.3 Free and 21.1.2 Studio (samuelgursky/davinci-resolve-mcp#335).
 ]]
 ---@diagnostic disable: undefined-global
 
-local PROBE_VERSION = "1"
+local PROBE_VERSION = "2"
 
 -- scripts/timeline-probe.js replaces the placeholder with the work folder (UTF-8).
 local BAKED_WORK_DIR = [==[__TIMELINE_PROBE_WORK_DIR__]==]
@@ -67,6 +69,10 @@ local EXTERNAL_TEXT = "PROBE-EXTERNAL \195\177 \195\161 \230\151\165\230\156\172
     .. "\208\159\209\128\208\184\208\178\208\181\209\130 \216\167\217\132\216\185\216\177\216\168\217\138\216\169\n"
     .. "LINE2\n"
 
+-- A timeline takes a whole rate in any project, but a fractional one only when it is the
+-- project's own (measured in 21.0.4.5), so each project builds the timelines it can have.
+-- TA, for the audio export, has the project's rate.
+--
 -- `srt` timelines get one hand-inserted SRT each. Their subtitle tracks differ to
 -- see where Resolve puts the captions: no track yet, one empty track, and two
 -- empty tracks with the first one locked.
@@ -83,7 +89,8 @@ local CONFIGS = {
     { id = "T7", label = "50 00h", fps = "50", drop = false, start_tc = "00:00:00:00" },
     { id = "T8", label = "59.94 DF 01h", fps = "59.94", drop = true, start_tc = "01:00:00;00" },
     { id = "T9", label = "60 00h", fps = "60", drop = false, start_tc = "00:00:00:00" },
-    { id = "TA", label = "audio 23.976 01h", fps = "23.976", drop = false, start_tc = "01:00:00:00", audio = true },
+    { id = "T10", label = "59.94 NDF 01h", fps = "59.94", drop = false, start_tc = "01:00:00:00" },
+    { id = "TA", label = "audio 01h", audio = true },
     { id = "TT", label = "textplus 25 00h", fps = "25", drop = false, start_tc = "00:00:00:00" },
 }
 
@@ -346,15 +353,24 @@ function H.textplus_plan(fps)
 end
 
 -- Durations each candidate rule predicts for a clipInfo with startFrame 0 and
--- endFrame = end_frame, for a template whose clip FPS may differ.
+-- endFrame = end_frame, for a template whose clip FPS may differ. In 21.0.4.5 it is
+-- scaled_floor.
 function H.duration_rules(end_frame, tl_fps, tpl_fps)
     local rules = { exclusive = end_frame, inclusive = end_frame + 1 }
     if tpl_fps then
-        local scale = (tl_fps.num * tpl_fps.den) / (tl_fps.den * tpl_fps.num)
-        rules.scaled_exclusive = H.round_half_up(end_frame * scale)
-        rules.scaled_inclusive = H.round_half_up((end_frame + 1) * scale)
+        local up, down = tl_fps.num * tpl_fps.den, tl_fps.den * tpl_fps.num
+        rules.scaled_floor = math.floor(end_frame * up / down)
+        rules.scaled_round = H.round_half_up(end_frame * up / down)
+        rules.scaled_inclusive = H.round_half_up((end_frame + 1) * up / down)
     end
     return rules
+end
+
+-- The endFrame AutoSubs asks for: the last template frame that still gives `duration`
+-- timeline frames, or the closest shorter one when the template is too slow for it.
+function H.end_frame_for(duration, tl_fps, tpl_fps)
+    local up, down = tl_fps.num * tpl_fps.den, tl_fps.den * tpl_fps.num
+    return math.max(1, math.ceil((duration + 1) * down / up) - 1)
 end
 
 function H.matching_rules(value, rules)
@@ -913,6 +929,7 @@ local S = {
     project_manager = nil,
     project = nil,
     media_pool = nil,
+    has_location = false, -- whether this run gave the project a render location
 }
 
 local function project_name()
@@ -1481,18 +1498,55 @@ local function clip_frame_count(clip, fallback_fps)
     return math.floor(FIXTURE_SECONDS * fps.num / fps.den)
 end
 
-local function rate_matches(text, cfg)
-    return H.same_fps(H.parse_fps(text), H.parse_fps(cfg.fps))
-        and ((type(text) == "string" and text:find("DF", 1, true) ~= nil) == cfg.drop)
+local function has_rate(tl, cfg)
+    return H.same_fps(timeline_fps(tl), H.parse_fps(cfg.fps)) and timeline_drop(tl) == cfg.drop
+end
+
+local function project_rate()
+    local text = get(S.project, "GetSetting", "timelineFrameRate")
+    local drop = get(S.project, "GetSetting", "timelineDropFrameTimecode")
+    return tostring(text), drop == "1" or drop == 1 or drop == true
+end
+
+-- "AUTOSUBS PROBE 29.97 DF" gets that rate. It has to happen before the project has a
+-- timeline; Resolve refuses it afterwards.
+local function set_rate_from_name()
+    local rate, suffix = tostring(project_name()):match("(%d%d%.%d+)%s*(%a*)%s*$")
+    if not rate or (tonumber(get(S.project, "GetTimelineCount")) or 0) > 0 then return end
+    step("Project:SetSetting timelineFrameRate " .. rate)
+    kv("project frame rate", outcome(S.project, "SetSetting", "timelineFrameRate", rate))
+    kv("project drop frame", outcome(S.project, "SetSetting", "timelineDropFrameTimecode",
+        suffix:upper() == "DF" and "1" or "0"))
+end
+
+-- The timelines this project can have, and whether its rate is fractional.
+local function configs_for_project()
+    local rate, drop = project_rate()
+    local fps = H.parse_fps(rate)
+    local fractional = fps ~= nil and fps.den ~= 1
+    local out = {}
+    for _, cfg in ipairs(CONFIGS) do
+        if cfg.audio then
+            cfg.fps, cfg.drop, cfg.start_tc = rate, drop, drop and "01:00:00;00" or "01:00:00:00"
+        end
+        local wanted = H.parse_fps(cfg.fps)
+        if wanted and (cfg.audio or (fractional and H.same_fps(wanted, fps) and cfg.drop == drop)
+            or (not fractional and wanted.den == 1)) then
+            out[#out + 1] = cfg
+        end
+    end
+    return out, fractional
 end
 
 local function configure_timeline(tl, cfg)
     local rate_value = cfg.fps .. (cfg.drop and " DF" or "")
-    local log = {}
-    step("Timeline:SetSetting timelineFrameRate " .. rate_value .. " for " .. cfg.id)
-    log.timelineFrameRate = outcome(tl, "SetSetting", "timelineFrameRate", rate_value)
-    log.readback_1 = get(tl, "GetSetting", "timelineFrameRate")
-    if not rate_matches(log.readback_1, cfg) then
+    local log = { readback_0 = get(tl, "GetSetting", "timelineFrameRate") }
+    if not has_rate(tl, cfg) then
+        step("Timeline:SetSetting timelineFrameRate " .. rate_value .. " for " .. cfg.id)
+        log.timelineFrameRate = outcome(tl, "SetSetting", "timelineFrameRate", rate_value)
+        log.readback_1 = get(tl, "GetSetting", "timelineFrameRate")
+    end
+    if not has_rate(tl, cfg) then
         -- Undocumented key seen in Timeline:GetSetting() snapshots; flagged in the report.
         log.useCustomSettings_undocumented = outcome(tl, "SetSetting", "useCustomSettings", "1")
         log.timelineFrameRate_retry = outcome(tl, "SetSetting", "timelineFrameRate", rate_value)
@@ -1604,7 +1658,17 @@ local function section_setup()
     end
     local timelines = {}
     local coverage = {}
-    for _, cfg in ipairs(CONFIGS) do
+    set_rate_from_name()
+    local configs, fractional = configs_for_project()
+    if not fractional and (tonumber(get(S.project, "GetTimelineCount")) or 0) == 0 then
+        action("Para medir las velocidades fraccionarias, crea un proyecto vacío para cada una, llamado \""
+            .. PROJECT_PREFIX .. " 23.976\", \"" .. PROJECT_PREFIX .. " 29.97 DF\", \"" .. PROJECT_PREFIX
+            .. " 29.97 NDF\" o \"" .. PROJECT_PREFIX .. " 59.94 DF\", y ejecuta la sonda en él.",
+            "To measure the fractional rates, create an empty project for each one, named \"" .. PROJECT_PREFIX
+            .. " 23.976\", \"" .. PROJECT_PREFIX .. " 29.97 DF\", \"" .. PROJECT_PREFIX .. " 29.97 NDF\" or \""
+            .. PROJECT_PREFIX .. " 59.94 DF\", and run the probe in it.")
+    end
+    for _, cfg in ipairs(configs) do
         guard_throwaway()
         local name = timeline_name(cfg)
         local tl = find_timeline(name)
@@ -1644,7 +1708,7 @@ local function section_setup()
             if not matches then
                 local setup = cfg.fps .. (cfg.drop and " DF" or " NDF")
                 action(string.format("El timeline \"%s\" no quedó como se pedía (%s, inicio %s). Bórralo, créalo a mano con "
-                    .. "Archivo > Nuevo timeline, desmarca \"Usar ajustes del proyecto\", fija esos valores y repite la sonda.",
+                    .. "Archivo > Nueva línea de tiempo, sin los ajustes del proyecto, con esos valores, y repite la sonda.",
                     name, setup, cfg.start_tc),
                     string.format("Timeline \"%s\" did not end up as asked (%s, start %s). Delete it, create it by hand with "
                     .. "File > New Timeline, clear \"Use Project Settings\", set those values and run the probe again.",
@@ -1701,8 +1765,10 @@ local function job_by_id(job_id)
 end
 
 -- The API has no GetRenderSettings, so read them back through a job that is
--- deleted right away. Runs on whatever page is open.
+-- deleted right away. Not before the project has a location: Resolve answers that
+-- with a message, and the script waits until somebody closes it.
 local function probe_render_settings()
+    if not S.has_location then return { unavailable = "no location yet" } end
     local job_id = get(S.project, "AddRenderJob")
     if type(job_id) ~= "string" or job_id == "" then
         return { unavailable = H.describe(job_id) }
@@ -1738,12 +1804,13 @@ local function render_state(tl)
     end
     state.jobs = jobs
     state.settings_via_job = probe_render_settings()
+    -- Asking for the presets or adding a job opens the Deliver page.
+    if get(resolve, "GetCurrentPage") ~= state.page then get(resolve, "OpenPage", state.page) end
     return state
 end
 
--- Without a location Resolve refuses the render job the settings are read from,
--- and the API cannot clear the location an export has to set. So on a project
--- that never used the Deliver page the settings are not compared.
+-- The settings of a project that may have no location are not read, so they are not
+-- compared either.
 local function compare_states(before, after)
     local diffs = {}
     local unreadable = type(before.settings_via_job) == "table" and before.settings_via_job.unavailable ~= nil
@@ -1808,14 +1875,18 @@ local function deliver_settings_from_job(job, tl)
     return settings
 end
 
+-- H.264 first: Resolve lists codecs it then refuses to add a job with.
 local function pick_user_format()
     local formats = list_of(get(S.project, "GetRenderFormats"))
     for _, wanted in ipairs({ "mov", "mp4", "mxf", "avi" }) do
         for _, ext in pairs(formats) do
             if ext == wanted then
+                local any
                 for _, codec in pairs(list_of(get(S.project, "GetRenderCodecs", ext))) do
-                    return ext, codec
+                    if codec == "H264" then return ext, codec end
+                    any = any or codec
                 end
+                if any then return ext, any end
             end
         end
     end
@@ -1881,8 +1952,10 @@ local function with_render_backup(tl, label, fn)
     if deliver and next(deliver) ~= nil then
         restore.deliver_settings = outcome(S.project, "SetRenderSettings", deliver)
     end
-    -- The render range above also sets the timeline's marks, so the user's
-    -- own marks go back after it.
+    -- The render range above also sets the timeline's marks, so the user's own marks go
+    -- back after it. All of those calls open the Deliver page, where tracks can't be
+    -- changed and SetMarkInOut loses the Out point, so this happens on Edit.
+    get(resolve, "OpenPage", "edit")
     restore_marks(tl, saved.marks)
     for i, enabled in ipairs(saved.tracks) do
         get(tl, "SetTrackEnable", "audio", i, enabled)
@@ -1916,14 +1989,17 @@ local function run_audio_render(entry, pass)
     local job_id
     local ok, err, restore = with_render_backup(tl, pass.id, function()
         info.marks_before_deliver = get(tl, "GetMarkInOut")
+        -- On the Deliver page SetTrackEnable says it worked and does nothing.
+        get(resolve, "OpenPage", "edit")
+        if track_count(tl, "audio") >= 2 then
+            info.a2_disabled = outcome(tl, "SetTrackEnable", "audio", 2, false)
+            info.a2_is_off = get(tl, "GetIsTrackEnabled", "audio", 2) == false
+        end
         step("Resolve:OpenPage deliver")
         info.open_deliver = outcome(resolve, "OpenPage", "deliver")
         info.marks_after_deliver = get(tl, "GetMarkInOut")
         info.wav = select_wav_format()
         info.mode_set = outcome(S.project, "SetCurrentRenderMode", 1)
-        if track_count(tl, "audio") >= 2 then
-            info.a2_disabled = outcome(tl, "SetTrackEnable", "audio", 2, false)
-        end
         local settings = {
             SelectAllFrames = false, MarkIn = mark_in, MarkOut = mark_out,
             TargetDir = pass.dir, CustomName = name,
@@ -1977,31 +2053,6 @@ local function page_switch_probe(tl)
         "before %s, on deliver %s, back on %s %s", H.describe(marks0), H.describe(marks1), tostring(page), H.describe(marks2)))
 end
 
--- Do SetRenderSettings + AddRenderJob work without the Deliver page?
-local function edit_page_probe(tl)
-    local probe_name = "probe_edit_page_" .. RUN_ID
-    local job_info
-    local ok, err = with_render_backup(tl, "edit-probe", function()
-        get(resolve, "OpenPage", "edit")
-        local set = outcome(S.project, "SetRenderSettings", { CustomName = probe_name,
-            TargetDir = join(WORK_DIR, "out", "render") })
-        local id = get(S.project, "AddRenderJob")
-        if type(id) == "string" and id ~= "" then
-            job_info = job_by_id(id) or {}
-            get(S.project, "DeleteRenderJob", id)
-        end
-        job_info = job_info or {}
-        job_info.SetRenderSettings_returned = set
-        job_info.AddRenderJob_returned = id
-    end)
-    local applied = type(job_info) == "table" and type(job_info.OutputFilename) == "string"
-        and job_info.OutputFilename:find(probe_name, 1, true) ~= nil
-    result("render.settings_on_edit_page", applied and "INFO" or "WARN", (applied
-        and "SetRenderSettings and AddRenderJob worked on the Edit page"
-        or "the job did not pick up the settings on the Edit page") .. (ok and "" or (" error " .. tostring(err)))
-        .. " " .. H.describe(job_info))
-end
-
 local function section_render(env)
     heading("6. Audio export")
     guard_throwaway()
@@ -2021,6 +2072,7 @@ local function section_render(env)
     local a1_info = a1 and item_info(a1) or {}
     local renders = {}
     local function set_user_marks()
+        get(resolve, "OpenPage", "edit")
         step("Timeline:SetMarkInOut(100, 300)")
         kv("SetMarkInOut(100, 300) returned", outcome(tl, "SetMarkInOut", 100, 300))
         kv("GetMarkInOut after it", get(tl, "GetMarkInOut"))
@@ -2035,10 +2087,10 @@ local function section_render(env)
         info.fixture_sample_rate = 48000
         renders[#renders + 1] = info
         dump(id .. " details", info)
-        local passed = info.outcome == "complete" and info.output_exists == true
+        local passed = info.outcome == "complete" and info.output_exists == true and info.a2_is_off ~= false
         result("render." .. id .. "." .. kind, passed and "PASS" or "FAIL", string.format(
-            "outcome=%s file_exists=%s marks before/after deliver %s / %s%s", tostring(info.outcome),
-            tostring(info.output_exists), H.describe(info.marks_before_deliver), H.describe(info.marks_after_deliver),
+            "outcome=%s file_exists=%s second track off=%s marks before/after deliver %s / %s%s", tostring(info.outcome),
+            tostring(info.output_exists), tostring(info.a2_is_off), H.describe(info.marks_before_deliver), H.describe(info.marks_after_deliver),
             info.error and (" error=" .. info.error) or ""))
         local diffs = compare_states(before, render_state(tl))
         info.state_differences = diffs
@@ -2065,12 +2117,10 @@ local function section_render(env)
         SelectAllFrames = true, ExportVideo = true, ExportAudio = true,
     }))
     set_user_marks()
+    S.has_location = true
     local before = render_state(tl)
     dump("state before", before)
     page_switch_probe(tl)
-    edit_page_probe(tl)
-    local diffs = compare_states(before, render_state(tl))
-    result("render.edit_probe.state_restored", #diffs == 0 and "PASS" or "FAIL", table.concat(diffs, " ; "))
     export_and_compare("R1", "full", "render", before)
     export_and_compare("R2", "inout", RENDER_SPECIAL_DIR, before)
     record("renders", renders)
@@ -2170,7 +2220,7 @@ local function place_pass(entry, template, tpl_fps, pass_id)
         local end_frame = cue.dur
         if pass_id == "P2" and tpl_fps then
             -- AutoSubs' rule: endFrame counts template frames, not timeline frames.
-            end_frame = math.max(1, H.round_half_up(cue.dur * fps.den / fps.num * tpl_fps.num / tpl_fps.den))
+            end_frame = H.end_frame_for(cue.dur, fps, tpl_fps)
         end
         cue.end_frame = end_frame
         clips[i] = { mediaPoolItem = template, mediaType = 1, startFrame = 0, endFrame = end_frame,
@@ -2231,8 +2281,9 @@ local function place_pass(entry, template, tpl_fps, pass_id)
         granularity = string.format("; template runs at %s fps, so one endFrame step is %.3f timeline frames",
             H.fps_text(tpl_fps), (fps.num * tpl_fps.den) / (fps.den * tpl_fps.num))
     end
+    -- P1 is only there to notice a version that counts endFrame in timeline frames.
     result(string.format("textplus.%s.%s", entry.cfg.id, pass_id),
-        (exact_start == inside and exact_dur == inside) and "PASS" or "WARN", string.format(
+        (exact_start == inside and exact_dur == inside) and "PASS" or pass_id == "P1" and "INFO" or "WARN", string.format(
             "%d/%d at the right frame, %d/%d with the intended duration; returned %d handles (%d live), track has %d; "
             .. "text set on %d; beyond the end: %s; duration rules %s; %d s%s",
             exact_start, inside, exact_dur, inside, #returned, live, #placed, texts_ok, beyond, H.describe(rule_hits), seconds,
@@ -2348,6 +2399,8 @@ local function export_still(entry, item, name)
         return nil
     end
     local frame = math.floor((info.start + info["end"]) / 2)
+    -- On Edit the still is of the media pool clip in the viewer, if there is one.
+    get(resolve, "OpenPage", "color")
     get(entry.tl, "SetCurrentTimecode", H.frame_to_timecode(frame, entry.fps.nominal, entry.drop))
     wait_s(0.5)
     local path = join(WORK_DIR, "out", "stills", name .. ".png")
@@ -2655,10 +2708,10 @@ local function section_srt(env)
                 end
                 if clip then
                     action(string.format("Abre el timeline \"%s\" en la página Edición. En la bandeja \"%s\" del Media Pool haz clic "
-                        .. "derecho en \"%s\" > \"Insert Selected Subtitles to Timeline Using Timecode\" (puede salir traducido o "
-                        .. "como submenú).", timeline_name(cfg), FIXTURE_BIN, srt_name),
+                        .. "derecho en \"%s\" > \"Insertar subtítulos seleccionados en…\" > \"Línea de tiempo con código de tiempo\".",
+                        timeline_name(cfg), FIXTURE_BIN, srt_name),
                         string.format("Open the timeline \"%s\" on the Edit page. In the Media Pool bin \"%s\" right-click \"%s\" > "
-                        .. "\"Insert Selected Subtitles to Timeline Using Timecode\".", timeline_name(cfg), FIXTURE_BIN, srt_name))
+                        .. "\"Insert Selected Subtitles to…\" > \"Timeline Using Timecode\".", timeline_name(cfg), FIXTURE_BIN, srt_name))
                 end
             end
             flush()
@@ -2757,7 +2810,7 @@ local function main()
                 heading("Timeline tests skipped")
                 emit("  This project's name does not start with " .. PROJECT_PREFIX .. ", so nothing in it was changed.")
                 action("Para medir audio, Text+ y SRT: crea un proyecto nuevo y vacío llamado \"" .. PROJECT_PREFIX .. "\", "
-                    .. "ábrelo y ejecuta otra vez Workspace > Scripts > AutoSubs Timeline Probe.",
+                    .. "ábrelo y ejecuta otra vez Área de trabajo > Secuencias de comandos > AutoSubs Timeline Probe.",
                     "To measure audio, Text+ and SRT: create a new, empty project named \"" .. PROJECT_PREFIX .. "\", "
                     .. "open it and run Workspace > Scripts > AutoSubs Timeline Probe again.")
             elseif not usable_dir(join(WORK_DIR or "", "fixtures")) then

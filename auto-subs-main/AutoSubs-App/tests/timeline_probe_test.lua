@@ -4,8 +4,9 @@
 --
 -- The fake models what was measured in Resolve 21.0.4: WAV codecs are refused,
 -- a render preset does not hold the location, the name or the range, no render
--- job can be added without a location, and the render range and the timeline's
--- In/Out marks are one and the same.
+-- job can be added without a location, the render range and the timeline's In/Out
+-- marks are one and the same, render calls open the Deliver page, where tracks
+-- can't be changed, and a timeline only takes a fractional rate from its project.
 
 local HERE = arg and arg[0] and arg[0]:match("(.*/)") or "./"
 local PROBE = HERE .. "../../Resolve-Integration/diagnostics/timeline_probe.lua"
@@ -63,6 +64,17 @@ for _, case in ipairs({ { 30, true }, { 60, true }, { 24, false }, { 25, false }
     end
     check("timecode round trip at " .. case[1] .. (case[2] and " DF" or ""), bad == nil, bad)
 end
+local sixty, slow = { num = 60, den = 1 }, { num = 24, den = 1 }
+for _, fps in ipairs({ "23.976", "24", "25", "29.97", "30", "50", "59.94", "60" }) do
+    local tl, wrong = H.parse_fps(fps), nil
+    for want = 1, 2000 do
+        local got = H.duration_rules(H.end_frame_for(want, tl, sixty), tl, sixty).scaled_floor
+        if got ~= want then wrong = want .. " gives " .. got break end
+    end
+    check("a 60 fps template reaches every duration at " .. fps, wrong == nil, wrong)
+end
+check("a slower template stays below the duration it can't reach",
+    H.duration_rules(H.end_frame_for(48, sixty, slow), sixty, slow).scaled_floor == 47)
 check("json escapes quotes, line breaks and keeps UTF-8", H.json({ a = 'x"\n\195\177' }) == '{"a":"x\\"\\u000a\195\177"}')
 check("json writes lists and nulls", H.json({ 1, 2.5, false }) == "[1,2.5,false]" and H.json(0 / 0) == "null")
 
@@ -106,8 +118,9 @@ local function new_id()
 end
 
 -- endFrame counts template frames when `append_rule` is "template".
-local function new_world(project_name, append_rule)
-    local world = { page = "edit", jobs = {}, presets = { "H.264 Master", "Audio Only" }, timelines = {},
+local function new_world(project_name, append_rule, template_fps)
+    template_fps = template_fps or "60"
+    local world = { rate = "24", drop = false, page = "edit", jobs = {}, presets = { "H.264 Master", "Audio Only" }, timelines = {},
         deliver = { format = "mov", codec = "H264", mode = 1, TargetDir = "", CustomName = nil,
             ExportVideo = true, ExportAudio = true } }
 
@@ -178,8 +191,7 @@ local function new_world(project_name, append_rule)
     local function timeline_of(name)
         local tl
         local function start_frame()
-            local fps = H.parse_fps(tl.rate)
-            return H.timecode_to_frame(tl.start_tc, fps.nominal, tl.rate:find("DF", 1, true) ~= nil)
+            return H.timecode_to_frame(tl.start_tc, H.parse_fps(tl.rate).nominal, tl.drop)
         end
         local function end_frame()
             local last = start_frame()
@@ -203,15 +215,24 @@ local function new_world(project_name, append_rule)
             GetSetting = function(_, key)
                 if key == nil then return { timelineFrameRate = tl.rate } end
                 if key == "timelineFrameRate" then return tl.rate end
+                if key == "timelineDropFrameTimecode" then return tl.drop and "1" or "0" end
                 return ""
             end,
-            SetSetting = function(_, key, value) if key == "timelineFrameRate" then tl.rate = value end return true end,
+            SetSetting = function(_, key, value)
+                if key ~= "timelineFrameRate" then return true end
+                if H.parse_fps(value).den ~= 1 then return false end
+                tl.rate, tl.drop = value, false
+                return true
+            end,
             GetTrackCount = function(_, kind) return #tl.tracks[kind] end,
             GetTrackName = function(_, kind, i) return track_at(kind, i).name end,
             SetTrackName = function(_, kind, i, value) track_at(kind, i).name = value return true end,
             GetTrackSubType = function() return "stereo" end,
             GetIsTrackEnabled = function(_, kind, i) return track_at(kind, i).enabled end,
-            SetTrackEnable = function(_, kind, i, on) track_at(kind, i).enabled = on return true end,
+            SetTrackEnable = function(_, kind, i, on)
+                if world.page ~= "deliver" then track_at(kind, i).enabled = on end
+                return true
+            end,
             GetIsTrackLocked = function(_, kind, i) return track_at(kind, i).locked end,
             SetTrackLock = function(_, kind, i, on) track_at(kind, i).locked = on return true end,
             AddTrack = function(_, kind)
@@ -241,9 +262,13 @@ local function new_world(project_name, append_rule)
                 local m = tl.marks
                 return { video = { ["in"] = m[1], out = m[2] }, audio = { ["in"] = m[1], out = m[2] } }
             end,
-            SetMarkInOut = function(_, a, b) tl.marks = { a, b } return true end,
+            SetMarkInOut = function(_, a, b)
+                tl.marks = { a, world.page ~= "deliver" and b or nil }
+                return true
+            end,
             ClearMarkInOut = function() tl.marks = {} return true end,
-        }, { id = new_id(), rate = "24", start_tc = "01:00:00:00", playhead = "01:00:00:00", marks = {},
+        }, { id = new_id(), rate = world.rate, drop = world.drop, start_tc = world.drop and "01:00:00;00" or "01:00:00:00",
+            playhead = "01:00:00:00", marks = {},
             tracks = { video = { { name = "Video 1", enabled = true, locked = false, items = {} } },
                 audio = { { name = "Audio 1", enabled = true, locked = false, items = {} } }, subtitle = {} } })
         tl.start_of, tl.end_of = start_frame, end_frame
@@ -266,7 +291,7 @@ local function new_world(project_name, append_rule)
                 first, frames = info.recordFrame, info.endFrame - info.startFrame
                 if clip.comp and append_rule == "template" then
                     local tpl = H.parse_fps(clip.props.FPS)
-                    frames = math.max(1, H.round_half_up(frames * fps.num * tpl.den / (fps.den * tpl.num)))
+                    frames = math.max(1, math.floor(frames * fps.num * tpl.den / (fps.den * tpl.num)))
                 end
             else
                 kind, index, first = "audio", 1, tl.end_of()
@@ -310,8 +335,8 @@ local function new_world(project_name, append_rule)
             if not path:match("caption%-bin%.drb$") then return false end
             local bin = folder_of("AutoSubs")
             bin.clips = {
-                clip_of("Basic Template", { FPS = "24", Type = "T\195\173tulo \226\128\147 Fusion", Frames = "120" }, { comp = true }),
-                clip_of("AutoSubs Caption 2026-09-16", { FPS = "24", Type = "T\195\173tulo \226\128\147 Fusion", Frames = "120" },
+                clip_of("Basic Template", { FPS = template_fps, Type = "T\195\173tulo \226\128\147 Fusion", Frames = "120" }, { comp = true }),
+                clip_of("AutoSubs Caption 2026-09-16", { FPS = template_fps, Type = "T\195\173tulo \226\128\147 Fusion", Frames = "120" },
                     { comp = true, macro = true }),
             }
             root.folders[#root.folders + 1] = bin
@@ -343,7 +368,17 @@ local function new_world(project_name, append_rule)
         SetCurrentTimeline = function(_, tl) current_timeline = tl return true end,
         GetTimelineCount = function() return #world.timelines end,
         GetTimelineByIndex = function(_, i) return world.timelines[i] end,
-        GetSetting = function() return { timelineFrameRate = "24" } end,
+        GetSetting = function(_, key)
+            if key == "timelineFrameRate" then return world.rate end
+            if key == "timelineDropFrameTimecode" then return world.drop and "1" or "0" end
+            return { timelineFrameRate = world.rate }
+        end,
+        SetSetting = function(_, key, value)
+            if #world.timelines > 0 then return false end
+            if key == "timelineFrameRate" then world.rate = value end
+            if key == "timelineDropFrameTimecode" then world.drop = value == "1" end
+            return true
+        end,
         GetRenderFormats = function() return { QuickTime = "mov", Wave = "wav" } end,
         GetRenderCodecs = function(_, format) return format == "mov" and { ["H.264"] = "H264" } or {} end,
         GetCurrentRenderFormatAndCodec = function() return { format = world.deliver.format, codec = world.deliver.codec } end,
@@ -355,16 +390,19 @@ local function new_world(project_name, append_rule)
         GetCurrentRenderMode = function() return world.deliver.mode end,
         SetCurrentRenderMode = function(_, mode) world.deliver.mode = mode return true end,
         GetRenderPresetList = function()
+            world.page = "deliver"
             local out = {}
             for i, preset in ipairs(world.presets) do out[i] = type(preset) == "table" and preset.name or preset end
             return out
         end,
         SaveAsNewRenderPreset = function(_, name)
+            world.page = "deliver"
             table.insert(world.presets, { name = name, saved = copy(world.deliver) })
             return true
         end,
         LoadRenderPreset = function(_, name)
             local d = world.deliver
+            world.page = "deliver"
             for _, preset in ipairs(world.presets) do
                 if preset == name then
                     d.format, d.codec, d.wav, d.ExportVideo, d.ExportAudio = "unknown", "", true, false, true
@@ -384,6 +422,7 @@ local function new_world(project_name, append_rule)
         end,
         SetRenderSettings = function(_, settings)
             if settings.TargetDir == "" then return false end
+            world.page = "deliver"
             for _, key in ipairs({ "TargetDir", "CustomName", "ExportVideo", "ExportAudio" }) do
                 if settings[key] ~= nil then world.deliver[key] = settings[key] end
             end
@@ -395,7 +434,11 @@ local function new_world(project_name, append_rule)
             return true
         end,
         AddRenderJob = function()
-            if world.deliver.TargetDir == "" then return "" end
+            world.page = "deliver"
+            if world.deliver.TargetDir == "" then
+                violations[#violations + 1] = "a render job without a location, which opens a dialog"
+                return ""
+            end
             local id = new_id()
             world.jobs[#world.jobs + 1] = job_info(id)
             return id
@@ -413,7 +456,12 @@ local function new_world(project_name, append_rule)
         end,
         StartRendering = function(_, id)
             for _, job in ipairs(world.jobs) do
-                if job.JobId == id then write_all(job.TargetDir .. "/" .. job.OutputFilename, "RIFF") return true end
+                if job.JobId == id then
+                    write_all(job.TargetDir .. "/" .. job.OutputFilename, "RIFF")
+                    local off = current_timeline.tracks.audio[2] and not current_timeline.tracks.audio[2].enabled
+                    if job.TargetDir:find("out/render", 1, true) then world.rendered_without_second = off end
+                    return true
+                end
             end
             return false
         end,
@@ -448,7 +496,7 @@ local function new_world(project_name, append_rule)
             if candidate:GetName() == timeline_name then tl = candidate end
         end
         while #tl.tracks.subtitle < track_index do tl:AddTrack("subtitle") end
-        local fps, drop = H.parse_fps(tl.rate), tl.rate:find("DF", 1, true) ~= nil
+        local fps, drop = H.parse_fps(tl.rate), tl.drop
         local function ms(h, m, s, f) return ((h * 60 + m) * 60 + s) * 1000 + f end
         for a, b, c, d, e, f, g, h, text in read_all(srt_path):gmatch(
             "(%d+):(%d+):(%d+),(%d+) %-%-> (%d+):(%d+):(%d+),(%d+)\n([^\n]+)") do
@@ -536,58 +584,96 @@ do
     check("user project: says why it stopped", output:find("Timeline tests skipped", 1, true) ~= nil)
 end
 
--- 2. The throwaway project, for both possible meanings of endFrame.
-for _, append_rule in ipairs({ "template", "timeline" }) do
-    local label = "probe project (" .. append_rule .. " frames)"
+-- 2. A throwaway project with a whole rate, for both possible meanings of endFrame.
+local function timeline_named(world, prefix)
+    for _, tl in ipairs(world.timelines) do
+        if tl:GetName():sub(1, #prefix) == prefix then return tl end
+    end
+end
+
+local function first_run(label, world)
     os.execute('rm -f "' .. WORK .. '"/out/done_* "' .. WORK .. '"/out/results_*')
-    local world = new_world("AUTOSUBS PROBE", append_rule)
     local ok, err, output = run_probe(world)
     no_script_errors(label .. ", run 1", ok, err, output)
     for line in output:gmatch("[^\n]+") do
         if line:find("^  %[FAIL%]") then check(label .. ", run 1 has no FAIL", false, line) end
+        if line:find("^  %[WARN%][^\n]*%.config") then check(label .. ", run 1 has every rate", false, line) end
     end
     check(label .. ": the template is imported once", select(2, output:gsub("%[PASS%] template.import_drb", "")) == 1)
     check(label .. ": render state comes back", select(2, output:gsub("%[PASS%] render%.R%d%.state_restored", "")) == 3)
-    local audio_timeline = world.timelines[10]
-    check(label .. ": the user's In/Out marks are back", audio_timeline.marks[1] == 100 and audio_timeline.marks[2] == 300)
+    local audio = timeline_named(world, "Probe TA")
+    check(label .. ": the user's In/Out marks are back", audio.marks[1] == 100 and audio.marks[2] == 300)
+    check(label .. ": the second track was off in the export and is back", world.rendered_without_second == true
+        and audio.tracks.audio[2].enabled == true)
     check(label .. ": no render job or preset is left", #world.jobs == 0 and #world.presets == 2)
     check(label .. ": the user's location and name are back", world.deliver.TargetDir == WORK .. "/out/user_render"
         and world.deliver.CustomName == "user_custom_name")
-    if append_rule == "timeline" then
-        for _, id in ipairs({ "T1", "T2", "T4", "T8", "T9" }) do
-            check(label .. ": " .. id .. " finds the right endFrame rule",
-                output:find("[PASS] textplus." .. id .. ".P1 ::", 1, true) ~= nil)
-        end
-    else
-        for _, id in ipairs({ "T1", "T4", "T5" }) do
-            check(label .. ": " .. id .. " finds the right endFrame rule",
-                output:find("[PASS] textplus." .. id .. ".P2 ::", 1, true) ~= nil)
-        end
+    return output
+end
+
+local function steps(output)
+    return select(2, output:gsub("\n%s+EN: ", ""))
+end
+
+for _, case in ipairs({ { "template", "60" }, { "template", "24" }, { "timeline", "60" } }) do
+    local append_rule, template_fps = case[1], case[2]
+    local label = "probe project (" .. append_rule .. " frames, " .. template_fps .. " fps template)"
+    local world = new_world("AUTOSUBS PROBE", append_rule, template_fps)
+    local output = first_run(label, world)
+    check(label .. ": builds only the whole rates", #world.timelines == 7 and output:find("T1.config", 1, true) == nil)
+    local pass = append_rule == "template" and "P2" or "P1"
+    for _, id in ipairs(template_fps == "60" and { "T4", "T5", "T6", "T7", "T9", "TT" } or { "T5" }) do
+        check(label .. ": " .. id .. " finds the right endFrame rule",
+            output:find("[PASS] textplus." .. id .. "." .. pass .. " ::", 1, true) ~= nil)
+    end
+    if template_fps == "24" then
         -- A 24 fps template cannot express every duration on a faster timeline.
-        for id, frames in pairs({ T2 = "1.249", T8 = "2.498", T9 = "2.500" }) do
+        for id, frames in pairs({ T7 = "2.083", T9 = "2.500" }) do
             check(label .. ": " .. id .. " reports how coarse endFrame is", output:find("textplus%." .. id
                 .. "%.P2 ::[^\n]*one endFrame step is " .. frames:gsub("%.", "%%.") .. " timeline frames") ~= nil)
         end
     end
-    check(label .. ": T4 locks its first subtitle track", world.timelines[4].tracks.subtitle[1].locked == true)
-    check(label .. ": lists three manual steps", select(2, output:gsub("Insert Selected Subtitles", "")) == 6)
+    check(label .. ": T4 locks its first subtitle track", timeline_named(world, "Probe T4").tracks.subtitle[1].locked == true)
+    check(label .. ": asks for one insertion and the other rates", steps(output) == 2
+        and output:find("Insertar subtítulos seleccionados en…", 1, true) and output:find("AUTOSUBS PROBE 23.976", 1, true) ~= nil)
 
-    world.insert_srt("Probe T1 23.976 NDF 01h", WORK .. "/out/srt/probe_T1.srt", "real_round", 1)
-    world.insert_srt("Probe T2 29.97 DF 01h", WORK .. "/out/srt/probe_T2.srt", "label_round", 1)
     world.insert_srt("Probe T4 25 00h", WORK .. "/out/srt/probe_T4.srt", "label_floor", 2)
     local timelines = #world.timelines
+    local ok, err
     ok, err, output = run_probe(world)
     no_script_errors(label .. ", run 2", ok, err, output)
     check(label .. ": run 2 creates no timeline", #world.timelines == timelines)
     check(label .. ": run 2 skips what is measured", output:find("render: measured in an earlier run", 1, true) ~= nil
         and output:find("textplus: measured in an earlier run", 1, true) ~= nil)
-    check(label .. ": T1 real time is recognised", output:find("srt%.T1%.calibration :: 7/7[^\n]*best start rule%(s%) [%w_=]*real_round") ~= nil,
-        output:match("[^\n]*srt.T1.calibration[^\n]*"))
-    check(label .. ": T2 timecode labels are recognised", output:find("srt%.T2%.calibration :: 7/7[^\n]*best start rule%(s%) [%w_=]*label_round") ~= nil,
-        output:match("[^\n]*srt.T2.calibration[^\n]*"))
     check(label .. ": T4 truncation is recognised", output:find("srt%.T4%.calibration :: 7/7[^\n]*best start rule%(s%) [%w_=]*label_floor") ~= nil,
         output:match("[^\n]*srt.T4.calibration[^\n]*"))
     check(label .. ": run 2 asks for nothing else", output:find("Manual steps", 1, true) == nil)
+end
+
+-- 3. One project per fractional rate, which takes the rate from its name.
+for name, case in pairs({
+    ["AUTOSUBS PROBE 23.976"] = { "T1", "23.976 NDF 01h", "real_round", 1 },
+    ["AUTOSUBS PROBE 29.97 DF"] = { "T2", "29.97 DF 01h", "label_round", 1 },
+    ["AUTOSUBS PROBE 29.97 NDF"] = { "T3" },
+    ["AUTOSUBS PROBE 59.94 DF"] = { "T8" },
+    ["AUTOSUBS PROBE 59.94"] = { "T10" },
+}) do
+    local id, title, rule, track = case[1], case[2], case[3], case[4]
+    local world = new_world(name, "template")
+    local output = first_run(name, world)
+    check(name .. ": has its rate", output:find("[PASS] " .. id .. ".config", 1, true) and #world.timelines == 2)
+    check(name .. ": exports audio at that rate", output:find("[PASS] TA.config", 1, true) ~= nil)
+    check(name .. ": places captions", output:find("[PASS] textplus." .. id .. ".P2 ::", 1, true) ~= nil)
+    check(name .. ": asks for its insertion", steps(output) == (rule and 1 or 0))
+    if rule then
+        world.insert_srt("Probe " .. id .. " " .. title, WORK .. "/out/srt/probe_" .. id .. ".srt", rule, track)
+        local ok, err
+        ok, err, output = run_probe(world)
+        no_script_errors(name .. ", run 2", ok, err, output)
+        check(name .. ": recognises how times are read", output:find("srt%." .. id
+            .. "%.calibration :: 7/7[^\n]*best start rule%(s%) [%w_=]*" .. rule) ~= nil,
+            output:match("[^\n]*srt." .. id .. ".calibration[^\n]*"))
+    end
 end
 
 os.execute('rm -rf "' .. WORK .. '"')
