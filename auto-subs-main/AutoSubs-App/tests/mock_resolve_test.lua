@@ -985,6 +985,15 @@ local function scenarios(sandbox)
         end)
     end
 
+    for name, clip in pairs({ ["a video"] = { picture = true }, ["a subtitle file"] = {} }) do
+        scene("preview with " .. name .. " of the media pool in the viewer", { timeline = { video = { {} } } }, function(app, world)
+            world.viewer = clip
+            local result = app:ask("GeneratePreview", { templateName = "Basic Template", exportDir = app.out, presetSettings = {} })
+            same(result.path and mock.read_file(result.path), "png", "shows the caption, not that clip")
+            same(world.page, "edit", "and goes back to the page")
+        end)
+    end
+
     scene("preset editing", { timeline = { video = { {} }, timecode = "00:00:03:00" } }, function(app, world, tl)
         local before = mock.snapshot(tl)
         same(app:ask("OpenPresetEdit", { initialSettings = { Font = "Arial" } }).ok, true, "opens")

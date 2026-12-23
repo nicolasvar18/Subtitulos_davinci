@@ -432,7 +432,12 @@ local function new_pool(world)
         end
         return clips
     end
-    function pool:SetSelectedClip(clip) self.selected = clip return true end
+    -- Measured: on the edit page this also puts the clip in the viewer.
+    function pool:SetSelectedClip(clip)
+        self.selected = clip
+        if world.page == "edit" then world.viewer = clip end
+        return true
+    end
 
     function pool:AppendToTimeline(clips)
         self.appends = self.appends + 1
@@ -649,6 +654,9 @@ local function new_project(world)
         return { JobStatus = job.status, CompletionPercentage = job.pct, Error = job.err }
     end
     function project:ExportCurrentFrameAsStill(path)
+        -- Measured: exports what the viewer shows, and nothing when that has no picture.
+        if world.viewer and not world.viewer.picture then return false end
+        if world.viewer then M.write_file(path, "a clip of the media pool") return true end
         world.still = { timecode = world.timeline.timecode, page = world.page, tracks = M.snapshot(world.timeline) }
         M.write_file(path, "png")
         return true
@@ -695,6 +703,7 @@ function M.install(opts)
     -- No answer while something renders.
     function resolve_object:GetCurrentPage() if not world.render.running then return world.page end end
     function resolve_object:OpenPage(page)
+        if world.page ~= page then world.viewer = nil end
         world.page = page
         -- Deliver has a playhead of its own.
         if page == "deliver" and world.deliver_playhead then world.timeline.timecode = world.deliver_playhead end

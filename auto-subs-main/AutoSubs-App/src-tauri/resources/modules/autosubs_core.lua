@@ -863,12 +863,20 @@ local function export_still(timeline, timelineItem, exportDir)
             end
         end
 
+        -- What gets exported is what the viewer shows, and on the edit page that is the
+        -- clip last clicked in the media pool, if any. The viewer of the color page only
+        -- shows the timeline.
+        call_api(resolve, "OpenPage", "color")
         if not timeline:SetCurrentTimecode(middle_timecode(timeline, timelineItem)) then
             error("could not move the playhead to the preview clip", 0)
         end
-        -- Give the viewer a moment to draw the frame, then export it.
-        bmd.wait(0.5)
-        local exported = project:ExportCurrentFrameAsStill(outputPath)
+        -- Give the viewer a moment to draw the frame, more if the page is slow to open.
+        local exported
+        for _ = 1, 6 do
+            bmd.wait(0.5)
+            exported = project:ExportCurrentFrameAsStill(outputPath)
+            if exported == true then break end
+        end
         if exported ~= true then
             error("ExportCurrentFrameAsStill returned " .. tostring(exported), 0)
         end
