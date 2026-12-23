@@ -83,6 +83,8 @@ Measured on 21.0.4.5. Each of these calls reports success, or nothing at all:
 | `SetMarkInOut` on the Deliver page | Loses the Out point |
 | `GetRenderPresetList`, `SetRenderSettings`, `LoadRenderPreset`, `AddRenderJob` | Open the Deliver page. A render range also becomes the timeline's In/Out marks |
 | `AddRenderJob` without a render location | Opens a message, and the script waits until somebody closes it |
+| `DeleteRenderPreset`, of any preset | Leaves no preset chosen on the Deliver page. When that page closes, the file name goes back to the timeline's |
+| `ExportRenderPreset` of a preset that comes with Resolve | Returns false |
 | `SetTrackEnable`, `AddTrack`, `DeleteClips` on a timeline that isn't open | Do nothing. Its tracks all read as disabled |
 | `AppendToTimeline` over an occupied slot | Returns a dead item and adds nothing |
 | `AppendToTimeline` on the Cut and Color pages | Opens the Edit page |

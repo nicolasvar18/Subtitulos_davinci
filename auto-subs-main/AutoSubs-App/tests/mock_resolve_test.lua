@@ -992,6 +992,67 @@ local function scenarios(sandbox)
         end)
     end
 
+    -- A preset of the user with a file name in it, chosen on the Deliver page.
+    local function choose_preset(world, more)
+        local render = world.render
+        table.insert(render.presets, 2, "Entrega de Jos\195\169")
+        render.saved["Entrega de Jos\195\169"] = { format = "mp4", codec = "H265", from_resolve = true, folder = "/old",
+            settings = { CustomName = "Cliente & hijos v3", VideoQuality = 100 } }
+        render.format, render.codec, render.chosen = "mp4", "H265", "Entrega de Jos\195\169"
+        render.settings.CustomName, render.settings.VideoQuality = "Cliente & hijos v3", 100
+        for k, v in pairs(more or {}) do render.settings[k] = v end
+    end
+    -- What the user finds on going to Deliver and leaving it again.
+    local function next_file(world)
+        _G.resolve:OpenPage("deliver")
+        _G.resolve:OpenPage("edit")
+        return world.render.settings.CustomName
+    end
+    for _, page in ipairs({ "edit", "deliver" }) do
+        scene("export with a preset of the user chosen, from the " .. page .. " page",
+            { page = page, timeline = export_timeline() }, function(app, world, tl)
+                fill(tl)
+                choose_preset(world)
+                local before = deliver_state(world)
+                local done = app:export({ inputTracks = { "1" }, outputDir = app.out })
+                same(done.completed, true, "works")
+                same(done.restored, true, "and says everything is back")
+                same(deliver_state(world), before, "Deliver and the page are back")
+                same(world.render.chosen, "Entrega de Jos\195\169", "the preset is chosen again")
+                same(next_file(world), "Cliente & hijos v3", "so the file name stays")
+            end)
+    end
+    scene("export with a preset of the user changed by hand", { timeline = export_timeline() }, function(app, world, tl)
+        fill(tl)
+        choose_preset(world, { VideoQuality = 80 })
+        local done = app:export({ inputTracks = { "1" }, outputDir = app.out })
+        same(done.completed, true, "works")
+        same(world.render.settings.VideoQuality, 80, "the change is back")
+        same(done.restored, false, "but not everything is")
+        same(done.notRestored, nil, "it is not the tracks nor the marks")
+        same(done.lostFileName, "Cliente & hijos v3", "it is the file name, which the user has to write again")
+    end)
+    scene("export with a file name written on Deliver", { page = "deliver", timeline = export_timeline() },
+        function(app, world, tl)
+            fill(tl)
+            world.render.settings.CustomName = "%{Timeline Name}_v2"
+            local done = app:export({ inputTracks = { "1" }, outputDir = app.out })
+            same(done.restored, true, "says everything is back")
+            same(world.render.settings.CustomName, "%{Timeline Name}_v2", "and it is, with its variable")
+            same(#world.render.jobs, 0, "nothing stays in the queue")
+            app:ask("ExportAudio", { inputTracks = { "1" }, outputDir = app.out })
+            app:ask("CancelExport")
+            same(world.render.settings.CustomName, "%{Timeline Name}_v2", "also after cancelling")
+        end)
+    scene("export with the name of the timeline", { page = "deliver", timeline = export_timeline() },
+        function(app, world, tl)
+            fill(tl)
+            tl.name = "Cap\195\173tulo 1/2"
+            local done = app:export({ inputTracks = { "1" }, outputDir = app.out })
+            same(done.restored, true, "loses nothing")
+            same(world.render.settings.CustomName, mock.TIMELINE_NAME, "nor takes the \"Untitled\" of the copy for one")
+        end)
+
     scene("export with a different WAV preset", { world = { other_wav_preset = "Mi WAV" }, timeline = export_timeline() },
         function(app, world, tl)
             fill(tl)

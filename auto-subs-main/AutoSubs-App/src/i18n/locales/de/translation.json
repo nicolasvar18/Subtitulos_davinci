@@ -1045,7 +1045,8 @@
     },
     "notRestored": {
       "title": "Prüfe dein Projekt in Resolve",
-      "message": "Nach dem Export wurde nicht alles zurückgesetzt. Sieh dir die Audiospuren, die In- und Out-Punkte und die Render-Einstellungen an."
+      "message": "Nach dem Export wurde nicht alles zurückgesetzt. Sieh dir die Audiospuren, die In- und Out-Punkte und die Render-Einstellungen an.",
+      "fileName": "Der Dateiname deines nächsten Renders ist wieder der Name der Timeline. Vorher war er „{{name}}“."
     },
     "timelineChanged": "AutoSubs zeigt jetzt „{{timeline}}“. Prüfe die Audiospuren und starte erneut."
   },

@@ -31,6 +31,9 @@ function M.write_file(path, text)
     file:close()
 end
 
+-- How Resolve writes that a delivery is called like its timeline.
+M.TIMELINE_NAME = "%{Timeline Name}"
+
 local ids = 0
 local function new_id(kind)
     ids = ids + 1
@@ -545,12 +548,19 @@ end
 
 local function new_project(world)
     local project = { id = new_id("project"), name = "Test project" }
+    -- `saved` are the presets of the user, and `chosen` the one of them that is chosen.
     local render = {
         format = "mov", codec = "ProRes422HQ", mode = 0,
-        settings = { TargetDir = "/Users/me/películas & <más>" },
+        settings = { TargetDir = "/Users/me/películas & <más>", CustomName = M.TIMELINE_NAME },
         presets = { "H.264 Master", "Audio Only" }, saved = {}, jobs = {}, speed = 25,
     }
     world.render = render
+    -- Presets don't keep the folder.
+    local function without_folder(settings)
+        local copy = {}
+        for k, v in pairs(settings) do if k ~= "TargetDir" then copy[k] = v end end
+        return copy
+    end
     -- Every one of these opens the Deliver page.
     local function on_deliver() world.page = "deliver" end
     local function find(id)
@@ -587,11 +597,9 @@ local function new_project(world)
     function project:SaveAsNewRenderPreset(name)
         on_deliver()
         if world.no_backup_preset then return false end
-        local copy = {}
-        -- Presets don't keep the folder.
-        for k, v in pairs(render.settings) do if k ~= "TargetDir" then copy[k] = v end end
-        render.saved[name] = { format = render.format, codec = render.codec, settings = copy }
+        render.saved[name] = { format = render.format, codec = render.codec, settings = without_folder(render.settings) }
         table.insert(render.presets, name)
+        render.chosen = name
         return true
     end
     function project:LoadRenderPreset(name)
@@ -600,14 +608,17 @@ local function new_project(world)
         for _, preset in ipairs(render.presets) do known = known or preset == name end
         if not known then return false end
         local saved = render.saved[name]
+        render.chosen = saved and name
         if saved then
-            saved.settings.TargetDir = render.settings.TargetDir
-            render.format, render.codec, render.settings = saved.format, saved.codec, saved.settings
+            local folder = render.settings.TargetDir
+            render.format, render.codec, render.settings = saved.format, saved.codec, without_folder(saved.settings)
+            render.settings.TargetDir = folder
         elseif name == "Audio Only" or name == world.other_wav_preset then
-            -- The API has no name for WAV.
+            -- The API has no name for WAV. This one leaves the file name alone.
             render.format, render.codec = "unknown", ""
         else
             render.format, render.codec = "mp4", "H264"
+            render.settings.CustomName = M.TIMELINE_NAME
         end
         return true
     end
@@ -616,8 +627,14 @@ local function new_project(world)
         for n = #render.presets, 1, -1 do
             if render.presets[n] == name then table.remove(render.presets, n) end
         end
-        render.saved[name] = nil
+        -- Whichever it was, none is chosen after it.
+        render.saved[name], render.chosen = nil, nil
         return true
+    end
+    -- Each time Deliver closes, the name goes back to the preset's or the timeline's.
+    function render:leave()
+        local preset = self.saved[self.chosen]
+        self.settings.CustomName = preset and preset.settings.CustomName or M.TIMELINE_NAME
     end
     function project:SetRenderSettings(settings)
         on_deliver()
@@ -645,8 +662,9 @@ local function new_project(world)
         for i, track in ipairs(world.timeline.tracks.audio) do if track.enabled then enabled[#enabled + 1] = i end end
         table.insert(render.jobs, {
             JobId = new_id("job"), TargetDir = s.TargetDir,
-            OutputFilename = s.CustomName .. (render.format == "unknown" and ".wav" or "." .. render.format),
-            MarkIn = s.MarkIn, MarkOut = math.min(s.MarkOut, world.timeline:GetEndFrame() - 1),
+            OutputFilename = s.CustomName:gsub("%%{Timeline Name}", (world.timeline:GetName():gsub("[/%%]", "_")))
+                .. (render.format == "unknown" and ".wav" or "." .. render.format),
+            MarkIn = s.MarkIn, MarkOut = math.min(s.MarkOut or math.huge, world.timeline:GetEndFrame() - 1),
             pct = 0, status = "Listo", tracks = enabled, settings = { AudioBitDepth = s.AudioBitDepth,
                 ExportVideo = s.ExportVideo, AudioSampleRate = s.AudioSampleRate },
         })
@@ -747,18 +765,31 @@ function M.install(opts)
     function resolve_object:GetCurrentPage() if not world.render.running then return world.page end end
     function resolve_object:OpenPage(page)
         if world.page ~= page then world.viewer = nil end
+        if world.page == "deliver" and page ~= "deliver" then world.render:leave() end
         world.page = page
         -- Deliver has a playhead of its own.
         if page == "deliver" and world.deliver_playhead then world.timeline.timecode = world.deliver_playhead end
         return true
     end
     function resolve_object:ExportRenderPreset(name, dir)
-        if world.export_preset_fails or not world.render.saved[name] then return false end
-        local folder = world.render.settings.TargetDir or ""
-        folder = folder:gsub("&", "&amp;"):gsub("<", "&lt;")
-        M.write_file(dir .. "/" .. name .. ".xml", "<?xml version=\"1.0\"?>\n<SyRecordInfo>\n "
-            .. (folder == "" and "<RecordTargetDir/>" or "<RecordTargetDir>" .. folder .. "</RecordTargetDir>")
-            .. "\n</SyRecordInfo>\n")
+        local preset = world.render.saved[name]
+        if world.export_preset_fails or not preset then return false end
+        local function value(key, text)
+            text = tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;")
+            return " " .. (text == "" and "<" .. key .. "/>" or "<" .. key .. ">" .. text .. "</" .. key .. ">")
+        end
+        local file_name = preset.settings.CustomName
+        if file_name == M.TIMELINE_NAME then file_name = "Sin título" end
+        -- How many values, and one more for a preset that began as one of Resolve's own.
+        local values = preset.from_resolve
+            and "0000000100000002" .. "0000001400500072006500730065007400540079007000650000000200000000120000"
+            or "0000000100000001" .. "0000"
+        local lines = { "<?xml version=\"1.0\"?>", "<SyRecordInfo DbId=\"" .. new_id("preset") .. "\">",
+            " <FieldsBlob>" .. values .. "</FieldsBlob>", value("RecordPrefix", file_name),
+            value("RecordTargetDir", preset.folder or world.render.settings.TargetDir or ""),
+            value("RecordCodec", preset.format .. preset.codec), value("VideoQuality", preset.settings.VideoQuality or 0),
+            "</SyRecordInfo>" }
+        M.write_file(dir .. "/" .. name .. ".xml", table.concat(lines, "\n") .. "\n")
         return true
     end
     function resolve_object:GetVersionString() return "21.0.4.5" end

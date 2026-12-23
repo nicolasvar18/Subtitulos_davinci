@@ -1045,7 +1045,8 @@
     },
     "notRestored": {
       "title": "Vérifiez votre projet dans Resolve",
-      "message": "Tout n’a pas été remis en place après l’export. Regardez les pistes audio, les points d’entrée et de sortie et les réglages de rendu."
+      "message": "Tout n’a pas été remis en place après l’export. Regardez les pistes audio, les points d’entrée et de sortie et les réglages de rendu.",
+      "fileName": "Le nom de votre prochain fichier exporté est redevenu celui de la timeline. C’était « {{name}} »."
     },
     "timelineChanged": "AutoSubs affiche maintenant « {{timeline}} ». Vérifiez ses pistes audio et relancez."
   },

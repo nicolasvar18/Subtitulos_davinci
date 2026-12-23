@@ -337,10 +337,10 @@ fn old_leftovers_are_removed_and_fresh_ones_stay() {
         path
     };
     let (old, fresh) = (make("cancel-1", 30), make("cancel-2", 1));
-    let preset = make("AutoSubs-Backup-123.xml", 30);
+    let presets = [make("AutoSubs-Backup-123.xml", 30), make("Entrega de José.xml", 30)];
     let state = make("export-state.json", 9000);
     clean_mailbox(dir.path());
-    assert!(!old.exists() && !preset.exists());
+    assert!(!old.exists() && !presets.iter().any(|preset| preset.exists()));
     assert!(fresh.exists(), "the script may not have seen it yet");
     assert!(state.exists(), "an export the script still has to undo");
 }

@@ -1045,7 +1045,8 @@
     },
     "notRestored": {
       "title": "Check your project in Resolve",
-      "message": "Something was not put back after the export. Look at the audio tracks, the In and Out points and the render settings."
+      "message": "Something was not put back after the export. Look at the audio tracks, the In and Out points and the render settings.",
+      "fileName": "The file name of your next render went back to the name of the timeline. It was “{{name}}”."
     },
     "timelineChanged": "AutoSubs now shows “{{timeline}}”. Check its audio tracks and start again."
   },

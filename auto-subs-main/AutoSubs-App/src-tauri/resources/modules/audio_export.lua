@@ -19,6 +19,9 @@
 --   * Render presets leave out the target folder. It can be read from the file of
 --     an exported preset, but not be emptied again. Never add a job to find it out:
 --     without a folder Resolve opens a dialog and the script waits for the user.
+--   * Each time the Deliver page closes, everything there goes back to the user's
+--     preset that is chosen. When none is, only the file name goes back, to the
+--     timeline's. Deleting any preset leaves none chosen.
 --   * JobStatus is translated, so only Error and CompletionPercentage are read.
 --
 ---@diagnostic disable: undefined-global
@@ -120,19 +123,68 @@ end
 
 local XML_ENTITIES = { lt = "<", gt = ">", quot = '"', apos = "'", amp = "&" }
 
--- The folder chosen on the Deliver page: "" when there is none, nil when it can't
--- be read.
-local function read_target_dir(ctx, preset)
-    if not call(ctx.resolve, "ExportRenderPreset", preset, ctx.mailbox) then return nil end
-    local path = ctx.join(ctx.mailbox, preset .. ".xml")
-    local text = files.read(path)
-    files.remove(path)
-    if not text then return nil end
-    if text:find("<RecordTargetDir/>", 1, true) then return "" end
-    local dir = text:match("<RecordTargetDir>(.-)</RecordTargetDir>")
-    return dir and (dir:gsub("&(%a+);", XML_ENTITIES))
+local function find_job(project, id)
+    for _, entry in ipairs(call(project, "GetRenderJobList") or {}) do
+        if entry.JobId == id or entry.Id == id then return entry end
+    end
+    return {}
 end
 
+local function is_backup(name)
+    return name:sub(1, #BACKUP_PRESET_PREFIX) == BACKUP_PRESET_PREFIX
+end
+
+-- The names of the user's presets and of the ones that come with Resolve.
+local function preset_names(project)
+    local names = {}
+    for _, name in pairs(call(project, "GetRenderPresetList") or {}) do
+        if type(name) == "string" and not is_backup(name) then names[#names + 1] = name end
+    end
+    return names
+end
+
+-- A preset as Resolve writes it to a file; nil when it doesn't, as with its own ones.
+local function read_preset(ctx, name)
+    -- These can't be in the name of a file.
+    if name:find('[/\\:*?"<>|]') then return nil end
+    if not call(ctx.resolve, "ExportRenderPreset", name, ctx.mailbox) then return nil end
+    local path = ctx.join(ctx.mailbox, name .. ".xml")
+    local text = files.read(path)
+    files.remove(path)
+    return text
+end
+
+-- One value of it: "" when it is empty, nil when it isn't there.
+local function preset_value(text, key)
+    if text:find("<" .. key .. "/>", 1, true) then return "" end
+    local value = text:match("<" .. key .. ">(.-)</" .. key .. ">")
+    return value and (value:gsub("&(%a+);", XML_ENTITIES))
+end
+
+-- What is left to compare of a preset without its id, its folder, which loading it
+-- doesn't bring back, and the mark of having begun as one of Resolve's own. That one
+-- is in a list of values in hexadecimal: how many there are, and each with its name.
+local PRESET_TYPE = "00000014" .. ("PresetType"):gsub(".", function(letter)
+    return string.format("00%02x", letter:byte())
+end) .. "0000000200" .. ("%x"):rep(8)
+local function preset_settings(text)
+    return (text:gsub('DbId="[^"]*"', "")
+        :gsub("<RecordTargetDir>.-</RecordTargetDir>", "<RecordTargetDir/>")
+        :gsub("(<FieldsBlob>" .. ("%x"):rep(8) .. ")" .. ("%x"):rep(8), "%1")
+        :gsub(PRESET_TYPE, ""))
+end
+
+-- The preset of the user that is chosen on the Deliver page, which the API doesn't
+-- tell: the one whose settings are all the ones there now.
+local function chosen_preset(ctx, project, text)
+    local now = preset_settings(text)
+    for _, name in ipairs(preset_names(project)) do
+        local preset = read_preset(ctx, name)
+        if preset and preset_settings(preset) == now then return name end
+    end
+end
+
+-- Returns what the backup says about the name of the file.
 local function save_render_settings(ctx, project, state)
     local format = call(project, "GetCurrentRenderFormatAndCodec")
     if type(format) == "table" and format.format and format.codec then
@@ -141,16 +193,36 @@ local function save_render_settings(ctx, project, state)
     state.renderMode = call(project, "GetCurrentRenderMode")
     -- A preset holds what the API can't read back: folder, name, codec options.
     local name = BACKUP_PRESET_PREFIX .. os.date("!%Y%m%d-%H%M%S") .. "-" .. math.random(1000, 9999)
-    if call(project, "SaveAsNewRenderPreset", name) then
-        state.preset = name
-        state.targetDir = read_target_dir(ctx, name)
-    end
+    if not call(project, "SaveAsNewRenderPreset", name) then return end
+    state.preset = name
+    local text = read_preset(ctx, name)
+    if not text then return end
+    state.targetDir = preset_value(text, "RecordTargetDir")
+    state.chosen = chosen_preset(ctx, project, text)
+    return preset_value(text, "RecordPrefix")
+end
+
+-- Whether the next delivery has a name of its own. The backup can't tell: without one it
+-- says "Untitled", in the language of Resolve. A job does, but it needs a folder: ours.
+local function has_own_file_name(project, timeline, folder)
+    if not call(project, "LoadRenderPreset", AUDIO_PRESET) then return false end
+    call(project, "SetCurrentRenderMode", 1)
+    if not call(project, "SetRenderSettings", { TargetDir = folder }) then return false end
+    local id = call(project, "AddRenderJob")
+    if type(id) ~= "string" or id == "" then return false end
+    local file = tostring(find_job(project, id).OutputFilename)
+    call(project, "DeleteRenderJob", id)
+    -- Resolve changes the signs that can't be in the name of a file.
+    local function letters(text) return (text:gsub("[%p%s]", "")) end
+    return letters((file:gsub("%.%w+$", ""))) ~= letters(tostring(call(timeline, "GetName")))
 end
 
 local function restore_render_settings(project, state)
     if state.preset then
         call(project, "LoadRenderPreset", state.preset)
         call(project, "DeleteRenderPreset", state.preset)
+        -- Last, because taking a preset away leaves none chosen.
+        if state.chosen and not call(project, "LoadRenderPreset", state.chosen) then state.chosen = nil end
     end
     local now = call(project, "GetCurrentRenderFormatAndCodec")
     if state.format and type(now) == "table" and (now.format ~= state.format or now.codec ~= state.codec) then
@@ -172,8 +244,9 @@ local function restore_render_settings(project, state)
         or (type(now) == "table" and now.format == state.format and now.codec == state.codec))
 end
 
--- Put back what save_state read, in the only order that works. Returns what
--- could not be restored, as a list for the user.
+-- Put back what save_state read, in the only order that works. Returns what could
+-- not be restored, as a list, and apart the file name of the next delivery when the
+-- user has to write it again.
 local function restore_state(ctx, project, timeline, state)
     local problems = {}
     if state.format or state.preset then
@@ -197,6 +270,11 @@ local function restore_state(ctx, project, timeline, state)
     -- Deliver has just moved it back to its own.
     if timeline and call(call(project, "GetCurrentTimeline"), "GetUniqueId") == call(timeline, "GetUniqueId") then
         restore_playhead(timeline, state.timecode)
+    end
+    -- A name that belongs to no preset lasts until the Deliver page closes.
+    if state.fileName and not state.chosen then
+        if state.page ~= "deliver" then return problems, state.fileName end
+        call(project, "SetRenderSettings", { CustomName = state.fileName })
     end
     return problems
 end
@@ -233,6 +311,15 @@ local function write_state_file(ctx, project_id, state)
     end
 end
 
+local function print_problems(problems, file_name)
+    for _, problem in ipairs(problems) do
+        print("[AutoSubs] Could not restore " .. problem)
+    end
+    if file_name then
+        print("[AutoSubs] Could not restore the file name on the Deliver page: " .. file_name)
+    end
+end
+
 -- Finish the restore an earlier run of this script could not do. Only for the
 -- project that is open, and only when the audio tracks are still the same ones.
 function M.recover(ctx)
@@ -252,9 +339,7 @@ function M.recover(ctx)
     -- The user has moved on since, so only what the export changed comes back.
     state.page, state.timecode = call(ctx.resolve, "GetCurrentPage"), nil
     print("[AutoSubs] Restoring the tracks and render settings of an interrupted export")
-    for _, problem in ipairs(restore_state(ctx, project, timeline, state)) do
-        print("[AutoSubs] Could not restore " .. problem)
-    end
+    print_problems(restore_state(ctx, project, timeline, state))
     write_state_file(ctx, project_id, nil)
 end
 
@@ -328,27 +413,21 @@ end
 -- Presets a crashed export left behind.
 local function remove_stale_presets(project)
     for _, name in pairs(call(project, "GetRenderPresetList") or {}) do
-        if type(name) == "string" and name:sub(1, #BACKUP_PRESET_PREFIX) == BACKUP_PRESET_PREFIX then
-            call(project, "DeleteRenderPreset", name)
-        end
+        if type(name) == "string" and is_backup(name) then call(project, "DeleteRenderPreset", name) end
     end
-end
-
-local function find_job(project, id)
-    for _, entry in ipairs(call(project, "GetRenderJobList") or {}) do
-        if entry.JobId == id or entry.Id == id then return entry end
-    end
-    return {}
 end
 
 -- Queue the export with the preset that is loaded. Returns the job's id and its
 -- entry in the queue; or nil, the reason, and whether another preset could help.
-local function queue_wav(job, settings)
+local function queue_wav(job, settings, name)
     local project = job.project
     -- 1 is "Single clip"; "Individual clips" would write one file per clip.
     call(project, "SetCurrentRenderMode", 1)
     if not call(project, "SetRenderSettings", settings) then
         return nil, "SetRenderSettings returned false for the folder " .. settings.TargetDir, false
+    end
+    if not call(project, "SetRenderSettings", { CustomName = name }) then
+        return nil, "SetRenderSettings returned false for the name " .. name, false
     end
     -- Not every version knows these two; the engine reads any sample rate.
     call(project, "SetRenderSettings", { AudioSampleRate = SAMPLE_RATE })
@@ -367,19 +446,16 @@ end
 
 -- "Audio Only" ships with Resolve, and its English name also works in other
 -- languages. If it was removed or changed, any preset that writes WAV will do.
-local function queue_audio(job, settings)
+local function queue_audio(job, settings, name)
     local presets = { AUDIO_PRESET }
-    for _, name in pairs(call(job.project, "GetRenderPresetList") or {}) do
-        if type(name) == "string" and name ~= AUDIO_PRESET
-            and name:sub(1, #BACKUP_PRESET_PREFIX) ~= BACKUP_PRESET_PREFIX then
-            presets[#presets + 1] = name
-        end
+    for _, preset in ipairs(preset_names(job.project)) do
+        if preset ~= AUDIO_PRESET then presets[#presets + 1] = preset end
     end
-    for _, name in ipairs(presets) do
-        if call(job.project, "LoadRenderPreset", name) then
-            local id, found, other_preset = queue_wav(job, settings)
+    for _, preset in ipairs(presets) do
+        if call(job.project, "LoadRenderPreset", preset) then
+            local id, found, other_preset = queue_wav(job, settings, name)
             if id then return id, found end
-            if name == AUDIO_PRESET and not other_preset then
+            if preset == AUDIO_PRESET and not other_preset then
                 fail("render_failed", "Resolve did not accept the audio export", found)
             end
         end
@@ -409,12 +485,11 @@ local function start_render(ctx, job, request, name)
     local project, timeline, rate = job.project, job.timeline, job.rate
     local id, entry = queue_audio(job, {
         TargetDir = request.outputDir,
-        CustomName = name,
         ExportVideo = false,
         ExportAudio = true,
         MarkIn = job.first,
         MarkOut = job.stop - 1,
-    })
+    }, name)
     job.id, job.started = id, os.time()
 
     -- What Resolve will really render decides the offset, not what was asked.
@@ -443,21 +518,17 @@ end
 -- Life of an export
 -- ---------------------------------------------------------------------------
 
--- Take the job off the queue and give the user their timeline back.
-local function close(ctx, job)
+-- Take the job off the queue and give the user their timeline back. The result says
+-- whether everything is as it was.
+local function close(ctx, job, result)
     if job.id then call(job.project, "DeleteRenderJob", job.id) end
-    local problems = restore_state(ctx, job.project, job.timeline, job.state)
-    for _, problem in ipairs(problems) do
-        print("[AutoSubs] Could not restore " .. problem)
-    end
+    local problems, file_name = restore_state(ctx, job.project, job.timeline, job.state)
+    print_problems(problems, file_name)
     write_state_file(ctx, job.state.projectId, nil)
     running = nil
-    return problems
-end
-
-local function with_restore(result, problems)
-    result.restored = #problems == 0
+    result.restored = #problems == 0 and not file_name
     if #problems > 0 then result.notRestored = problems end
+    result.lostFileName = file_name
     return result
 end
 
@@ -539,6 +610,21 @@ function M.start(ctx, request)
     running = job
     write_state_file(ctx, job.state.projectId, job.state)
     local ok, start_err = pcall(function()
+        job.state.defaultDir = type(request.defaultRenderDir) == "string" and request.defaultRenderDir ~= ""
+            and request.defaultRenderDir or nil
+        local function save_delivery()
+            call(ctx.resolve, "OpenPage", "deliver")
+            local file_name = save_render_settings(ctx, project, job.state)
+            write_state_file(ctx, job.state.projectId, job.state)
+            if file_name and not job.state.chosen and has_own_file_name(project, timeline, request.outputDir) then
+                job.state.fileName = file_name
+                write_state_file(ctx, job.state.projectId, job.state)
+            end
+        end
+        -- A file name written on Deliver is gone once that page closes, as the tracks need.
+        local on_deliver = job.state.page == "deliver"
+        if on_deliver then save_delivery() end
+
         local wanted = {}
         for i = 1, #job.state.tracks do wanted[i] = false end
         for _, n in ipairs(job.selected) do wanted[n] = true end
@@ -547,11 +633,8 @@ function M.start(ctx, request)
             fail("track_toggle_failed", "Resolve did not turn the audio tracks on or off",
                 "audio track " .. table.concat(stuck, ", ") .. " did not change")
         end
+        if not on_deliver then save_delivery() end
         call(ctx.resolve, "OpenPage", "deliver")
-        job.state.defaultDir = type(request.defaultRenderDir) == "string" and request.defaultRenderDir ~= ""
-            and request.defaultRenderDir or nil
-        save_render_settings(ctx, project, job.state)
-        write_state_file(ctx, job.state.projectId, job.state)
         local name = M.FILE_PREFIX .. os.date("!%Y%m%d-%H%M%S") .. "-" .. tostring(ctx.request_id or math.random(100000, 999999))
         start_render(ctx, job, request, name)
         if ctx.cancelled() then
@@ -560,8 +643,7 @@ function M.start(ctx, request)
         end
     end)
     if not ok then
-        local problems = close(ctx, job)
-        local result = with_restore(failure(start_err), problems)
+        local result = close(ctx, job, failure(start_err))
         -- The render may have written something before it was stopped.
         result.path = job.audio and job.audio.path
         print("[AutoSubs] Audio export did not start: " .. result.message .. " " .. result.detail)
@@ -645,7 +727,7 @@ function M.tick(ctx)
     if ok then job.errors = 0 end
     if result then
         if result.error then result.progress = job.progress or 0 end
-        last_result = with_restore(result, close(ctx, job))
+        last_result = close(ctx, job, result)
         last_result.path = job.audio.path
     end
 end
@@ -677,7 +759,7 @@ function M.cancel(ctx)
         return { success = false, message = "No export in progress to cancel" }
     end
     stop_render(job.project)
-    local result = with_restore({
+    last_result = close(ctx, job, {
         success = true,
         active = false,
         cancelled = true,
@@ -685,9 +767,8 @@ function M.cancel(ctx)
         progress = job.progress or 0,
         message = "Export cancelled",
         path = job.audio.path,
-    }, close(ctx, job))
-    last_result = result
-    return result
+    })
+    return last_result
 end
 
 function M.is_running()

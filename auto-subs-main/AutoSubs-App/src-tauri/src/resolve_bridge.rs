@@ -76,8 +76,8 @@ const RESPONSE_FILE: &str = "response.json";
 const CANCEL_PREFIX: &str = "cancel-";
 /// Files of earlier versions of the mailbox.
 const LEGACY_FILES: [&str; 4] = ["request.lua", "request.lua.tmp", "ack.txt", "response.txt"];
-/// A render preset the script writes for a moment to read a setting from it.
-const PRESET_BACKUP_PREFIX: &str = "AutoSubs-Backup-";
+/// The script writes render presets for a moment to read them, each with its own name.
+const PRESET_SUFFIX: &str = ".xml";
 
 /// Event with the progress of the request that is running.
 const PROGRESS_EVENT: &str = "resolve-progress";
@@ -618,14 +618,14 @@ fn is_older_than(time: SystemTime, age: Duration) -> bool {
     SystemTime::now().duration_since(time).is_ok_and(|passed| passed > age)
 }
 
-/// Remove what earlier sessions left in the mailbox. A cancel file stays for a
-/// while, since the script may still be on its way to it.
+/// Remove what earlier sessions left in the mailbox, also because the newer versions
+/// of Resolve don't let the script delete files. A cancel file stays for a while, since
+/// the script may still be on its way to it.
 fn clean_mailbox(dir: &Path) {
-    for prefix in [CANCEL_PREFIX, PRESET_BACKUP_PREFIX] {
-        for (path, _, written) in files_named(dir, prefix) {
-            if is_older_than(written, Duration::from_secs(600)) {
-                let _ = fs::remove_file(path);
-            }
+    for (path, name, written) in files_named(dir, "") {
+        let ours = name.starts_with(CANCEL_PREFIX) || name.ends_with(PRESET_SUFFIX);
+        if ours && is_older_than(written, Duration::from_secs(600)) {
+            let _ = fs::remove_file(path);
         }
     }
 }

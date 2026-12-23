@@ -1045,7 +1045,8 @@
     },
     "notRestored": {
       "title": "Revisa tu proyecto en Resolve",
-      "message": "Algo no volvió a su sitio después de exportar. Mira las pistas de audio, los puntos de entrada y salida y los ajustes de exportación."
+      "message": "Algo no volvió a su sitio después de exportar. Mira las pistas de audio, los puntos de entrada y salida y los ajustes de exportación.",
+      "fileName": "El nombre del próximo archivo que exportes volvió a ser el de la línea de tiempo. Antes era «{{name}}»."
     },
     "timelineChanged": "AutoSubs muestra ahora «{{timeline}}». Revisa sus pistas de audio y vuelve a empezar."
   },

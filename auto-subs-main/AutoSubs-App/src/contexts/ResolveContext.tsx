@@ -22,12 +22,19 @@ import { validateExportedAudioFile } from '@/lib/file-utils';
 import { exportTimeline, type TimelineAudio } from '@/lib/timeline-export';
 
 /** The script puts the project back after every export. Say so when Resolve didn't let it. */
-function warnIfNotRestored(result: { restored?: boolean; notRestored?: string[] } | null | undefined) {
+function warnIfNotRestored(
+  result: { restored?: boolean; notRestored?: string[]; lostFileName?: string } | null | undefined,
+) {
   if (result?.restored !== false) return;
-  console.warn("Not put back after the export:", result.notRestored);
+  const { notRestored = [], lostFileName } = result;
+  console.warn("Not put back after the export:", notRestored, lostFileName);
+  const messages = lostFileName ? [i18n.t("errorDialog.notRestored.fileName", { name: lostFileName })] : [];
+  if (notRestored.length || !lostFileName) messages.unshift(i18n.t("errorDialog.notRestored.message"));
   toast.warning(i18n.t("errorDialog.notRestored.title"), {
     id: "not-restored",
-    description: i18n.t("errorDialog.notRestored.message"),
+    description: messages.join(" "),
+    // The name has to be written again, so it stays until somebody closes it.
+    duration: lostFileName ? Infinity : undefined,
   });
 }
 

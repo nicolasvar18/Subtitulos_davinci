@@ -190,6 +190,33 @@ tracks can be chosen or left out, and stay locked. One thing doesn't come back: 
 says which of Resolve's presets the render settings came from (`PresetType`). The
 settings themselves, 168 lines of an exported preset, are the same.
 
+### The preset that is chosen and the file name
+
+The API doesn't tell either of them. The name was read from jobs added to the queue
+(`OutputFilename`), and the settings from exported presets.
+
+| After | The next delivery has |
+| --- | --- |
+| Closing the Deliver page, with a preset of the user chosen | Everything that preset says, its name too. What was changed by hand is gone |
+| Closing it with none chosen | The same settings, with the name of the timeline |
+| `SaveAsNewRenderPreset` | No change, but now the new preset is the chosen one |
+| `DeleteRenderPreset`, of any preset | No change until the page closes. Then the name of the timeline, because none is chosen |
+| `LoadRenderPreset` of a preset of the user | What it says, on every page |
+| `LoadRenderPreset("Audio Only")` | The name it had. The other presets of Resolve bring back the one of the timeline |
+
+So a script that deletes its own preset last takes the user's file name away. With the
+order that the script follows now:
+
+| Export with | From | Name and settings afterwards |
+| --- | --- | --- |
+| No preset and no name | Edit, Deliver | As before |
+| A preset of the user that has a name | Edit, Deliver, and cancelled from Color | As before, on every page |
+| The same, with the quality changed by hand | Deliver | As before, 167 of 167 lines |
+| A name written on Deliver, no preset | Deliver | As before. Resolve forgets it when the page closes, as it does without AutoSubs |
+
+Whether a name typed in the window lasts longer than one set by a script has not been
+measured.
+
 ## Previews and styles
 
 - A preview takes 1.1 to 1.4 s from any of the seven pages. The page, the tracks and
