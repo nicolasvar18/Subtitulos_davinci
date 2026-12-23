@@ -505,7 +505,7 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
       language: transcript.language,
       mediaEnd: transcript.mediaEnd,
       textDensity: 'custom',
-      customMaxCharsPerLine: 100000,
+      customMaxCharsPerLine: 100000, // No limit, so no layout: NO_LINE_LIMIT in formatting.rs.
       maxLines: 1,
       textCase: 'none',
       removePunctuation: false,

@@ -20,6 +20,7 @@ import {
 } from "@tauri-apps/plugin-fs";
 import { platform } from "@tauri-apps/plugin-os";
 import { DetectedLanguage, ReviewSpan, Subtitle, Speaker, TranscriptionRunInfo } from "@/types";
+import { wordLines } from "@/lib/word-lines";
 
 export { generateTranscriptTxt } from "./transcript-txt.ts";
 
@@ -711,20 +712,9 @@ export async function saveSubtitleDocument(
           : interpolateWordsFromText(segment.text, segment.start, segment.end);
 
       const textStr: string = segment.text ?? "";
-      const lines = textStr.split("\n");
-      if (words && words.length > 0 && lines.length > 1) {
-        let wordIdx = 0;
-        for (let lineNum = 0; lineNum < lines.length; lineNum++) {
-          const lineWords = lines[lineNum].trim().split(/\s+/).filter(Boolean);
-          for (let i = 0; i < lineWords.length && wordIdx < words.length; i++) {
-            words[wordIdx] = { ...words[wordIdx], line_number: lineNum };
-            wordIdx++;
-          }
-        }
-        while (wordIdx < words.length) {
-          words[wordIdx] = { ...words[wordIdx], line_number: lines.length - 1 };
-          wordIdx++;
-        }
+      if (words && words.length > 0 && textStr.includes("\n")) {
+        const lines = wordLines(textStr, words.map((word: { word: string }) => word.word));
+        words = words.map((word: object, wordIdx: number) => ({ ...word, line_number: lines[wordIdx] }));
       }
 
       return {

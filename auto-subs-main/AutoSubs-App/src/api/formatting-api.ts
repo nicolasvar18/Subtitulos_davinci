@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Subtitle, FormattingOptions, BackendSegment, CensorStyle } from "@/types";
 import type { CaptionStyles } from "@/lib/format-presets";
+import { wordLines } from "../lib/word-lines.ts";
 
 /**
  * Convert frontend Subtitle format to backend segment format.
@@ -27,25 +28,8 @@ export function subtitleToBackendSegment(subtitle: Subtitle): BackendSegment {
  * Convert backend segment format to frontend Subtitle format.
  */
 export function backendSegmentToSubtitle(segment: BackendSegment, id: number): Subtitle {
-    // Compute line_number for each word based on newlines in the segment text.
-    // The Rust backend joins multi-line cues with '\n', so we walk the text to
-    // figure out which line each word belongs to.
-    const lines = segment.text.split('\n');
-    const wordLineMap: number[] = [];
-    if (segment.words) {
-        let wordIdx = 0;
-        for (let lineNum = 0; lineNum < lines.length; lineNum++) {
-            const lineWords = lines[lineNum].trim().split(/\s+/).filter(Boolean);
-            for (let i = 0; i < lineWords.length && wordIdx < segment.words.length; i++) {
-                wordLineMap.push(lineNum);
-                wordIdx++;
-            }
-        }
-        // If there are remaining words (edge case), assign them to the last line
-        while (wordLineMap.length < segment.words.length) {
-            wordLineMap.push(lines.length - 1);
-        }
-    }
+    // The Rust backend joins the lines of a cue with '\n'.
+    const lines = wordLines(segment.text, (segment.words ?? []).map(w => w.word));
 
     return {
         id,
@@ -58,7 +42,7 @@ export function backendSegmentToSubtitle(segment: BackendSegment, id: number): S
             start: w.start,
             end: w.end,
             probability: w.probability,
-            line_number: wordLineMap[i] ?? 0,
+            line_number: lines[i],
         })) ?? [],
         ...(segment.asr ? { asr: segment.asr } : {}),
     };

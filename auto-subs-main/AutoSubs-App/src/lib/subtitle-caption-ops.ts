@@ -131,7 +131,7 @@ export function deleteCaptionAt(subtitles: Subtitle[], index: number, language?:
 
     const [first, second] = index > 0 ? [subtitles[index - 1], target] : [target, subtitles[1]];
     const kept = subtitles[index > 0 ? index - 1 : 1];
-    result[receiver] = joinCaptions(first, second, kept, usesWordSpaces(subtitles, language));
+    result[receiver] = joinCaptions(first, second, kept, usesWordSpaces([first, second], language));
     return { ok: true, subtitles: reindex(result), selectedIndex: receiver };
 }
 
@@ -171,7 +171,7 @@ export function mergeWithNext(subtitles: Subtitle[], index: number, language?: s
     const second = subtitles[index + 1];
     if (!first || !second) return subtitles;
     const result = [...subtitles];
-    result.splice(index, 2, joinCaptions(first, second, first, usesWordSpaces(subtitles, language)));
+    result.splice(index, 2, joinCaptions(first, second, first, usesWordSpaces([first, second], language)));
     return reindex(result);
 }
 
@@ -275,7 +275,7 @@ export function splitCaptionAt(
     const current = subtitles[index];
     if (!current) return { ok: false, reason: 'out_of_range' };
     const text = current.text ?? '';
-    const spaced = usesWordSpaces(subtitles, language);
+    const spaced = usesWordSpaces([current], language);
     const at = spaced ? nearestWordBreak(text, offset) : Math.min(Math.max(offset, 0), text.length);
     const left = text.slice(0, at).trim();
     const right = text.slice(at).trim();

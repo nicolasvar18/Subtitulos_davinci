@@ -30,17 +30,72 @@ export function matchWords(before: string[], after: string[]): Map<number, numbe
     return matches;
 }
 
-/** Whether the formatter separates this transcript's words with spaces. */
-export function usesWordSpaces(source: Subtitle[], language = 'en'): boolean {
-    const primaryLanguage = language.toLowerCase().split(/[-_]/)[0];
-    const renderedWithSpaces = source.some(cue =>
-        normalize(cue.text) !== cue.words.map(word => word.word.trim()).join(''),
-    );
-    // Explicit languages follow the formatter's spacing profile. In auto mode,
-    // use its rendered source rather than guessing from the edited text.
-    return primaryLanguage === 'auto'
-        ? renderedWithSpaces || !source.some(cue => /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(cue.text))
-        : primaryLanguage !== 'zh' && primaryLanguage !== 'ja';
+const UNSPACED_LANGUAGES = ['zh', 'yue', 'ja', 'th', 'lo', 'km', 'my'];
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const startsWithSpace = (text: string) => /^\s/.test(text);
+
+/**
+ * Whether these captions separate their words with spaces. A transcript can mix
+ * languages, so their own letters tell. A name in Latin letters changes nothing
+ * in a Japanese transcript, nor a Japanese one in an English transcript.
+ */
+export function usesWordSpaces(captions: Subtitle[], language = 'en'): boolean {
+    const letters = captions.flatMap(cue => (cue.text ?? '').match(/\p{L}/gu) ?? []);
+    const unspaced = letters.filter(letter => UNSPACED.test(letter)).length;
+    return UNSPACED_LANGUAGES.includes(language.toLowerCase().split(/[-_]/)[0])
+        ? letters.length > 0 && unspaced === 0
+        : unspaced === 0 || unspaced * 3 < letters.length;
+}
+
+interface Token {
+    text: string;
+    /** Whether a space comes before it. */
+    spaced: boolean;
+}
+
+/** Text in words as the formatter gives them: characters, in scripts without spaces. */
+function tokenize(text: string, spaces: boolean): Token[] {
+    const characters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+    return [...text.trim().matchAll(/(\s*)(\S+)/g)].flatMap(([, gap, piece]) => {
+        // A line can end anywhere in scripts without spaces.
+        const spaced = gap !== '' && (spaces || !gap.includes('\n'));
+        if (!UNSPACED.test(piece)) return [{ text: piece, spaced }];
+        const tokens: Token[] = [];
+        // A number or a word of another script stays whole, and marks go with what they follow.
+        let goesOn = false;
+        for (const { segment } of characters.segment(piece)) {
+            const mark = /^\p{P}/u.test(segment);
+            const alone = UNSPACED.test(segment);
+            if (tokens.length && (mark || (goesOn && !alone))) {
+                tokens[tokens.length - 1].text += segment;
+            } else {
+                tokens.push({ text: segment, spaced: spaced && !tokens.length });
+            }
+            if (!mark) goesOn = !alone;
+        }
+        return tokens;
+    });
+}
+
+/** Whether a caption still reads as its words, wherever its lines break. */
+function readsAsItsWords(cue: Subtitle, spaces: boolean): boolean {
+    const lines = (cue.text ?? '').trim().replace(/\s+/g, gap => (gap.includes('\n') ? '\n' : ' '));
+    const text = lines.replace(/\n/g, ' ');
+    const words = cue.words ?? [];
+    let at = 0;
+    for (let index = 0; index < words.length; index++) {
+        const token = normalize(words[index].word);
+        if (!token) continue;
+        if (at > 0) {
+            const gap = text.charAt(at) === ' ' ? lines.charAt(at++) : '';
+            const spaced = startsWithSpace(words[index].word);
+            const newLine = words[index].line_number !== words[index - 1].line_number;
+            if (spaces ? (gap !== '') !== (spaced || newLine) : gap !== '\n' && (gap !== '') !== spaced) return false;
+        }
+        if (!text.startsWith(token, at)) return false;
+        at += token.length;
+    }
+    return at === text.length;
 }
 
 /** Apply edits against the displayed word tokens, keeping the unformatted
@@ -54,29 +109,15 @@ export function preserveSubtitleEdits(
     const sourceWords = source.flatMap((cue, group) =>
         (cue.words ?? []).map(word => ({ word, group, speaker: cue.speaker_id })),
     );
-    const usesSpaces = usesWordSpaces(source, language);
-
-    const tokenize = (text: string) => usesSpaces
-        ? text.split(/\s+/).filter(Boolean)
-        : Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), part => part.segment)
-            .filter(token => token.trim());
 
     // Flatten the displayed words and find which cues the user edited. A cue
-    // renders its tokens the same way the formatter does; any difference is an
+    // reads as its words, as the formatter writes it; any difference is an
     // edit, and a word move shows up as a pair of adjacent edited cues.
     const displayCues = displayed.map((cue, cueIndex) => {
         const words = cue.words ?? [];
-        let rendered = '';
-        const tokens = words.map((word, index) => {
-            const token = word.word.trim();
-            if (rendered && token && usesSpaces &&
-                (/^\s/.test(word.word) || word.line_number !== words[index - 1].line_number)) {
-                rendered += ' ';
-            }
-            rendered += token;
-            return token;
-        });
-        return { cueIndex, cue, words, tokens, from: 0, to: 0, changed: rendered !== normalize(cue.text) };
+        const tokens = words.map(word => word.word.trim());
+        const spaces = usesWordSpaces([cue], language);
+        return { cueIndex, cue, words, tokens, spaces, from: 0, to: 0, changed: !readsAsItsWords(cue, spaces) };
     });
     let flat = 0;
     for (const entry of displayCues) {
@@ -277,8 +318,10 @@ export function preserveSubtitleEdits(
                     : (lastGroup ?? sourceWords[a]?.group ?? sourceWords[a - 1]?.group ?? 0)
                 : 0;
             lastGroup = destGroup;
-            return tokenize(normalize(entry.cue.text)).map((token, index) => ({
-                text: token,
+            return tokenize(entry.cue.text ?? '', entry.spaces).map((token, index) => ({
+                ...token,
+                // The first one follows the caption before, once they are laid out again.
+                spaced: index ? token.spaced : entry.spaces,
                 speaker: entry.cue.speaker_id,
                 destGroup,
                 firstOfCue: index === 0,
@@ -315,13 +358,13 @@ export function preserveSubtitleEdits(
                 if (matched !== undefined) {
                     const source = sourceWords[a + matched];
                     const word = { ...source.word };
-                    if (usesSpaces && !token.firstOfCue && !/^\s/.test(word.word)) {
-                        word.word = ` ${word.word}`;
+                    if (!token.firstOfCue && token.spaced !== startsWithSpace(word.word)) {
+                        word.word = token.spaced ? ` ${word.word}` : word.word.trimStart();
                     }
                     replacements.push({ word, group: token.destGroup, speaker: token.speaker });
                 } else {
                     replacements.push({
-                        word: { word: `${usesSpaces ? ' ' : ''}${token.text}`, start: runFrom, end: runFrom, line_number: 0 } as Word,
+                        word: { word: `${token.spaced ? ' ' : ''}${token.text}`, start: runFrom, end: runFrom, line_number: 0 } as Word,
                         group: token.destGroup,
                         speaker: token.speaker,
                     });
@@ -374,7 +417,7 @@ export function preserveSubtitleEdits(
             let consumed = 0;
             const replacements = edited.map(token => {
                 const word = {
-                    word: `${usesSpaces ? ' ' : ''}${token.text}`,
+                    word: `${token.spaced ? ' ' : ''}${token.text}`,
                     start: weight ? runFrom + (runTo - runFrom) * consumed / weight : runFrom,
                     end: runFrom,
                     line_number: 0,
@@ -408,7 +451,7 @@ export function preserveSubtitleEdits(
     }
     for (const cue of segments) {
         cue.text = cue.words.map((word, index) =>
-            `${index > 0 && usesSpaces && /^\s/.test(word.word) ? ' ' : ''}${word.word.trim()}`,
+            `${index > 0 && startsWithSpace(word.word) ? ' ' : ''}${word.word.trim()}`,
         ).join('');
     }
     return { segments, changed: true };
