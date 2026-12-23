@@ -142,7 +142,7 @@ pub fn chunks(samples: &[f32], speech: &[Span], max: f64) -> Vec<Chunk> {
 }
 
 /// Two words that sound the same: case, punctuation and accents apart.
-fn same_word(a: &str, b: &str) -> bool {
+pub fn same_word(a: &str, b: &str) -> bool {
     use unicode_normalization::UnicodeNormalization;
     let plain = |s: &str| -> String {
         s.nfd().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()

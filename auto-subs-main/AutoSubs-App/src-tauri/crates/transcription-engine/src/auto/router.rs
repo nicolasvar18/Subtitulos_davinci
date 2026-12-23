@@ -1,10 +1,11 @@
 //! Chooses the recogniser for each phrase and gives doubtful ones a second
 //! chance: Parakeet once more with the audio around it and then Whisper, or
-//! Whisper once more with the phrase alone.
+//! Whisper once more with the phrase alone. Voice that was skipped is heard on
+//! its own.
 
 use super::asr::{AsrEngine, LanguageListener, PARAKEET_LANGUAGES};
 use super::check::{judge, Problem, Verdict};
-use super::sections::{Chunk, Span};
+use super::sections::{same_word, Chunk, Span};
 use super::SAMPLE_RATE;
 use crate::types::WordTimestamp;
 use eyre::Result;
@@ -16,6 +17,8 @@ const CONTEXT_SECS: f64 = 8.0;
 const MAX_CONTEXT_SECS: f64 = 29.0;
 /// Audio around a phrase that Whisper hears on its own.
 const WHISPER_PAD_SECS: f64 = 0.3;
+/// Voice without a word for this long was skipped.
+const SKIPPED_SECS: f64 = 1.0;
 /// How far outside its phrase a word may be placed when more audio is heard.
 const STRAY_SECS: f64 = 0.5;
 /// Speech needed to ask the listener about one phrase, and how sure it has to be.
@@ -26,6 +29,8 @@ const LISTEN_CONFIDENCE: f32 = 0.6;
 /// "Thank you for watching!" over music with 0.5, and up to 0.7.
 const PARAKEET_ALONE: f32 = 0.6;
 const WHISPER_ALONE: f32 = 0.75;
+/// The same for voice that was skipped, which may be somebody else in the room.
+const SKIPPED_CONFIDENCE: f32 = 0.75;
 
 /// Whisper does both jobs, so it is one object.
 pub trait Whisperer: AsrEngine + LanguageListener {}
@@ -128,6 +133,39 @@ fn alone(audio: Audio<'_>, phrase: Span, own: Span) -> Span {
     )
 }
 
+/// The voice in `phrase` during which nothing was written, one entry for each pause
+/// or word that interrupts it.
+fn skipped(words: &[WordTimestamp], speech: &[Span], phrase: Span) -> Vec<Span> {
+    let mut out = Vec::new();
+    for voice in speech.iter().filter(|s| s.overlap(&phrase) > 0.0) {
+        let mut at = voice.start;
+        for word in words.iter().filter(|w| w.end > voice.start && w.start < voice.end) {
+            if word.start - at >= SKIPPED_SECS {
+                out.push(Span::new(at, word.start));
+            }
+            at = at.max(word.end);
+        }
+        if voice.end - at >= SKIPPED_SECS {
+            out.push(Span::new(at, voice.end));
+        }
+    }
+    out
+}
+
+/// Whether most of `found` is already written, in the same order, in `words`.
+fn repeats(found: &[WordTimestamp], words: &[WordTimestamp]) -> bool {
+    let mut row = vec![0; words.len() + 1];
+    for a in found {
+        let mut diagonal = 0;
+        for (j, b) in words.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = if same_word(&a.text, &b.text) { diagonal + 1 } else { above.max(row[j]) };
+            diagonal = above;
+        }
+    }
+    row[words.len()] * 2 > found.len()
+}
+
 /// The words spoken inside `span`, by their middle.
 fn inside(words: &[WordTimestamp], span: Span) -> Vec<WordTimestamp> {
     words
@@ -208,17 +246,84 @@ impl Router<'_> {
                 if fits && phrase.verdict.confidence.is_some_and(|c| c >= needed) {
                     out.push(phrase);
                 }
-            } else if phrase.verdict.is_fine() {
-                out.push(phrase);
-            } else if !use_parakeet {
-                out.push(self.second_reading(audio, phrase, own, secs)?);
-            } else if self.forced.is_none() {
-                out.push(self.second_opinion(audio, phrase, own, secs)?);
-            } else {
-                out.push(phrase);
+                continue;
             }
+            // Without a single word, what surrounds it is the likely reason. That is
+            // tried last.
+            let silent = use_parakeet && phrase.words.is_empty();
+            let phrase = if phrase.verdict.is_fine() || silent {
+                phrase
+            } else if !use_parakeet {
+                self.second_reading(audio, phrase, own, secs)?
+            } else if self.forced.is_none() {
+                self.second_opinion(audio, phrase, own, secs)?
+            } else {
+                phrase
+            };
+            if self.forced.is_some() {
+                out.push(phrase);
+                continue;
+            }
+            let mut parts = self.fill(audio, phrase, &chunk.speech)?;
+            if silent && parts.iter().all(|p| p.verdict.problems.contains(&Problem::NoText)) {
+                parts = vec![self.second_opinion(audio, parts.remove(0), own, secs)?];
+            }
+            out.extend(parts);
         }
         Ok(out)
+    }
+
+    /// When people interrupt each other, a recogniser goes on with one voice and may
+    /// leave out the other. Heard alone, it writes that one too. Returns the phrase cut
+    /// where something was missing.
+    fn fill(&mut self, audio: Audio<'_>, phrase: Phrase, speech: &[Span]) -> Result<Vec<Phrase>> {
+        let holes = skipped(&phrase.words, speech, phrase.span);
+        let written = phrase.words.clone();
+        let mut out = Vec::new();
+        let mut rest = phrase;
+        for hole in holes {
+            // Up to the middle of the pause on both sides, and up to the words next to it.
+            let before = speech.iter().map(|s| s.end).chain(written.iter().map(|w| w.end)).filter(|t| *t <= hole.start);
+            let after = speech.iter().map(|s| s.start).chain(written.iter().map(|w| w.start)).filter(|t| *t >= hole.end);
+            let room = Span::new(
+                before.fold(f64::NEG_INFINITY, f64::max).midpoint(hole.start),
+                after.fold(f64::INFINITY, f64::min).midpoint(hole.end),
+            );
+            let Some(found) = self.hear_alone(audio, hole, room, &rest)?.filter(|f| !repeats(&f.words, &written)) else {
+                continue;
+            };
+            let later = rest.words.split_off(rest.words.partition_point(|w| w.start.midpoint(w.end) < hole.start));
+            let next = Phrase { span: Span::new(hole.end, rest.span.end), words: later, ..rest.clone() };
+            if !rest.words.is_empty() {
+                out.push(Phrase { span: Span::new(rest.span.start, hole.start), ..rest });
+            }
+            out.push(found);
+            rest = next;
+        }
+        if out.is_empty() || !rest.words.is_empty() {
+            out.push(rest);
+        }
+        Ok(out)
+    }
+
+    fn hear_alone(&mut self, audio: Audio<'_>, hole: Span, room: Span, phrase: &Phrase) -> Result<Option<Phrase>> {
+        let span = alone(audio, hole, room);
+        let supported = self.parakeet.is_some() && PARAKEET_LANGUAGES.contains(&phrase.language.as_str());
+        for whisper in [false, true] {
+            let (engine, reason): (&mut dyn AsrEngine, _) = match self.parakeet.as_deref_mut() {
+                _ if whisper => (&mut *self.whisper, if supported { Reason::ParakeetFailed } else { phrase.reason }),
+                Some(parakeet) if supported => (parakeet, Reason::Supported),
+                _ => continue,
+            };
+            let words = run(engine, audio.samples, span, &phrase.language)?;
+            let verdict = judge(&words, hole.secs(), &phrase.language);
+            let fits = verdict.problems.iter().all(|p| *p == Problem::LowConfidence);
+            if fits && verdict.confidence.is_some_and(|c| c >= SKIPPED_CONFIDENCE) {
+                let engine = engine.name();
+                return Ok(Some(Phrase { span: hole, words, engine, reason, verdict, ..phrase.clone() }));
+            }
+        }
+        Ok(None)
     }
 
     /// Whisper again, with nothing but the phrase it wrote badly. Speech that is
@@ -292,7 +397,8 @@ mod tests {
     use super::*;
     use std::collections::VecDeque;
 
-    /// Answers each call with the next text; words last 0.3 s from the start.
+    /// Answers each call with the next text, spread over the audio. "_" is a word that
+    /// is left out.
     struct Fake {
         name: &'static str,
         answers: VecDeque<(&'static str, f32)>,
@@ -317,6 +423,7 @@ mod tests {
             Ok(words
                 .iter()
                 .enumerate()
+                .filter(|(_, w)| **w != "_")
                 .map(|(i, w)| WordTimestamp {
                     text: format!(" {w}"),
                     start: i as f64 * step,
@@ -452,9 +559,67 @@ mod tests {
     }
 
     #[test]
-    fn whisper_does_not_fill_in_what_parakeet_did_not_hear() {
-        let mut p = Fake::new("parakeet", &[("", 0.0), ("", 0.0)]);
+    fn a_voice_that_was_skipped_is_heard_alone() {
+        // Two people, the second one 0.3 s after the first.
+        let speech = [Span::new(10.0, 12.0), Span::new(12.3, 15.3)];
+        let mut p = Fake::new("parakeet", &[("uno dos tres cuatro _ _ _ _ _ _", 0.9), ("cinco seis siete ocho", 0.9)]);
+        let mut w = Fake::new("whisper-base", &[]);
+        let out = recognise(Some(&mut p), &mut w, None, &speech, "es");
+        assert_eq!(out.iter().map(text).collect::<Vec<_>>(), ["uno dos tres cuatro", "cinco seis siete ocho"]);
+        assert!(out.iter().all(|x| x.engine == "parakeet" && x.reason == Reason::Supported && x.verdict.is_fine()));
+        assert!((p.calls[1].0 - 3.45).abs() < 0.02, "from the middle of the pause: {:?}", p.calls);
+        assert!(out[1].words[0].start > 12.1 && out[1].words[3].end < 15.6, "{:?}", out[1].words);
+    }
+
+    #[test]
+    fn what_was_skipped_goes_between_the_words_around_it() {
+        let speech = [Span::new(10.0, 12.0), Span::new(12.3, 14.3), Span::new(14.6, 16.6)];
+        let mut p = Fake::new("parakeet", &[("uno dos _ _ siete ocho", 0.9), ("eh", 0.3)]);
+        let mut w = Fake::new("whisper-base", &[("cinco seis", 0.8)]);
+        let out = recognise(Some(&mut p), &mut w, None, &speech, "es");
+        assert_eq!(out.iter().map(text).collect::<Vec<_>>(), ["uno dos", "cinco seis", "siete ocho"]);
+        assert_eq!((out[1].engine, out[1].reason), ("whisper-base", Reason::ParakeetFailed));
+        assert!(out.windows(2).all(|x| x[0].span.end <= x[1].span.start && x[0].words[1].end <= x[1].words[0].start));
+    }
+
+    #[test]
+    fn nothing_is_written_twice_or_made_up_where_a_voice_was_skipped() {
+        let speech = [Span::new(10.0, 12.0), Span::new(12.3, 15.3)];
+        // The times were wrong and the text was already there.
+        let mut p = Fake::new("parakeet", &[("uno dos tres cuatro _ _ _ _ _ _", 0.9), ("tres cuatro", 0.9)]);
+        let mut w = Fake::new("whisper-base", &[("Tres, cuatro.", 0.9)]);
+        let out = recognise(Some(&mut p), &mut w, None, &speech, "es");
+        assert_eq!(out.iter().map(text).collect::<Vec<_>>(), ["uno dos tres cuatro"]);
+
+        let mut p = Fake::new("parakeet", &[("uno dos tres cuatro _ _ _ _ _ _", 0.9), ("Поуту Кава", 0.9)]);
         let mut w = Fake::new("whisper-base", &[("Gracias por ver el video", 0.6)]);
+        let out = recognise(Some(&mut p), &mut w, None, &speech, "es");
+        assert_eq!(out.iter().map(text).collect::<Vec<_>>(), ["uno dos tres cuatro"]);
+    }
+
+    #[test]
+    fn whisper_hears_alone_what_it_skipped_in_its_languages() {
+        let speech = [Span::new(10.0, 12.0), Span::new(12.3, 15.3)];
+        let mut p = Fake::new("parakeet", &[]);
+        let mut w = Fake::new("whisper-base", &[("bugün hava çok _ _ _ _ _", 0.9), ("yarın yağmur yağacak", 0.9)]);
+        let out = recognise(Some(&mut p), &mut w, None, &speech, "tr");
+        assert_eq!(out.iter().map(text).collect::<Vec<_>>(), ["bugün hava çok", "yarın yağmur yağacak"]);
+        assert!(out.iter().all(|x| x.engine == "whisper-base" && x.reason == Reason::Unsupported));
+    }
+
+    #[test]
+    fn a_pause_or_a_breath_was_not_skipped() {
+        let speech = [Span::new(10.0, 12.0), Span::new(12.4, 13.3)];
+        let mut p = Fake::new("parakeet", &[("uno dos tres cuatro cinco _ _ _", 0.9)]);
+        let mut w = Fake::new("whisper-base", &[]);
+        let out = recognise(Some(&mut p), &mut w, None, &speech, "es");
+        assert_eq!((out.len(), p.calls.len()), (1, 1));
+    }
+
+    #[test]
+    fn whisper_does_not_fill_in_what_parakeet_did_not_hear() {
+        let mut p = Fake::new("parakeet", &[("", 0.0), ("", 0.0), ("", 0.0)]);
+        let mut w = Fake::new("whisper-base", &[("Gracias por ver el video", 0.6), ("Gracias por ver el video", 0.6)]);
         let out = recognise(Some(&mut p), &mut w, None, &TWO_SECS, "es");
         assert!(out[0].words.is_empty());
         assert_eq!((out[0].reason, out[0].verdict.problems.clone()), (Reason::ParakeetKept, vec![Problem::NoText]));
@@ -467,8 +632,8 @@ mod tests {
 
     #[test]
     fn nobody_can_write_it_and_nothing_is_invented() {
-        let mut p = Fake::new("parakeet", &[("", 0.0), ("", 0.0)]);
-        let mut w = Fake::new("whisper-base", &[("", 0.0)]);
+        let mut p = Fake::new("parakeet", &[("", 0.0), ("", 0.0), ("", 0.0)]);
+        let mut w = Fake::new("whisper-base", &[("", 0.0), ("", 0.0)]);
         let out = recognise(Some(&mut p), &mut w, None, &TWO_SECS, "es");
         assert!(out[0].words.is_empty());
         assert_eq!(out[0].verdict.problems, vec![Problem::NoText]);
