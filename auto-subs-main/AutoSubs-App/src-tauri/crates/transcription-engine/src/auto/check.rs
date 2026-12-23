@@ -5,6 +5,7 @@
 //! with the language heard in the audio. They only judge; nothing here edits
 //! or invents text.
 
+use super::sections::same_word;
 use crate::types::WordTimestamp;
 
 /// The formatter marks each subtitle by the same limit as whole sections.
@@ -288,7 +289,35 @@ fn is_repetitive(text: &str, language: &str) -> bool {
             units.len() >= at + size * limit
                 && (1..limit).all(|k| units[at..at + size] == units[at + size * k..at + size * (k + 1)])
         })
+    }) || text.split_whitespace().any(is_loop)
+}
+
+/// A word with the same one to four letters over and over, longer than any laugh. Whisper
+/// gets stuck like that in Hindi.
+fn is_loop(word: &str) -> bool {
+    const LETTERS: usize = 16;
+    let letters: Vec<char> = word.chars().filter(|c| c.is_alphabetic()).collect();
+    (1..=4).any(|size| {
+        let same: Vec<bool> = letters.iter().zip(letters.iter().skip(size)).map(|(a, b)| a == b).collect();
+        same.split(|s| !s).any(|run| run.len() + size >= LETTERS)
     })
+}
+
+/// The words without those that are a loop, or that come in the same group of one to four
+/// more times in a row than anybody would say them.
+pub fn without_loops(words: Vec<WordTimestamp>) -> Vec<WordTimestamp> {
+    const TIMES: usize = 12;
+    let mut stuck: Vec<bool> = words.iter().map(|w| is_loop(&w.text)).collect();
+    for size in 1..=4 {
+        let mut same = 0;
+        for i in size..words.len() {
+            same = if same_word(&words[i].text, &words[i - size].text) { same + 1 } else { 0 };
+            if same + size >= size * TIMES {
+                stuck[i + 1 - same - size..=i].fill(true);
+            }
+        }
+    }
+    words.into_iter().zip(stuck).filter(|(_, stuck)| !stuck).map(|(word, _)| word).collect()
 }
 
 #[cfg(test)]
@@ -370,6 +399,33 @@ mod tests {
         assert!(!problems("no no no no lo sé", 2.5, "es").contains(&Problem::Repeated));
         assert!(problems("ありがとうありがとうありがとう", 3.0, "ja").contains(&Problem::Repeated));
         assert!(!problems("わくわくする", 1.0, "ja").contains(&Problem::Repeated));
+    }
+
+    #[test]
+    fn getting_stuck_inside_a_word_is_caught() {
+        // What Whisper wrote in Hindi, where the vowel is a letter of its own.
+        for (start, piece) in [("पूर्ष्", "व"), ("अपे", "वि"), ("पर", "ाश"), ("", "व्"), ("मिद्", "्श")] {
+            let word = format!("{start}{}", piece.repeat(24));
+            assert!(is_loop(&word), "{word}");
+            assert!(problems(&format!("और {word} है"), 3.0, "hi").contains(&Problem::Repeated));
+        }
+        for word in ["jajajajajaja", "Nooooooo", "Rindfleischetikettierungsüberwachung", "100000000000000000000", "—————————————————"] {
+            assert!(!is_loop(word), "{word}");
+        }
+    }
+
+    #[test]
+    fn only_loops_are_taken_out() {
+        let left = |text: &str| {
+            without_loops(words(text, 0.9)).iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(left(&format!("y entonces {}fue todo", "gol ".repeat(30))), "y entonces fue todo");
+        assert_eq!(left(&format!("así {}termina", "y luego otra vez ".repeat(12))), "así termina");
+        assert_eq!(left(&format!("एक {} दो", "वि".repeat(20))), "एक दो");
+        let shouted = format!("y {}qué golazo", "gol, Gol ".repeat(5));
+        assert_eq!(left(&shouted), shouted);
+        assert_eq!(left("no no no no lo sé"), "no no no no lo sé");
+        assert_eq!(left(""), "");
     }
 
     #[test]

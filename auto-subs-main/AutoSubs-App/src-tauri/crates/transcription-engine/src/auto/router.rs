@@ -4,7 +4,7 @@
 //! its own.
 
 use super::asr::{AsrEngine, LanguageListener, PARAKEET_LANGUAGES};
-use super::check::{judge, Problem, Verdict};
+use super::check::{judge, without_loops, Problem, Verdict};
 use super::sections::{same_word, Chunk, Span};
 use super::SAMPLE_RATE;
 use crate::types::WordTimestamp;
@@ -251,7 +251,7 @@ impl Router<'_> {
             // Without a single word, what surrounds it is the likely reason. That is
             // tried last.
             let silent = use_parakeet && phrase.words.is_empty();
-            let phrase = if phrase.verdict.is_fine() || silent {
+            let mut phrase = if phrase.verdict.is_fine() || silent {
                 phrase
             } else if !use_parakeet {
                 self.second_reading(audio, phrase, own, secs)?
@@ -260,6 +260,13 @@ impl Router<'_> {
             } else {
                 phrase
             };
+            if phrase.verdict.problems.contains(&Problem::Repeated) {
+                // Nobody said a loop. The phrase stays marked for review.
+                phrase.words = without_loops(phrase.words);
+                if phrase.words.is_empty() {
+                    phrase.verdict = judge(&[], secs, &phrase.language);
+                }
+            }
             if self.forced.is_some() {
                 out.push(phrase);
                 continue;
@@ -333,10 +340,20 @@ impl Router<'_> {
             return Ok(first);
         }
         let span = alone(audio, first.span, own);
-        let mut words = self.whisper.transcribe_again(span.of(audio.samples), &first.language)?;
-        shift(&mut words, span.start);
-        let verdict = judge(&words, secs, &first.language);
-        Ok(if verdict.score() > first.verdict.score() { Phrase { words, verdict, ..first } } else { first })
+        let mut best = first;
+        // The last one, only to get out of a loop.
+        for chance in [0.4, 0.8] {
+            let mut words = self.whisper.transcribe_again(span.of(audio.samples), &best.language, chance)?;
+            shift(&mut words, span.start);
+            let verdict = judge(&words, secs, &best.language);
+            if verdict.score() > best.verdict.score() {
+                best = Phrase { words, verdict, ..best };
+            }
+            if !best.verdict.problems.contains(&Problem::Repeated) {
+                break;
+            }
+        }
+        Ok(best)
     }
 
     fn second_opinion(&mut self, audio: Audio<'_>, first: Phrase, own: Span, secs: f64) -> Result<Phrase> {
@@ -605,6 +622,31 @@ mod tests {
         let out = recognise(Some(&mut p), &mut w, None, &speech, "tr");
         assert_eq!(out.iter().map(text).collect::<Vec<_>>(), ["bugün hava çok", "yarın yağmur yağacak"]);
         assert!(out.iter().all(|x| x.engine == "whisper-base" && x.reason == Reason::Unsupported));
+    }
+
+    #[test]
+    fn a_loop_is_read_again_and_never_written() {
+        let speech = [Span::new(10.0, 14.0)];
+        let stuck: &'static str = Box::leak(format!("एक दो {} तीन", "वि".repeat(40)).into_boxed_str());
+        let mut w = Fake::new("whisper-base", &[(stuck, 0.9), ("एक दो चार तीन", 0.6)]);
+        let out = recognise(None, &mut w, None, &speech, "hi");
+        assert_eq!((out.len(), text(&out[0]).as_str(), w.calls.len()), (1, "एक दो चार तीन", 2));
+        // With more chance when it is still stuck.
+        let mut w = Fake::new("whisper-base", &[(stuck, 0.9), (stuck, 0.9), ("एक दो चार तीन", 0.6)]);
+        let out = recognise(None, &mut w, None, &speech, "hi");
+        assert_eq!((out.len(), text(&out[0]).as_str(), w.calls.len()), (1, "एक दो चार तीन", 3));
+
+        // Never gets out: the rest stays, marked, and the voice there is heard alone.
+        let mut w = Fake::new("whisper-base", &[(stuck, 0.9), (stuck, 0.9), (stuck, 0.9), ("?", 0.1)]);
+        let out = recognise(None, &mut w, None, &speech, "hi");
+        assert_eq!((out.len(), text(&out[0]).as_str()), (1, "एक दो तीन"));
+        assert_eq!(out[0].verdict.problems, vec![Problem::Repeated]);
+
+        let all: &'static str = Box::leak("वान ".repeat(20).into_boxed_str());
+        let mut w = Fake::new("whisper-base", &[(all, 0.9), (all, 0.9), (all, 0.9)]);
+        let out = recognise(None, &mut w, Some(Forced::Whisper), &speech, "hi");
+        assert!(out[0].words.is_empty());
+        assert_eq!(out[0].verdict.problems, vec![Problem::NoText]);
     }
 
     #[test]

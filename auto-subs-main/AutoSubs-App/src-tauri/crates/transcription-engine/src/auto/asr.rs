@@ -37,8 +37,9 @@ pub trait AsrEngine {
     /// app expects. Engines that cannot be told the language ignore it.
     fn transcribe(&mut self, samples: &[f32], language: &str) -> Result<Vec<WordTimestamp>>;
 
-    /// Another reading of audio whose text came out wrong.
-    fn transcribe_again(&mut self, samples: &[f32], language: &str) -> Result<Vec<WordTimestamp>> {
+    /// Another reading of audio whose text came out wrong. `chance`, from 0 to 1, is how
+    /// far it may go from what sounds most likely.
+    fn transcribe_again(&mut self, samples: &[f32], language: &str, _chance: f32) -> Result<Vec<WordTimestamp>> {
         self.transcribe(samples, language)
     }
 }
@@ -186,9 +187,9 @@ impl AsrEngine for WhisperAsr {
         self.read(samples, language, SamplingStrategy::BeamSearch { beam_size: 5, patience: -1.0 }, 0.0)
     }
 
-    /// With some chance in it, which gets Whisper out of a loop.
-    fn transcribe_again(&mut self, samples: &[f32], language: &str) -> Result<Vec<WordTimestamp>> {
-        self.read(samples, language, SamplingStrategy::Greedy { best_of: 5 }, 0.4)
+    /// Chance gets Whisper out of a loop.
+    fn transcribe_again(&mut self, samples: &[f32], language: &str, chance: f32) -> Result<Vec<WordTimestamp>> {
+        self.read(samples, language, SamplingStrategy::Greedy { best_of: 5 }, chance)
     }
 }
 
