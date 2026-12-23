@@ -942,6 +942,7 @@
     "mode": {
       "label": "추가 방식",
       "newTrack": "새 트랙에 추가합니다. 나머지는 그대로입니다.",
+      "heavy": "타이틀 {{titles}}개는 Resolve를 느리게 합니다. 자막 트랙은 가볍습니다.",
       "textplus": {
         "name": "Text+ 타이틀",
         "description": "자막마다 꾸민 타이틀을 자동으로 넣습니다."

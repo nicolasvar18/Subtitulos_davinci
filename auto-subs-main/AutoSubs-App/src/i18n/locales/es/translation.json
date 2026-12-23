@@ -957,6 +957,7 @@
     "mode": {
       "label": "Cómo añadirlos",
       "newTrack": "Van en una pista nueva. Lo demás no se toca.",
+      "heavy": "{{titles}} títulos hacen lento a Resolve. La pista de subtítulos no.",
       "textplus": {
         "name": "Títulos Text+",
         "description": "Un título con estilo por subtítulo. Se colocan solos."

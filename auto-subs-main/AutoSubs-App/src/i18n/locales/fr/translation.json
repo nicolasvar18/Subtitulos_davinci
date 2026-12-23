@@ -957,6 +957,7 @@
     "mode": {
       "label": "Mode d’ajout",
       "newTrack": "Ils vont sur une nouvelle piste. Rien d’autre ne change.",
+      "heavy": "{{titles}} titres ralentissent Resolve. La piste de sous-titres, non.",
       "textplus": {
         "name": "Titres Text+",
         "description": "Un titre stylé par sous-titre, placé tout seul."

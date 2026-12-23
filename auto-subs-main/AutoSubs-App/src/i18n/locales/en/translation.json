@@ -957,6 +957,7 @@
     "mode": {
       "label": "How to add them",
       "newTrack": "They go on a new track. Nothing else changes.",
+      "heavy": "{{titles}} titles make Resolve slow. The subtitle track doesn’t.",
       "textplus": {
         "name": "Text+ titles",
         "description": "One styled title per caption, placed for you."

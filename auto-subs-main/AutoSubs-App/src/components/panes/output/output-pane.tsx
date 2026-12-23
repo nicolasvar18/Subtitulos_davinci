@@ -40,6 +40,9 @@ import { EditorPicker } from "@/components/shared/editor-picker";
 import { createPortal } from "react-dom";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 
+/** Resolve keeps about 2 MB for each title until it is closed. */
+const HEAVY_TITLES = 1000;
+
 interface OutputPaneProps {
   isConnected: boolean;
   onExport: (format: ExportFormat) => Promise<void>;
@@ -370,6 +373,12 @@ export function OutputPane({ isConnected, onExport, children }: OutputPaneProps)
                 </span>
               </button>
             </div>
+          )}
+
+          {editorConnected && isTextPlus && !isInserting && !insertion.inserted && subtitles.length >= HEAVY_TITLES && (
+            <p className="px-5 pt-2 text-xs text-muted-foreground">
+              {t("captions.mode.heavy", { titles: subtitles.length })}
+            </p>
           )}
 
           <div className="flex flex-wrap justify-end gap-2 px-3.5 pb-3.5 pt-2">

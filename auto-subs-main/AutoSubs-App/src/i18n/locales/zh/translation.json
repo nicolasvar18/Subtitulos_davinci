@@ -942,6 +942,7 @@
     "mode": {
       "label": "添加方式",
       "newTrack": "字幕会放在新轨道上，其他内容不变。",
+      "heavy": "{{titles}} 个标题会让 Resolve 变慢，字幕轨道则不会。",
       "textplus": {
         "name": "Text+ 标题",
         "description": "每条字幕一个带样式的标题，自动放好。"
