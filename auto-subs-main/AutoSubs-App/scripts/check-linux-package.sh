@@ -20,7 +20,7 @@ out=$(realpath "$4")
 here=$(realpath "$(dirname "$0")")
 speech=$(realpath "$here/../src-tauri/tests/speech")
 file=$(basename "$package")
-script=Fusion/Scripts/Utility/AutoSubs.lua
+script=/home/person/.local/share/DaVinciResolve/Fusion/Scripts/Utility/AutoSubs.lua
 display=:$((RANDOM % 900 + 100))
 
 Xvfb "$display" -screen 0 1280x800x24 -ac >/dev/null 2>&1 &
@@ -41,6 +41,8 @@ as_user() { docker exec -u person -w /home/person -e HOME=/home/person "$contain
 
 echo "== Installing $file on $image"
 as_root 'grep PRETTY_NAME /etc/os-release; useradd -m person'
+# Resolve makes this folder the first time it is opened. The script goes there.
+as_user 'mkdir -p .local/share/DaVinciResolve'
 case $file in
   *.deb)
     as_root "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends /package/$file" >/dev/null
@@ -64,11 +66,14 @@ case $file in
 esac
 if [[ $file != *.AppImage ]]; then
   as_root "ldd /usr/bin/autosubs | tee /dev/stderr | { ! grep 'not found'; }"
-  # The script for Resolve, and what it loads from the folder it names.
-  as_root "
-    folder=\$(grep -om1 '\[\[/usr/lib/[^]]*' /opt/resolve/$script | tr -d '[')
+  # The script for Resolve, which the user can change, and what it loads from the folder
+  # it names. In Resolve's folder for everybody too it would be in the menu twice.
+  as_user "
+    test -O $script
+    folder=\$(grep -om1 '\[\[/usr/lib/[^]]*' $script | tr -d '[')
     test -f \"\$folder/modules/bootstrap.lua\"
-    test -f \"\$folder/caption-bin.drb\""
+    test -f \"\$folder/caption-bin.drb\"
+    test ! -e /opt/resolve"
 fi
 
 echo "== Without internet from here on"
@@ -86,8 +91,6 @@ docker cp "$container:/home/person/out/." "$out"
 node "$here/check-transcripts.mjs" "$out"
 
 echo "== The window"
-# Resolve makes this folder the first time it is opened. The app adds its script there.
-as_user 'mkdir -p .local/share/DaVinciResolve'
 docker exec -d -u person -w /home/person -e HOME=/home/person "$container" \
   bash -c "$program > window.log 2>&1 & echo \$! > window.pid; wait"
 for _ in $(seq 60); do
@@ -102,7 +105,8 @@ as_user 'cat window.log; kill -0 $(cat window.pid)'
 colours=$(identify -format %k "$out/window.png")
 echo "colours on the screen: $colours"
 [ "$colours" -gt 200 ]
-as_user "test -f .local/share/DaVinciResolve/$script"
+# The script as the app writes it, with the folder where both leave their messages.
+as_user "grep -qF '[[/home/person/' $script"
 
 if [[ $file != *.AppImage ]]; then
   echo "== Removing it"
@@ -111,8 +115,7 @@ if [[ $file != *.AppImage ]]; then
     *.rpm) as_root "rpm -e \$(rpm -qp --qf '%{NAME}' /package/$file)" ;;
   esac
   as_root "
-    for left in /usr/bin/autosubs /usr/lib/AutoSubs /usr/lib/autosubs /opt/resolve/$script \
-      /home/person/.local/share/DaVinciResolve/$script; do
+    for left in /usr/bin/autosubs /usr/lib/AutoSubs /usr/lib/autosubs $script; do
       [ ! -e \"\$left\" ] || { echo \"\$left is still there\"; exit 1; }
     done"
 fi

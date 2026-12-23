@@ -79,7 +79,7 @@
           "gstreamer1.0-plugins-good"
         ],
         "files": {
-          "/opt/resolve/Fusion/Scripts/Utility/AutoSubs.lua": "gen-resolve-linux/AutoSubs.lua",
+          "/usr/lib/autosubs/AutoSubs.lua": "gen-resolve-linux/AutoSubs.lua",
           "/etc/xdg/autostart/com.autosubs.resolve-launcher.desktop": "gen-resolve-linux/com.autosubs.resolve-launcher.desktop",
           "/usr/lib/autosubs/libonnxruntime.so": "runtime/libonnxruntime.so"
         }
@@ -91,14 +91,15 @@
         "epoch": 0,
         "release": "1",
         "depends": [
-          "libvulkan.so.1()(64bit)"
+          "libvulkan.so.1()(64bit)",
+          "util-linux"
         ],
         "recommends": [
           "gstreamer1-plugins-base",
           "gstreamer1-plugins-good"
         ],
         "files": {
-          "/opt/resolve/Fusion/Scripts/Utility/AutoSubs.lua": "gen-resolve-linux/AutoSubs.lua",
+          "/usr/lib/autosubs/AutoSubs.lua": "gen-resolve-linux/AutoSubs.lua",
           "/etc/xdg/autostart/com.autosubs.resolve-launcher.desktop": "gen-resolve-linux/com.autosubs.resolve-launcher.desktop",
           "/usr/lib/autosubs/libonnxruntime.so": "runtime/libonnxruntime.so"
         }

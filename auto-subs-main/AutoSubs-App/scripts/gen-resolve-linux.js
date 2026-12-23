@@ -5,12 +5,11 @@
 // the app (resolve_scripts.rs, also behind the NSIS hook) and the macOS
 // postinstall fill in its install paths.
 //
-// Also generates the launcher shipped inside the Linux deb/rpm packages
-// (installed to /opt/resolve/Fusion/Scripts via tauri.conf.json's `files` map).
-// The templates in src-tauri/resources carry [[__AUTOSUBS_*__]] placeholders
-// that the app substitutes at startup; the packages need the same substitution
-// done at build time with the fixed Linux install paths so the bridge exists
-// before the app first runs.
+// Also generates the launcher shipped inside the Linux deb/rpm packages, which
+// linux/postinst.sh copies into the Resolve folder of each user. The templates in
+// src-tauri/resources carry [[__AUTOSUBS_*__]] placeholders that the app substitutes
+// at startup; the packages need the same substitution done at build time with the
+// fixed Linux install paths so the bridge exists before the app first runs.
 //
 // Runs as part of `npm run build:tauri-prep`. The Linux output goes to
 // src-tauri/gen-resolve-linux/ (gitignored).

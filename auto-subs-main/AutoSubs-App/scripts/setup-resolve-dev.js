@@ -28,11 +28,8 @@ function getResolveScriptsPath() {
       // installs into via resolve_scripts.rs, so the dev launcher lands
       // alongside the paths the app already knows about.
       //
-      // Deliberately NOT /opt/resolve/Fusion/Scripts/Utility: that tree is
-      // where the deb/rpm packages install the production launcher, and it is
-      // root-owned in a standard install, so writing there both needs sudo and
-      // races the release launcher. Resolve scans the per-user tree as well,
-      // so nothing is lost by staying out of /opt.
+      // Deliberately NOT /opt/resolve/Fusion/Scripts/Utility: it is root-owned
+      // in a standard install, and Resolve scans the per-user tree as well.
       return path.join(os.homedir(), '.local', 'share', 'DaVinciResolve', 'Fusion', 'Scripts', 'Utility');
 
     default:
