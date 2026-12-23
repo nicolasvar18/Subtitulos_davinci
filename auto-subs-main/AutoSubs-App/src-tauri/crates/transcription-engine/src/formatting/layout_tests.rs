@@ -594,11 +594,17 @@ fn recognition_details_follow_the_words() {
     assert_eq!(cues[0].asr.as_ref().unwrap().review, ["language_uncertain", "low_confidence"]);
 
     // The same confidence means more doubt in Parakeet than in Whisper.
-    let marked = |engine: &str| {
-        let cues = process_segments(&[with_confidence(recognized(speech("Hola."), engine, "es"), &[0.8])], &styled("es", FormatStyle::Film));
-        !cues[0].asr.as_ref().unwrap().review.is_empty()
+    let marked = |engine: &str, language: &str, confidence: f32| {
+        let said = with_confidence(recognized(speech("Hola."), engine, language), &[confidence]);
+        !process_segments(&[said], &styled(language, FormatStyle::Film))[0].asr.as_ref().unwrap().review.is_empty()
     };
-    assert!(marked("parakeet") && !marked("whisper-base"));
+    assert!(marked("parakeet", "es", 0.8) && !marked("whisper-base", "es", 0.8));
+
+    // Whisper base is sure of itself even where it gets most of the words wrong.
+    for (language, bad) in [("ar", true), ("hi", true), ("vi", true), ("ja", false), ("tr", false), ("zh", false)] {
+        assert_eq!(marked("whisper-base", language, 0.99), bad, "{language}");
+    }
+    assert!(!marked("parakeet", "uk", 0.99), "Parakeet writes Ukrainian well");
 
     // A section marked for its mean passes the mark on only where it belongs.
     let mut section = recognized(speech("Esto se entiende bien. Pero aquí no se entendía nada de nada."), "parakeet", "es");

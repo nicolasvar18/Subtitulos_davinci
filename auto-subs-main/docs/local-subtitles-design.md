@@ -68,7 +68,7 @@ Every segment and cue may carry `asr` (absent for transcripts made by other mode
 - `engine`: `parakeet` or `whisper-base`.
 - `confidence`: mean word confidence, 0 to 1.
 - `reason`: why that engine was used. `supported` (Parakeet knows the language), `unsupported` (language outside Parakeet's list), `parakeet_failed` (its text did not pass validation, Whisper won), `parakeet_kept` (validation failed twice and Whisper was not better), `parakeet_unavailable` (could not load), `manual` (engine or language forced for a section).
-- `review`: absent or empty when nothing looks wrong. Codes: `low_confidence` (mean word confidence under 0.85 for Parakeet and 0.75 for Whisper base, where one word in three starts to be wrong), `wrong_script`, `wrong_language`, `too_fast`, `too_slow`, `repeated`, `language_uncertain`.
+- `review`: absent or empty when nothing looks wrong. Codes: `low_confidence` (mean word confidence under 0.85 for Parakeet and 0.75 for Whisper base, where one word in three starts to be wrong; and always for Whisper base in the languages where it gets more than that wrong on average, like Arabic or Hindi, because it is just as sure of the wrong words there), `wrong_script`, `wrong_language`, `too_fast`, `too_slow`, `repeated`, `language_uncertain`.
 
 A caption takes these from the segment most of it comes from, except what its own words can tell: `confidence` is theirs and decides `low_confidence`, and `too_fast` is added when the caption still reads at more than 1.35 times the limit of its style after all the time it could be given.
 
@@ -91,6 +91,8 @@ Progress labels, in order: `progressSteps.prepare.normalize`, `progressSteps.ana
 ### Commands
 
 Failures are `code: sentence`. The codes for models are `models_missing`, `no_network`, `download_stalled`, `http_error`, `disk_full`, `bad_hash`, `cancelled`, `unknown_model`, `not_a_folder` and `io_error`; for sections, `audio_missing` and `bad_range`.
+
+The models are in `models`, inside the app's local data folder. On macOS and Linux version 3 kept them in the folder for caches, which cleaning programs empty; those are moved the first time.
 
 - `missing_models({ options })` returns `[{ id, sizeBytes, source, license, licenseUrl, attribution, commercialUse }]`: what a run would have to download. The app asks before downloading.
 - `ensure_models({ request })` downloads only with `request.allowDownload`. Without it, and in `transcribe_audio` always, a missing model is `models_missing`.

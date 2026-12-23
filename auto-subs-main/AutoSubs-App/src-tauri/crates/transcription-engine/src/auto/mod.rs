@@ -19,6 +19,7 @@ mod router;
 mod sections;
 mod speakers;
 
+use crate::formatting::is_doubtful;
 use crate::types::{Segment, SegmentAsr, WordTimestamp};
 use crate::vad::{VadSettings, Voice};
 use asr::{languages, AsrEngine, Cancelled, LanguageListener, ParakeetAsr, WhisperAsr, PARAKEET_LANGUAGES};
@@ -468,7 +469,7 @@ fn describe(phrase: &Phrase, confidence: Option<f32>) -> SegmentAsr {
         .filter(|p| !matches!(p, Problem::NoText | Problem::LowConfidence))
         .map(|p| p.code().to_string())
         .collect();
-    if confidence.is_some_and(|c| c < check::review_confidence(phrase.engine)) {
+    if is_doubtful(phrase.engine, &phrase.language, confidence) {
         review.push(Problem::LowConfidence.code().to_string());
     }
     if phrase.language_confidence.is_some_and(|c| c < SURE_LANGUAGE) {

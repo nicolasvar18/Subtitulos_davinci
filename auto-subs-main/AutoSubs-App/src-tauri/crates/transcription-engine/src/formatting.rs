@@ -106,12 +106,25 @@ const SEGMENT_BREAK_GAP_SEC: f64 = 0.3;
 /// treated as a continuation and suppressing sentence-end line breaks.
 const SUBWORD_GAP_SEC: f64 = 0.03;
 
-/// Mean word confidence, from 0 to 1, below which a person should look at the
-/// text: where one word in three starts to be wrong, measured on speech the
-/// engines had never seen. Nearly every clip of Parakeet is over 0.95, while
-/// Whisper base is often unsure of words that are right.
-pub fn review_confidence(engine: &str) -> f32 {
-    if engine == "parakeet" { 0.85 } else { 0.75 }
+/// Languages that Whisper base writes with fewer than one word in three wrong,
+/// by its own paper (arXiv 2212.04356, table 13, FLEURS). Chinese is at 34 %
+/// there and at 26 % with the characters as this engine writes them.
+const WHISPER_BASE_WRITES: [&str; 15] =
+    ["ca", "de", "en", "es", "fr", "id", "it", "ja", "ko", "nl", "pl", "pt", "ru", "tr", "zh"];
+
+/// Whether a person should look at a text, given the mean confidence of its
+/// words from 0 to 1: that is where one word in three starts to be wrong,
+/// measured on speech the engines had never seen. Nearly every clip of Parakeet
+/// is over 0.95, while Whisper base is often unsure of words that are right.
+/// In the languages it can't write it is just as sure of the wrong ones, so
+/// there its confidence says nothing.
+pub fn is_doubtful(engine: &str, language: &str, confidence: Option<f32>) -> bool {
+    let limit = match engine {
+        "parakeet" => 0.85,
+        _ if !WHISPER_BASE_WRITES.contains(&language) => return true,
+        _ => 0.75,
+    };
+    confidence.is_some_and(|confidence| confidence < limit)
 }
 
 /// A line limit this long or longer is none: nothing is laid out, and speech
@@ -1668,7 +1681,7 @@ fn cue_recognition(toks: &[&Tok], segments: &[Segment]) -> Option<SegmentAsr> {
         asr.confidence = Some((total / letters * 1000.0).round() / 1000.0);
         asr.review.retain(|code| code != "low_confidence");
     }
-    if asr.confidence.is_some_and(|confidence| confidence < review_confidence(&asr.engine)) {
+    if is_doubtful(&asr.engine, &asr.language, asr.confidence) {
         add_review(&mut asr, "low_confidence");
     }
     Some(asr)

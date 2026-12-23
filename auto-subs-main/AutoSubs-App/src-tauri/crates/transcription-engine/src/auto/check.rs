@@ -12,9 +12,6 @@ use unicode_normalization::char::is_combining_mark;
 use super::sections::same_word;
 use crate::types::WordTimestamp;
 
-/// The formatter marks each subtitle by the same limit as whole sections.
-pub use crate::formatting::review_confidence;
-
 /// Mean word confidence under which a section is worth a second opinion. Clean
 /// speech never gets there; with loud music behind it, asking again fixes some.
 pub const RETRY_CONFIDENCE: f32 = 0.8;
