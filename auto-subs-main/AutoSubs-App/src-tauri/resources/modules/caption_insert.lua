@@ -157,9 +157,14 @@ local function remove_tracks(timeline, tracks)
 end
 
 -- Remove the tracks made here. One where the user has put something meanwhile
--- only loses our clips. Returns whether everything of ours is gone.
-local function roll_back(ctx, timeline, tracks)
-    return env.on_timeline(ctx.project(), timeline, function() return remove_tracks(timeline, tracks) end)
+-- only loses our clips. `playhead` is where it was, if it moved. Returns whether
+-- everything of ours is gone.
+local function roll_back(ctx, timeline, tracks, playhead)
+    return env.on_timeline(ctx.project(), timeline, function()
+        local clean = remove_tracks(timeline, tracks)
+        if playhead then call(timeline, "SetCurrentTimecode", playhead) end
+        return clean
+    end)
 end
 
 -- ---------------------------------------------------------------------------
@@ -275,7 +280,7 @@ local function place_lane(ctx, timeline, lane, track, template, report)
         end
         -- The answer doesn't prove that a clip is there, but it does tell which
         -- ones are ours to take away again.
-        local made = call(pool, "AppendToTimeline", clips)
+        local made = env.append(pool, timeline, clips)
         for _, item in ipairs(type(made) == "table" and made or {}) do
             local id = call(item, "GetUniqueId")
             if id then track.ids[id] = true end
@@ -422,6 +427,7 @@ local function add_textplus(ctx, request)
         end
     end
 
+    local playhead = call(timeline, "GetCurrentTimecode")
     local tracks, placed, fit, untimed = {}, {}, nil, 0
     local count = 0
     local function report(stage, total)
@@ -475,7 +481,7 @@ local function add_textplus(ctx, request)
     if not ok then
         local reply = as_error(err)
         reply.requested, reply.placed = #segments, 0
-        reply.rolledBack = roll_back(ctx, timeline, tracks)
+        reply.rolledBack = roll_back(ctx, timeline, tracks, playhead)
         reply.mismatches = reply.mismatches or {}
         return reply
     end

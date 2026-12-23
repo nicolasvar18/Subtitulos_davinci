@@ -605,6 +605,7 @@ local function scenarios(sandbox)
         function(app, _, tl)
             mock.occupy(tl, "video", 1, 0, 2000)
             mock.occupy(tl, "video", 3, 0, 48)
+            tl:SetMarkInOut(24, 480)
             local before = mock.snapshot(tl)
             local request = add_request({ { 0, 1, "Hola" }, { 2, 3 } }, { trackIndex = "1", conflictMode = "replace" })
             local reply = app:ask("AddSubtitles", request)
@@ -620,7 +621,7 @@ local function scenarios(sandbox)
             tl:DeleteTrack("video", 5)
             tl:DeleteTrack("video", 4)
             tl.timecode = "00:00:00:00"
-            same(mock.snapshot(tl), before, "the user's tracks are untouched")
+            same(mock.snapshot(tl), before, "the user's tracks and marks are untouched")
         end)
 
     scene("captions that overlap or fall outside", { timeline = { length = 24 * 10 } }, function(app, _, tl)
@@ -682,6 +683,9 @@ local function scenarios(sandbox)
         opts.timeline = opts.timeline or { video = { {}, {} } }
         scene(name, opts, function(app, world, tl)
             mock.occupy(tl, "video", 2, 0, 480)
+            -- Only one of the two, as the user may have them.
+            tl:SetMarkInOut(12, nil, "video")
+            tl:SetMarkInOut(nil, 240, "audio")
             local before = mock.snapshot(tl)
             prepare(app, world, tl)
             local request = add_request({ { 0, 1 }, { 1, 2 }, { 2, 3 }, { 3, 4 } }, { templateName = opts.template })
@@ -1121,7 +1125,9 @@ local function scenarios(sandbox)
         local id = app:post("ExportAudio", { inputTracks = { "1" }, outputDir = app.out })
         while (world.start_refusals or 0) > 0 do coroutine.yield() end
         mock.write_file(app.dir .. "/cancel-" .. id, "\n")
-        same(app:wait_for(id).code, "render_cancelled", "while it begins")
+        local answer = app:wait_for(id)
+        same(answer.code, "render_cancelled", "while it begins")
+        check(type(answer.path) == "string", "with the partial file to delete", answer.path)
         same(mock.snapshot(tl), before, "the timeline is given back")
         same(#world.render.jobs, 0, "and nothing renders")
     end)
@@ -1162,6 +1168,7 @@ local function scenarios(sandbox)
             page = page, timeline = { video = { {}, { enabled = false } }, subtitle = { {} }, timecode = "00:00:03:00" },
         }, function(app, world, tl)
             mock.occupy(tl, "video", 1, 0, 480)
+            tl.marks.video = { ["in"] = 24, out = 100 }
             local before = mock.snapshot(tl)
             local result = app:ask("GeneratePreview", { templateName = "Basic Template", exportDir = app.out,
                 presetSettings = {}, language = "ja" })
@@ -1196,6 +1203,7 @@ local function scenarios(sandbox)
     end
 
     scene("preset editing", { timeline = { video = { {} }, timecode = "00:00:03:00" } }, function(app, world, tl)
+        tl:SetMarkInOut(24, 100)
         local before = mock.snapshot(tl)
         same(app:ask("OpenPresetEdit", { initialSettings = { Font = "Arial" } }).ok, true, "opens")
         same(#tl.tracks.video, 2, "on a temporary track")

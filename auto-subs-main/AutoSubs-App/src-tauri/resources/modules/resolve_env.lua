@@ -115,6 +115,53 @@ function M.set_tracks(resolve, timeline, wanted)
     return pending
 end
 
+-- The In and Out points of a timeline, for restore_marks. nil when they can't be read.
+function M.read_marks(timeline)
+    local marks = M.call(timeline, "GetMarkInOut")
+    if type(marks) ~= "table" then return nil end
+    local copy = {}
+    for _, kind in ipairs({ "video", "audio" }) do
+        local m = type(marks[kind]) == "table" and marks[kind] or {}
+        copy[kind] = { ["in"] = m["in"], out = m["out"] }
+    end
+    return copy
+end
+
+-- Put the In and Out points back if they aren't there. Not on the Deliver page, which
+-- loses the Out point. Returns whether they are as they were.
+function M.restore_marks(timeline, marks)
+    local function as_before()
+        local now = M.read_marks(timeline)
+        if not now then return false end
+        for _, kind in ipairs({ "video", "audio" }) do
+            if now[kind]["in"] ~= marks[kind]["in"] or now[kind].out ~= marks[kind].out then return false end
+        end
+        return true
+    end
+    if not marks or as_before() then return true end
+    for _, kind in ipairs({ "video", "audio" }) do
+        local m = marks[kind]
+        M.call(timeline, "ClearMarkInOut", kind)
+        -- The user may have set only one of the two; nil leaves the other out.
+        if m["in"] ~= nil or m.out ~= nil then
+            M.call(timeline, "SetMarkInOut", m["in"], m.out, kind)
+        end
+    end
+    return as_before()
+end
+
+-- Put clips on the timeline that is open. Resolve clears its In and Out points when it
+-- does (measured on 21.0.4.5), and those are the user's. The playhead ends up after the
+-- last clip.
+function M.append(pool, timeline, clips)
+    local marks = M.read_marks(timeline)
+    local items = M.call(pool, "AppendToTimeline", clips)
+    if not M.restore_marks(timeline, marks) then
+        print("[AutoSubs] Could not put the In and Out points back")
+    end
+    return items
+end
+
 -- One of the project's timelines by unique id, or nil.
 function M.timeline_by_id(project, id)
     for i = 1, id and M.call(project, "GetTimelineCount") or 0 do

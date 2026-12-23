@@ -505,6 +505,8 @@ local function new_pool(world)
                 results[n] = dead_handle()
             end
         end
+        -- Measured: the In and Out points go, and the playhead ends up after the last clip.
+        tl.marks, tl.timecode = { video = {}, audio = {} }, "after the last clip"
         return results
     end
     return pool

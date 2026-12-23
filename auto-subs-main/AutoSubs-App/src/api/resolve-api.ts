@@ -110,6 +110,7 @@ export async function exportAudio(
     exportRange,
     timelineId: timelineId || undefined,
   });
+  await discardPartialAudio(data);
 
   // Surface any Resolve-side error with underlying detail so the frontend
   // error dialog can show it to the user.

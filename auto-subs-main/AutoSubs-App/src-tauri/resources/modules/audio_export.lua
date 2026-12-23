@@ -25,7 +25,7 @@
 local env = AutoSubs_require("resolve_env")
 local files = AutoSubs_require("files")
 local timecode = AutoSubs_require("timecode")
-local call = env.call
+local call, read_marks = env.call, env.read_marks
 
 local M = {}
 
@@ -84,38 +84,6 @@ local function set_tracks(ctx, timeline, wanted)
     for i, on in ipairs(wanted) do tracks[i] = { kind = "audio", index = i, on = on } end
     for n, track in ipairs(env.set_tracks(ctx.resolve, timeline, tracks)) do stuck[n] = track.index end
     return stuck
-end
-
-local function read_marks(timeline)
-    local marks = call(timeline, "GetMarkInOut")
-    if type(marks) ~= "table" then return nil end
-    local copy = {}
-    for _, kind in ipairs({ "video", "audio" }) do
-        local m = type(marks[kind]) == "table" and marks[kind] or {}
-        copy[kind] = { ["in"] = m["in"], out = m["out"] }
-    end
-    return copy
-end
-
-local function same_marks(a, b)
-    for _, kind in ipairs({ "video", "audio" }) do
-        if a[kind]["in"] ~= b[kind]["in"] or a[kind].out ~= b[kind].out then return false end
-    end
-    return true
-end
-
-local function restore_marks(timeline, marks)
-    if not marks then return true end
-    for _, kind in ipairs({ "video", "audio" }) do
-        local m = marks[kind]
-        call(timeline, "ClearMarkInOut", kind)
-        -- The user may have set only one of the two; nil leaves the other out.
-        if m["in"] ~= nil or m.out ~= nil then
-            call(timeline, "SetMarkInOut", m["in"], m.out, kind)
-        end
-    end
-    local now = read_marks(timeline)
-    return now ~= nil and same_marks(now, marks)
 end
 
 local function return_to_page(ctx, page)
@@ -215,7 +183,7 @@ local function restore_state(ctx, project, timeline, state)
     end
     local function restore_timeline()
         call(ctx.resolve, "OpenPage", "edit")
-        if not restore_marks(timeline, state.marks) then
+        if not env.restore_marks(timeline, state.marks) then
             problems[#problems + 1] = "the In and Out points"
         end
         local stuck = set_tracks(ctx, timeline, state.tracks)
@@ -594,6 +562,8 @@ function M.start(ctx, request)
     if not ok then
         local problems = close(ctx, job)
         local result = with_restore(failure(start_err), problems)
+        -- The render may have written something before it was stopped.
+        result.path = job.audio and job.audio.path
         print("[AutoSubs] Audio export did not start: " .. result.message .. " " .. result.detail)
         return result
     end

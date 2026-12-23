@@ -806,7 +806,7 @@ local function place_sample_clip(timeline, template)
     if not trackIndex then return nil, "Resolve did not add a video track. The timeline may be locked." end
     local rate = timecode.rate_of(timeline)
     local fps = timecode.rate(template.fps) or rate
-    local items = call_api(mediaPool, "AppendToTimeline", { {
+    local items = resolve_env.append(mediaPool, timeline, { {
         mediaPoolItem = template.item,
         mediaType = 1,
         startFrame = 0,

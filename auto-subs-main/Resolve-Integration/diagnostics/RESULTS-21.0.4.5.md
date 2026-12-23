@@ -55,6 +55,10 @@ second. Afterwards the timeline is read again and compared with the exact times.
   overlap.
 - It works from every page: 4 of 4 captions from each one in 1.3 to 2.8 s. Resolve ends
   on the Edit page with the playhead on the first caption.
+- `AppendToTimeline` clears the In and Out points and leaves the playhead after the clip.
+  Adding a track, reading a composition, moving the playhead and deleting a track don't.
+  The script puts the points back after every call, and the playhead too when the captions
+  are taken away again.
 
 ### How long a title gets
 

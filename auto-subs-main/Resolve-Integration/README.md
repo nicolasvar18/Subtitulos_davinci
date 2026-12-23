@@ -86,6 +86,7 @@ Measured on 21.0.4.5. Each of these calls reports success, or nothing at all:
 | `SetTrackEnable`, `AddTrack`, `DeleteClips` on a timeline that isn't open | Do nothing. Its tracks all read as disabled |
 | `AppendToTimeline` over an occupied slot | Returns a dead item and adds nothing |
 | `AppendToTimeline` on the Cut and Color pages | Opens the Edit page |
+| `AppendToTimeline` with a clip that is added | Clears the In and Out points of the timeline and leaves the playhead after the clip. Use `resolve_env.append`, which puts the points back |
 | `ExportCurrentFrameAsStill` on the Edit page | Exports what the viewer shows, which may be a clip of the media pool |
 | `SetSetting("timelineFrameRate", ...)` on a timeline | Takes 24, 25, 30, 50 and 60. A fractional rate only when it is the project's own |
 | `GetCurrentTimecode` on the Fusion and Media pages, `GetCurrentPage` during a render | nil |
