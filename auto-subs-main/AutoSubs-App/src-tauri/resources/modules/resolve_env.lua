@@ -89,6 +89,32 @@ function M.is_connected(resolve)
     return found and method ~= nil
 end
 
+-- Turn tracks on or off and check that it happened: on the Deliver page Resolve says
+-- yes and does nothing. `wanted` lists { kind, index, on }. Returns the ones that would
+-- not change.
+function M.set_tracks(resolve, timeline, wanted)
+    local function wrong()
+        local list = {}
+        for _, track in ipairs(wanted) do
+            if (M.call(timeline, "GetIsTrackEnabled", track.kind, track.index) == true) ~= track.on then
+                list[#list + 1] = track
+            end
+        end
+        return list
+    end
+    local pending = wrong()
+    for attempt = 1, 3 do
+        if #pending == 0 then break end
+        if attempt > 1 then bmd.wait(0.2) end
+        M.call(resolve, "OpenPage", "edit")
+        for _, track in ipairs(pending) do
+            M.call(timeline, "SetTrackEnable", track.kind, track.index, track.on)
+        end
+        pending = wrong()
+    end
+    return pending
+end
+
 -- One of the project's timelines by unique id, or nil.
 function M.timeline_by_id(project, id)
     for i = 1, id and M.call(project, "GetTimelineCount") or 0 do

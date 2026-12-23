@@ -1,8 +1,8 @@
 -- Where each caption goes, worked out before anything touches the timeline.
 --
 -- Pure functions, no Resolve calls: they turn transcript times into absolute
--- frames, spread the captions over tracks so nothing overlaps, build the SRT for
--- Resolve's timecode import, and compare what ended up on a track with the plan.
+-- frames, see that nothing overlaps on a track, build the SRT for Resolve's timecode
+-- import, and compare what ended up on a track with the plan.
 --
 ---@diagnostic disable: undefined-global
 local timecode = AutoSubs_require("timecode")
@@ -17,31 +17,50 @@ local function is_blank(text)
     return type(text) ~= "string" or text:match("^%s*$") ~= nil
 end
 
--- Spread the captions of one track so none overlaps the next. Resolve drops a
--- clip whose slot is taken without saying so. An overlap ends the earlier
--- caption where the next one starts; when that would leave it shorter than
--- `min_duration`, the next one moves to an overflow track instead.
-local function without_overlaps(cues, min_duration)
+-- Nobody reads a caption in less than this many seconds.
+local SHORTEST_READ = 0.5
+-- An overlap of so many frames is only rounding.
+local ROUNDING = 2
+
+-- Two captions as one, the second below the first.
+local function joined(a, b)
+    local words
+    if type(a.words) == "table" and type(b.words) == "table" then
+        words = {}
+        for _, list in ipairs({ a.words, b.words }) do
+            for _, word in ipairs(list) do words[#words + 1] = word end
+        end
+    end
+    return { text = a.text .. "\n" .. b.text, words = words, speaker_id = a.speaker_id, asr = a.asr }
+end
+
+-- The captions of one track with no overlaps: Resolve drops a clip whose slot is taken
+-- without saying so. An overlap ends the earlier caption where the next one starts. When
+-- that leaves no time to read it, as with two people who speak at once, both are shown
+-- together. Returns the captions, how many were cut and how many joined the one before.
+local function without_overlaps(cues, min_duration, readable)
     table.sort(cues, function(a, b)
         if a.start ~= b.start then return a.start < b.start end
         return a.index < b.index
     end)
-    local kept, overflow, shortened = {}, {}, 0
+    local kept, shortened, together = {}, 0, 0
     for _, cue in ipairs(cues) do
         local last = kept[#kept]
-        if last and cue.start < last.start + last.duration then
-            if cue.start - last.start >= min_duration then
-                last.duration = cue.start - last.start
-                shortened = shortened + 1
-                kept[#kept + 1] = cue
-            else
-                overflow[#overflow + 1] = cue
-            end
-        else
+        local over = last and last.start + last.duration - cue.start or 0
+        local left = last and cue.start - last.start
+        if over <= 0 then
             kept[#kept + 1] = cue
+        elseif left >= min_duration and (left >= readable or over <= ROUNDING) then
+            last.duration = left
+            if over > ROUNDING then shortened = shortened + 1 end
+            kept[#kept + 1] = cue
+        else
+            last.duration = math.max(last.duration, left + cue.duration)
+            last.segment = joined(last.segment, cue.segment)
+            together = together + 1
         end
     end
-    return kept, overflow, shortened
+    return kept, shortened, together
 end
 
 --[[
@@ -55,16 +74,19 @@ end
       lane_of      - optional function(segment) naming the track a caption
                      belongs to; captions with the same name share one
 
-    Returns { lanes, planned, shortened, skipped }:
-      lanes   - in order of first use, each { key, overflow, cues } where a cue is
-                { index, start, duration, text } in absolute frames
-      skipped - { index, reason }, reason "times" | "empty" | "outside"
+    Returns { lanes, planned, shortened, together, skipped }:
+      lanes     - in order of first use, each { key, cues } where a cue is
+                  { index, start, duration, segment } in absolute frames
+      planned   - captions of the transcript that are in them
+      shortened - captions that end earlier because the next one starts
+      together  - captions shown with the one before
+      skipped   - { index, reason }, reason "times" | "empty" | "outside"
 ]]
 function M.plan(segments, opts)
     local rate, first, stop = opts.rate, opts.start_frame, opts.end_frame
     local min_duration = math.max(1, opts.min_duration or 1)
     local order, by_key, skipped = {}, {}, {}
-    local planned, shortened = 0, 0
+    local planned, shortened, together = 0, 0, 0
 
     for index, segment in ipairs(segments) do
         local from, to = segment["start"], segment["end"]
@@ -90,7 +112,7 @@ function M.plan(segments, opts)
                     index = index,
                     start = start_frame,
                     duration = math.max(end_frame - start_frame, min_duration),
-                    text = segment.text,
+                    segment = segment,
                 })
                 planned = planned + 1
             end
@@ -100,36 +122,14 @@ function M.plan(segments, opts)
         end
     end
 
+    local readable = timecode.to_frames(SHORTEST_READ, rate)
     local lanes = {}
-    for _, key in ipairs(order) do
-        local rest, level = by_key[key], 0
-        while #rest > 0 do
-            local kept, overflow, cut = without_overlaps(rest, min_duration)
-            lanes[#lanes + 1] = { key = key, overflow = level, cues = kept }
-            shortened = shortened + cut
-            rest, level = overflow, level + 1
-        end
+    for n, key in ipairs(order) do
+        local kept, cut, with_others = without_overlaps(by_key[key], min_duration, readable)
+        lanes[n] = { key = key, cues = kept }
+        shortened, together = shortened + cut, together + with_others
     end
-    return { lanes = lanes, planned = planned, shortened = shortened, skipped = skipped }
-end
-
--- One list for a target that has a single track. Captions that start on the same
--- frame become one caption with both texts, so none is lost.
-function M.single_track(plan)
-    local cues, by_start = {}, {}
-    for _, lane in ipairs(plan.lanes) do
-        for _, cue in ipairs(lane.cues) do
-            local first = by_start[cue.start]
-            if first then
-                first.text = first.text .. "\n" .. cue.text
-                first.duration = math.max(first.duration, cue.duration)
-            else
-                by_start[cue.start] = cue
-                cues[#cues + 1] = cue
-            end
-        end
-    end
-    return (without_overlaps(cues, 1))
+    return { lanes = lanes, planned = planned, shortened = shortened, together = together, skipped = skipped }
 end
 
 -- ---------------------------------------------------------------------------
@@ -199,7 +199,7 @@ function M.srt(cues, rate)
             tostring(n),
             M.srt_time(M.srt_ms(cue.start, rate)) .. " --> "
                 .. M.srt_time(M.srt_ms(cue.start + cue.duration, rate)),
-            srt_text(cue.text),
+            srt_text(cue.segment.text),
         }, "\n") .. "\n"
     end
     return table.concat(blocks, "\n")

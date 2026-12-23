@@ -82,7 +82,7 @@ local function read_message(path)
     for line in text:gmatch("[^\n]*") do assert(#line < 65535, "a line is too long for ReadLine") end
     assert(not text:find("[\128-\255]"), "a reply is not ASCII")
     local first, rest = text:match("^([^\n]*)\n(.*)$")
-    return json.decode(first), (rest:gsub("\n", ""))
+    return json.decode(first), (rest:gsub("[\r\n]", ""))
 end
 
 function App:response(id)
@@ -115,6 +115,13 @@ function App:export(data)
         if not progress.active then return progress, started end
         for _ = 1, 5 do coroutine.yield() end
     end
+end
+
+-- Hand a timeline to the world of another script, as when AutoSubs is started again.
+local function move_in(timeline, project, world)
+    world.project.id = project.id
+    world.timeline, world.timelines = timeline, { timeline }
+    timeline.world = world
 end
 
 -- Start the launcher's bootstrap with `script` playing the app. Returns the world
@@ -297,8 +304,23 @@ do
     same(#p.lanes, 1, "captions that touch or overlap a little share a track")
     same(p.lanes[1].cues[2].duration, 12, "the earlier one ends where the next starts")
     same(p.shortened, 1, "and that is counted")
-    p = lanes({ { 0, 3 }, { 0, 3 }, { 0.04, 3 } })
-    same(#p.lanes, 3, "captions at the same moment get overflow tracks")
+    p = lanes({ { 0, 1.02 }, { 1, 2 } })
+    same(p.lanes[1].cues[1].duration .. " " .. p.shortened, "24 0", "a frame of rounding is not worth telling")
+    p = lanes({ { 10, 14, "a" }, { 10.08, 12, "b" }, { 13.9, 16, "c" }, { 20, 21, "d" }, { 20, 23, "e" }, { 20.1, 22, "f" } })
+    same(#p.lanes, 1, "captions that start together stay on one track")
+    local shown = {}
+    for n, cue in ipairs(p.lanes[1].cues) do
+        shown[n] = cue.index .. ":" .. cue.segment.text:gsub("\n", "/") .. "@" .. cue.start - 1000 .. "+" .. cue.duration
+    end
+    same(table.concat(shown, " "), "1:a/b@240+94 3:c@334+50 4:d/e/f@480+72", "in one caption, so that both can be read")
+    same(p.together .. " " .. p.shortened .. " " .. p.planned, "3 0 6", "counted apart")
+    do
+        local words = { { word = "a", start = 1, ["end"] = 2 } }
+        local pair = plan.plan({ { start = 1, ["end"] = 3, text = "a", words = words, speaker_id = "2" },
+            { start = 1.1, ["end"] = 2, text = "a", words = words } }, { rate = rate, start_frame = 0 }).lanes[1].cues[1].segment
+        same(#pair.words .. pair.speaker_id, "22", "with the words of both")
+        same(#words, 1, "and the transcript as it was")
+    end
     p = lanes({ { 0, 1 }, { 2, 1.5 }, { 5, 6, "  " }, { 59, 90 }, { 60, 61 }, { -3, -1 }, { -1, 1.5 }, { 0 / 0, 1 } })
     local reasons = {}
     for _, cue in ipairs(p.skipped) do reasons[#reasons + 1] = cue.index .. cue.reason end
@@ -307,9 +329,6 @@ do
     for _, lane in ipairs(p.lanes) do
         for _, cue in ipairs(lane.cues) do check(cue.start >= 1000, "nothing starts before the timeline", cue.start) end
     end
-    local merged = plan.single_track(lanes({ { 0, 1, "a" }, { 0, 2, "b" }, { 1, 2, "c" } }))
-    same(#merged, 2, "one track keeps both texts of the same moment")
-    same(merged[1].text, "a\nb", "in one caption")
 end
 
 section("SRT for timecode import")
@@ -325,7 +344,8 @@ do
         end
         same(wrong, 0, case[1] .. " reads back every frame")
     end
-    local text = plan.srt({ { start = 86400, duration = 24, text = "one --> two\r\n\r\nthree" } }, timecode.rate(23.976))
+    local text = plan.srt({ { start = 86400, duration = 24, segment = { text = "one --> two\r\n\r\nthree" } } },
+        timecode.rate(23.976))
     same(text, "1\n01:00:03,613 --> 01:00:04,614\none -> two\nthree\n", "times and text can't break the file")
 end
 
@@ -413,6 +433,14 @@ local function scenarios(sandbox)
 
         id = app:post("Ping", nil, { bytes = 99999 })
         same(app:wait_for(id, 30), nil, "a request that didn't arrive whole is not run")
+
+        id = format("%.0f", next_id + 1)
+        mock.write_file(app.dir .. "/cancel-" .. id, "\n")
+        local before = mock.snapshot(world.timeline)
+        body, header = app:ask("AddSubtitles", add_request({ { 0, 1 } }))
+        same(app.last_id .. tostring(header.ok), id .. "false", "a request the app gave up on is not carried out")
+        same(body.code, "request_cancelled", "with its code")
+        same(mock.snapshot(world.timeline), before, "and changes nothing")
 
         world.project.name = "Canción \195\177\233"
         body = app:ask("GetTimelineInfo")
@@ -578,16 +606,32 @@ local function scenarios(sandbox)
             { 0, 1 }, { 0.5, 2 }, { 3, 6 }, { 3, 6 }, { 7, 8, "" }, { 9.5, 14 }, { 11, 12 },
         }))
         same(reply.ok, true, "the others are added")
-        same(#reply.tracks, 2, "two tracks for two at once")
+        same(#reply.tracks, 1, "on one track")
         same(spans(tl.tracks.video[2]), "0+12 12+36 72+72 228+12", "no overlap, nothing past the end")
-        same(spans(tl.tracks.video[3]), "72+72", "the other one of the pair")
-        same(reply.shortened, 1, "shortened are counted")
+        same(tl.tracks.video[2].items[3].comp.tools.Template.__inputs.Text, "caption 3\ncaption 4", "two at once are shown together")
+        same(reply.shortened .. " " .. reply.together .. " " .. reply.placed, "1 1 5", "and all of that is counted")
         same(#reply.skippedCaptions, 2, "left out are listed")
         same(reply.requested, 7, "out of all of them")
         same(tl:GetEndFrame(), 240, "the timeline is no longer than before")
         reply = app:ask("AddSubtitles", add_request({ { 20, 21 } }))
         same(reply.code, "insert_failed", "nothing to add is an error")
-        same(#tl.tracks.video, 3, "without leaving a track")
+        same(#tl.tracks.video, 2, "without leaving a track")
+    end)
+
+    scene("another timeline than the one the app shows", { timeline = {} }, function(app, world, tl)
+        mock.occupy(tl, "audio", 1, 0, 480)
+        local before = mock.snapshot(tl)
+        local request = add_request({ { 0, 1 } }, { timelineId = "the one before", srtDir = app.out })
+        same(app:ask("AddSubtitles", request).code, "timeline_changed", "gets no titles")
+        request.mode = "native"
+        same(app:ask("AddSubtitles", request).code, "timeline_changed", "no subtitles")
+        local export = { inputTracks = { "1" }, outputDir = app.out, timelineId = "the one before" }
+        local reply = app:ask("ExportAudio", export)
+        same(reply.code .. " " .. reply.detail, "timeline_changed Timeline 1", "and is not exported")
+        same(mock.snapshot(tl), before, "nothing changes")
+        same(#world.render.jobs, 0, "nothing is rendered")
+        request.mode, request.timelineId = nil, tl.id
+        same(app:ask("AddSubtitles", request).ok, true, "the right one does")
     end)
 
     scene("speakers with their own track", { timeline = {} }, function(app, _, tl)
@@ -655,6 +699,20 @@ local function scenarios(sandbox)
             world.timeline = tl
         end
     end, "timeline_changed")
+
+    scene("the project is closed half way", {}, function(app, world, tl)
+        world.before_append = function(n)
+            if n < 2 then return end
+            world.before_append = nil
+            for name, value in pairs(tl) do if type(value) == "function" then tl[name] = nil end end
+        end
+        local list = {}
+        for n = 1, 150 do list[n] = { n, n + 0.9 } end
+        local reply = app:ask("AddSubtitles", add_request(list))
+        check(reply.error, "the captions are not all there", reply.code)
+        same(reply.rolledBack, false, "and the app is told that some stayed")
+        world.timeline = mock.new_timeline(world, {})
+    end)
 
     scene("a clip of the user on our track", {}, function(app, world, tl)
         world.before_append = function()
@@ -730,6 +788,53 @@ local function scenarios(sandbox)
             app:ask("AddSubtitles", request)
             same(#tl.tracks.subtitle, 3, "a file nobody inserted leaves no second track")
         end)
+
+    for _, case in ipairs({ "waiting", "inserted", "with a clip of the user" }) do
+        local ticket, before, first_world, first_app
+        first_world = scene("native subtitles, script started again: " .. case, { timeline = { subtitle = { {} } } },
+            function(app, world, tl)
+                first_app, before = app, mock.snapshot(tl)
+                ticket = app:ask("AddSubtitles", add_request({ { 0, 1, "Uno" }, { 1, 2, "Dos" } },
+                    { mode = "native", srtDir = app.out }))
+                same(ticket.timelineId, tl.id, "the app knows which timeline it is")
+                if case ~= "waiting" then mock.insert_selected_srt(world) end
+                if case == "with a clip of the user" then mock.occupy(tl, "subtitle", 2, 480, 500, "theirs") end
+            end)
+        local tl = first_world.timeline
+        scene("and it goes on", { timeline = {} }, function(app, world)
+            move_in(tl, first_world.project, world)
+            world.pool.root.folders = first_world.pool.root.folders
+            local check_reply = app:ask("CheckNativeSubtitles", ticket)
+            same(check_reply.waiting, case == "waiting" or nil, "it sees what is on the track")
+            same(app:ask("CancelNativeSubtitles", ticket).rolledBack, true, "and undoes it")
+            same(#world.pool.root.folders[1].clips, 0, "with its clip")
+            check(sandbox or not mock.read_file(ticket.srtPath), "and its file")
+            if case == "with a clip of the user" then
+                same(spans(tl.tracks.subtitle[2]), "480+20", "only the user's stays")
+            else
+                same(mock.snapshot(tl), before, "the timeline is as it was")
+            end
+            local mine = first_app.out .. "/mine.srt"
+            mock.write_file(mine, "1\n")
+            ticket.srtPath = mine
+            app:ask("CancelNativeSubtitles", ticket)
+            check(mock.read_file(mine), "a file that isn't ours is never deleted")
+        end)
+    end
+
+    scene("native subtitles nobody can tell apart", { timeline = { subtitle = { {}, { name = "AutoSubs" } } } }, function(app, _, tl)
+        mock.occupy(tl, "subtitle", 2, 100, 200, "theirs")
+        local before = mock.snapshot(tl)
+        local reply = app:ask("CancelNativeSubtitles", { timelineId = tl.id, trackIndex = 2, trackName = "AutoSubs",
+            clipName = "x", cues = { { index = 1, start = 0, duration = 24 } } })
+        same(reply.rolledBack, false, "are left alone, and the app is told")
+        same(mock.snapshot(tl), before, "nothing changes")
+    end)
+
+    scene("line ends of Windows", { timeline = {}, world = { crlf = true } }, function(app)
+        local reply = app:ask("AddSubtitles", add_request({ { 0, 1, "Uno\ndos" } }, { mode = "native", srtDir = app.out }))
+        same(reply.ok, true, "are no reason to refuse the subtitle file")
+    end)
 
     scene("a native import that fails", { timeline = {}, world = { import_media_fails = true } }, function(app, _, tl)
         local before = mock.snapshot(tl)
@@ -927,15 +1032,59 @@ local function scenarios(sandbox)
         tl.tracks.audio[3].enabled = false
         tl:SetMarkInOut(48, 479)
         scene("and starts again", { mailbox = mailbox_dir, timeline = {}, world = {} }, function(app, next_world)
-            next_world.project.id = world.project.id
-            next_world.timeline, next_world.timelines = tl, { tl }
-            tl.world = next_world
+            move_in(tl, world.project, next_world)
             app:ask("GetTimelineInfo")
             same(mock.snapshot(tl), before, "the tracks and marks come back")
             local left = mock.read_file(app.dir .. "/export-state.json")
             check(left == nil or left == "{}\n", "only once", left)
         end)
     end
+
+    do
+        -- An export dies in one project, and then the user exports in another one.
+        local first, before, mailbox_dir, kept
+        first = scene("an export dies in one project", { timeline = export_timeline() }, function(app, world, tl)
+            fill(tl)
+            before, mailbox_dir = mock.snapshot(tl), app.dir
+            world.render.speed = 1
+            app:ask("ExportAudio", { inputTracks = { "1" }, outputDir = app.out })
+            kept = mock.read_file(app.dir .. "/export-state.json")
+        end)
+        local tl = first.timeline
+        mock.write_file(mailbox_dir .. "/export-state.json", kept)
+        tl.tracks.audio[3].enabled = false
+        tl:SetMarkInOut(48, 479)
+        scene("then one in another project", { mailbox = mailbox_dir, timeline = export_timeline() }, function(app, world, other)
+            fill(other)
+            local mine = mock.snapshot(other)
+            same(app:export({ inputTracks = { "1" }, outputDir = app.out }).completed, true, "works")
+            same(mock.snapshot(other), mine, "and gives its timeline back")
+            move_in(tl, first.project, world)
+            app:ask("GetTimelineInfo")
+            same(mock.snapshot(tl), before, "the first one comes back when its project is opened")
+            local left = mock.read_file(app.dir .. "/export-state.json")
+            check(left == nil or left == "{}\n", "and nothing is left to do", left)
+        end)
+    end
+
+    scene("the script is started again during an export", { timeline = export_timeline() }, function(app)
+        local progress = app:ask("GetExportProgress")
+        same(progress.error, true, "an export it knows nothing about has failed")
+        same(progress.code, "export_interrupted", "with its code")
+    end)
+
+    scene("the app stops waiting for an export", { timeline = export_timeline() }, function(app, world, tl)
+        fill(tl)
+        local before = mock.snapshot(tl)
+        world.render.speed = 1
+        world.start_refusals = 1
+        local id = app:post("ExportAudio", { inputTracks = { "1" }, outputDir = app.out })
+        while (world.start_refusals or 0) > 0 do coroutine.yield() end
+        mock.write_file(app.dir .. "/cancel-" .. id, "\n")
+        same(app:wait_for(id).code, "render_cancelled", "while it begins")
+        same(mock.snapshot(tl), before, "the timeline is given back")
+        same(#world.render.jobs, 0, "and nothing renders")
+    end)
 
     -- -----------------------------------------------------------------------
     -- Templates, previews, restyling
@@ -954,8 +1103,8 @@ local function scenarios(sandbox)
         local clips = {}
         for _, clip in ipairs(own.clips) do clips[#clips + 1] = clip.name .. "@" .. clip.fps end
         table.sort(clips)
-        same(table.concat(clips, ", "), "AutoSubs Caption " .. mock.TEMPLATE_VERSION
-            .. "@60, Basic Template@24, My title@25, My title@25", "the old version is replaced, the user's own stay")
+        same(table.concat(clips, ", "), "AutoSubs Caption 2025-01-01@24, AutoSubs Caption " .. mock.TEMPLATE_VERSION
+            .. "@60, Basic Template@24, My title@25, My title@25", "nothing of the user goes, nor an old one they may have changed")
         same(#world.pool.imports, 1, "imported once")
         local reply = app:ask("AddSubtitles", add_request({ { 0, 1 }, { 1, 2 } }, { templateName = "Not there" }))
         same(reply.templateName, "AutoSubs Caption " .. mock.TEMPLATE_VERSION, "a missing template falls back, and says so")
@@ -983,6 +1132,19 @@ local function scenarios(sandbox)
             same(world.page, page, "and so is the page")
         end)
     end
+
+    scene("preview with a track that is slow to come back", {
+        timeline = { video = { { deaf = 2 } }, subtitle = { {} } },
+    }, function(app, _, tl)
+        local before = mock.snapshot(tl)
+        local result = app:ask("GeneratePreview", { templateName = "Basic Template", exportDir = app.out, presetSettings = {} })
+        check(result.path, "is made", result.detail)
+        same(mock.snapshot(tl), before, "and the track is on again")
+        tl.tracks.video[1].deaf = 9
+        result = app:ask("GeneratePreview", { templateName = "Basic Template", exportDir = app.out, presetSettings = {} })
+        same(result.code, "tracks_left_off", "one that stays off is reported")
+        check(result.detail:find("video 1", 1, true), "by its number", result.detail)
+    end)
 
     for name, clip in pairs({ ["a video"] = { picture = true }, ["a subtitle file"] = {} }) do
         scene("preview with " .. name .. " of the media pool in the viewer", { timeline = { video = { {} } } }, function(app, world)
@@ -1012,6 +1174,54 @@ local function scenarios(sandbox)
         same(mock.snapshot(tl), before, "also after opening another timeline")
         same(world.timeline, other, "which stays open")
     end)
+
+    scene("a style left open", { page = "color", timeline = { video = { {} }, timecode = "00:00:03:00",
+        audio = { {}, {} } } }, function(app, world, tl)
+        local before = mock.snapshot(tl)
+        same(app:ask("CancelPresetEdit").ok, true, "nothing to cancel is fine")
+        same(world.page, "color", "and stays on the page")
+        same(app:ask("GetTimelineInfo").isEditingStyle, false, "the app is told that none is open")
+        app:ask("OpenPresetEdit", { initialSettings = { Font = "Arial" } })
+        same(app:ask("GetTimelineInfo").isEditingStyle, true, "or that one is")
+        same(app:ask("OpenPresetEdit", { initialSettings = { Font = "Comic Test" } }).ok, true, "another one takes its place")
+        same(#tl.tracks.video, 2, "without leaving the first")
+        same(app:ask("SavePresetEdit", {}).settings.Font, "Comic Test", "and is the one saved")
+        same(mock.snapshot(tl), before, "the timeline is as it was")
+        same(app:ask("SavePresetEdit", {}).code, "style_not_open", "then there is none")
+
+        mock.occupy(tl, "audio", 1, 0, 480)
+        before = mock.snapshot(tl)
+        app:ask("OpenPresetEdit", {})
+        world.render.speed = 1
+        app:ask("ExportAudio", { inputTracks = { "1" }, outputDir = app.out })
+        same(app:ask("CancelPresetEdit").code, "render_busy", "an export goes first")
+        app:ask("CancelExport")
+        same(app:ask("CancelPresetEdit").ok, true, "and then it is closed")
+        same(mock.snapshot(tl), before, "the timeline is as it was")
+        world.page = "fusion"
+        app:ask("OpenPresetEdit", {})
+        world.page = "fusion"
+        app:ask("CancelPresetEdit")
+        same(world.page, "edit", "Fusion would show a clip that is gone")
+    end)
+
+    for _, ending in ipairs({ "SavePresetEdit", "CancelPresetEdit" }) do
+        local before
+        local first = scene("the script ends with a style open", { timeline = { video = { {} }, timecode = "00:00:03:00" } },
+            function(app, _, tl)
+                before = mock.snapshot(tl)
+                app:ask("OpenPresetEdit", { initialSettings = { Font = "Comic Test" } })
+            end)
+        local tl = first.timeline
+        check(mock.snapshot(tl) ~= before, "its clip stays")
+        scene("and starts again: " .. ending, { timeline = {} }, function(app, world)
+            move_in(tl, first.project, world)
+            same(app:ask("GetTimelineInfo").isEditingStyle, true, "the style is still open")
+            local reply = app:ask(ending, {})
+            if ending == "SavePresetEdit" then same(reply.settings.Font, "Comic Test", "and can be saved") end
+            same(mock.snapshot(tl), before, "the timeline is as it was, with its playhead")
+        end)
+    end
 
     scene("words appear when they are said", { timeline = { start_frame = 86400 } }, function(app, world, tl)
         local function add(preset)
@@ -1253,6 +1463,29 @@ local function scenarios(sandbox)
         same(items[1].comp.tools.AutoSubs.__inputs.Font, "Arial Rounded MT Bold", "the others didn't")
         local result = app:ask("BatchApplyStyle", { subtitleData = transcript(list, doc), presetSettings = { Size = 0.09 } })
         same(result.matched .. "/" .. result.updated, "13/13", "found by their tags")
+        local ack = json.decode((mock.read_file(app.dir .. "/ack.json")))
+        same(ack.id, app.last_id, "the app hears that it goes on")
+        local get = items[1].comp.tools.AutoSubs.GetData
+        local function slow_down(data)
+            for _, item in ipairs(items) do item.comp.tools.AutoSubs.GetData = data end
+        end
+        slow_down(function(...) bmd.wait(1) return get(...) end)
+        local id = app:post("BatchApplyStyle", { subtitleData = transcript(list, doc), presetSettings = { Size = 0.02 } })
+        for _ = 1, 400 do
+            ack = json.decode((mock.read_file(app.dir .. "/ack.json")))
+            if ack.id == id and ack.stage == "style" then break end
+            coroutine.yield()
+        end
+        same(ack.stage .. " of " .. tostring(ack.total), "style of 13", "and how far it is")
+        mock.write_file(app.dir .. "/cancel-" .. id, "\n")
+        same(app:wait_for(id).code, "restyle_cancelled", "it ends when nobody waits for it")
+        local changed = 0
+        for _, item in ipairs(items) do
+            if item.comp.tools.AutoSubs.__inputs.Size == 0.02 then changed = changed + 1 end
+        end
+        check(changed < 10, "without going through all of them", changed)
+        slow_down(get)
+        app:ask("BatchApplyStyle", { subtitleData = transcript(list, doc), presetSettings = { Size = 0.09 } })
         same(items[1].comp.tools.AutoSubs.__inputs.Size, 0.09, "restyled")
         same(result.fontSwap and result.fontSwap.captions, 1, "the font rule still holds")
     end)

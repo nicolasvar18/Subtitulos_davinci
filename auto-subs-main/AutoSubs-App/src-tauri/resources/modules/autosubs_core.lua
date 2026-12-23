@@ -102,6 +102,7 @@ end
 -- Assigned further down.
 local find_template
 local autosubs_bin
+local take_up_preset_edit
 
 -- What GetTimelineInfo said right before the running export changed things.
 local info_before_export
@@ -111,11 +112,23 @@ local info_before_export
 -- CancelPresetEdit. Holds just enough Resolve handles to read the tool's input
 -- values and tear the temporary clip down again.
 local presetEditSession = nil
+-- Name given to the temporary track, so teardown can find it again by identity.
+local PRESET_EDIT_TRACK_NAME = "AutoSubs Preview"
 
 -- A failure as the app expects it: a short reason, Resolve's own error, and a
 -- code the frontend maps to a translated message.
 local function make_error(short, detail, code)
     return { error = short, detail = tostring(detail or ""), code = code }
+end
+
+-- Whether the app gave up on the request that is running.
+local function is_cancelled()
+    return current_request_id ~= nil and box:cancelled(current_request_id)
+end
+
+-- Tell the app that the request goes on.
+local function report_progress(stage, done, total)
+    if current_request_id then box:progress(current_request_id, stage, done, total) end
 end
 
 -- What the export and insertion modules need from this file.
@@ -130,11 +143,10 @@ local function context()
         media_pool = function() return mediaPool end,
         find_template = find_template,
         autosubs_bin = autosubs_bin,
-        progress = function(stage, done, total)
-            if current_request_id then box:progress(current_request_id, stage, done, total) end
-        end,
+        progress = report_progress,
+        cancelled = is_cancelled,
         guard = function(timeline)
-            if current_request_id and box:cancelled(current_request_id) then
+            if is_cancelled() then
                 error(make_error("Adding the captions was cancelled", nil, "insert_cancelled"), 0)
             end
             local open = call_api(projectManager:GetCurrentProject(), "GetCurrentTimeline")
@@ -289,33 +301,6 @@ local function find_template_item(folder, templateName)
     return template or older, bin or olderBin
 end
 
-local function delete_obsolete_caption_templates(autosubsFolder, currentTemplate)
-    local obsoleteTemplates = {}
-    local currentTemplateId = call_api(currentTemplate, "GetUniqueId")
-    if currentTemplateId == nil then
-        -- Without a reliable id for the template we just imported, a cleanup
-        -- pass could delete that very clip. Leave the bin untouched instead.
-        print("Skipping obsolete caption template cleanup: current template has no unique id")
-        return
-    end
-    for _, clip in ipairs(safe_list(call_api(autosubsFolder, "GetClipList"))) do
-        local clipName = clip_property(clip, "Clip Name")
-        if call_api(clip, "GetUniqueId") ~= currentTemplateId and caption_style.is_autosubs_template(clipName) then
-            table.insert(obsoleteTemplates, clip)
-        end
-    end
-    if #obsoleteTemplates == 0 then
-        return
-    end
-
-    local deleted, deleteResult = pcall(function()
-        return mediaPool:DeleteClips(obsoleteTemplates)
-    end)
-    if not deleted or not deleteResult then
-        print("Failed to delete obsolete AutoSubs caption templates")
-    end
-end
-
 -- Move what an imported bin holds into the AutoSubs bin the project already had.
 -- A template the user keeps there under the same name stays as it is.
 local function merge_template_bin(sourceBin, targetBin)
@@ -338,7 +323,8 @@ local function merge_template_bin(sourceBin, targetBin)
 end
 
 -- The animated caption template of this version, imported when the project doesn't
--- have it. An older version is returned when the import fails.
+-- have it. An older version is returned when the import fails. Older ones stay in the
+-- bin: the user may have changed one, and nothing tells it from the original.
 local function ensure_default_template(rootFolder)
     local function is_current(clip)
         return clip ~= nil and clip_property(clip, "Clip Name") == ANIMATED_CAPTION
@@ -364,7 +350,6 @@ local function ensure_default_template(rootFolder)
     if targetBin and call_api(sourceBin, "GetUniqueId") ~= call_api(targetBin, "GetUniqueId") then
         merge_template_bin(sourceBin, targetBin)
     end
-    delete_obsolete_caption_templates(targetBin or sourceBin, imported)
     return imported
 end
 
@@ -526,6 +511,10 @@ function GetTimelineInfo()
     info.inputTracks = list_tracks(timeline, "audio")
     info.subtitleTracks = call_api(timeline, "GetTrackCount", "subtitle") or 0
     info.outputTracks = list_tracks(timeline, "video")
+    for _, track in ipairs(info.outputTracks) do
+        if track.label == PRESET_EDIT_TRACK_NAME then take_up_preset_edit() end
+    end
+    info.isEditingStyle = presetEditSession ~= nil
     table.insert(info.outputTracks, 1, { value = "0", label = "Add to New Track" })
     return info
 end
@@ -550,6 +539,15 @@ end
 function AddSubtitles(req)
     refresh_project()
     return while_exporting("Failed to add subtitles") or caption_insert.add(context(), req)
+end
+
+-- Restyling takes Resolve up to a second and a half per caption, so the app hears that
+-- it goes on. When it stopped waiting it has reported a failure, and then it ends.
+local function keep_restyling(stage, done, total)
+    report_progress(stage, done, total)
+    if is_cancelled() then
+        error(make_error("Changing the caption style was stopped", nil, "restyle_cancelled"), 0)
+    end
 end
 
 local function find_subtitle_clips(timeline, transcriptId, subtitles, targetSpeakerId)
@@ -578,6 +576,7 @@ local function find_subtitle_clips(timeline, transcriptId, subtitles, targetSpea
         local items = timeline:GetItemListInTrack("video", trackIndex) or {}
         for _, timelineItem in ipairs(items) do
             stats.scanned = stats.scanned + 1
+            keep_restyling("find", stats.scanned)
             local ok, err = pcall(function()
                 local compCount = timelineItem:GetFusionCompCount()
                 if not compCount or compCount < 1 then return end
@@ -718,7 +717,8 @@ function BatchApplyStyle(req)
     local failed = 0
     local firstError = nil
 
-    for _, match in ipairs(matches) do
+    for n, match in ipairs(matches) do
+        keep_restyling("style", n, #matches)
         local ok, err = pcall(function()
             local didUpdate = false
 
@@ -831,7 +831,7 @@ local function middle_timecode(timeline, item)
 end
 
 -- Export the caption under the playhead to a PNG in `exportDir` via Resolve's own
--- still export. Returns its path, or nil plus the reason. This deliberately stays
+-- still export. Returns its path, or nil plus the reason and its code. This deliberately stays
 -- on the Resolve API: on Resolve 21.1 every route that renders through the Fusion
 -- comp from a script state (Composition:Render, RunScript, Execute) either does
 -- nothing or crashes Resolve.
@@ -839,9 +839,10 @@ local function export_still(timeline, timelineItem, exportDir)
     local outputPath = join_path(exportDir, "subtitle-preview-"
         .. tostring(current_request_id or os.time()) .. ".png")
 
-    local function set_enabled(kind, index, on)
-        call_api(timeline, "SetTrackEnable", kind, index, on)
-        return call_api(timeline, "GetIsTrackEnabled", kind, index) == on
+    local function describe(tracks)
+        local names = {}
+        for n, track in ipairs(tracks) do names[n] = track.kind .. " " .. track.index end
+        return table.concat(names, ", ")
     end
 
     -- Every other track is hidden so the still is the caption on black.
@@ -855,14 +856,12 @@ local function export_still(timeline, timelineItem, exportDir)
             for index = 1, call_api(timeline, "GetTrackCount", kind) or 0 do
                 if not (kind == "video" and index == previewTrack)
                     and call_api(timeline, "GetIsTrackEnabled", kind, index) then
-                    -- Record first so a throw still gets the track restored.
-                    hidden[#hidden + 1] = { kind = kind, index = index }
-                    if not set_enabled(kind, index, false) then
-                        error("could not turn off " .. kind .. " track " .. index, 0)
-                    end
+                    hidden[#hidden + 1] = { kind = kind, index = index, on = false }
                 end
             end
         end
+        local visible = resolve_env.set_tracks(resolve, timeline, hidden)
+        if #visible > 0 then error("could not turn off track(s) " .. describe(visible), 0) end
 
         -- What gets exported is what the viewer shows, and on the edit page that is the
         -- clip last clicked in the media pool, if any. The viewer of the color page only
@@ -892,15 +891,11 @@ local function export_still(timeline, timelineItem, exportDir)
 
     -- Say which tracks would not come back: a preview that quietly leaves the
     -- user's footage hidden is worse than no preview.
-    local stuck = {}
-    for _, track in ipairs(hidden) do
-        if not set_enabled(track.kind, track.index, true) then
-            stuck[#stuck + 1] = track.kind .. " " .. track.index
-        end
-    end
+    for _, track in ipairs(hidden) do track.on = true end
+    local stuck = resolve_env.set_tracks(resolve, timeline, hidden)
     if #stuck > 0 then
         return nil, (ok and "" or tostring(err) .. "; ") .. "could not turn track(s) "
-            .. table.concat(stuck, ", ") .. " back on; do it in the timeline"
+            .. describe(stuck) .. " back on", "tracks_left_off"
     end
     if not ok then return nil, tostring(err) end
     return outputPath
@@ -937,7 +932,7 @@ function GeneratePreview(req)
 
         local fonts = font_fallback.plan({ { text = PREVIEW_TEXT } }, req.presetSettings, req.language,
             caption_style.is_autosubs_template(template.name))
-        local ok, path, err = pcall(function()
+        local ok, path, err, code = pcall(function()
             local comp = call_api(timelineItem, "GetFusionCompByIndex", 1)
             if not comp then error("Template has no Fusion composition to render from", 0) end
             local tool, kind = caption_style.apply(comp, {
@@ -961,7 +956,7 @@ function GeneratePreview(req)
         if savedTimecode then call_api(timeline, "SetCurrentTimecode", savedTimecode) end
 
         if not ok then return make_error(FAILED, path) end
-        if not path then return make_error(FAILED, err) end
+        if not path then return make_error(FAILED, err, code) end
         return { path = path, fontSwap = fonts:swap() }
     end)
 end
@@ -986,10 +981,11 @@ end
 -- exposes the macro's controls on the edit page, so there is no need to drag
 -- the user over to Fusion. The session remembers the user's playhead position
 -- and restores it when the clip comes off the timeline.
+--
+-- This script or the app can be closed with a style open. The clip carries what is
+-- needed to go on, so a script that starts takes the session up again, and
+-- GetTimelineInfo tells the app, which closes the ones it has no editor for.
 -- ---------------------------------------------------------------------------
-
--- Name given to the temporary track, so teardown can find it again by identity.
-local PRESET_EDIT_TRACK_NAME = "AutoSubs Preview"
 
 -- Stamped on the preview clip as a marker. The track name on its own is not
 -- proof of ownership -- a user is free to have a track called "AutoSubs
@@ -997,17 +993,15 @@ local PRESET_EDIT_TRACK_NAME = "AutoSubs Preview"
 -- ours before anything is removed.
 local PRESET_EDIT_MARKER = "AutoSubsPresetEdit"
 
-local function mark_preset_edit_item(timelineItem)
-    pcall(function()
-        timelineItem:AddMarker(0, "Blue", PRESET_EDIT_TRACK_NAME,
-            "Temporary AutoSubs preset preview clip", 1, PRESET_EDIT_MARKER)
-    end)
+-- The note keeps where the user's playhead was.
+local function mark_preset_edit_item(timelineItem, playhead)
+    call_api(timelineItem, "AddMarker", 0, "Blue", PRESET_EDIT_TRACK_NAME,
+        "Temporary AutoSubs clip. The playhead was at " .. tostring(playhead), 1, PRESET_EDIT_MARKER)
 end
 
-local function is_preset_edit_item(item)
-    if not item then return false end
-    local ok, marker = pcall(item.GetMarkerByCustomData, item, PRESET_EDIT_MARKER)
-    return ok and type(marker) == "table" and next(marker) ~= nil
+local function preset_edit_marker(item)
+    local marker = call_api(item, "GetMarkerByCustomData", PRESET_EDIT_MARKER)
+    return type(marker) == "table" and next(marker) ~= nil and marker or nil
 end
 
 -- A track is ours only if everything on it is a clip we stamped. An empty
@@ -1016,7 +1010,7 @@ local function preset_edit_track_is_ours(timeline, index)
     local ok, items = pcall(timeline.GetItemListInTrack, timeline, "video", index)
     if not ok or type(items) ~= "table" or #items == 0 then return false end
     for _, item in ipairs(items) do
-        if not is_preset_edit_item(item) then return false end
+        if not preset_edit_marker(item) then return false end
     end
     return true
 end
@@ -1038,12 +1032,12 @@ local function find_preset_edit_track(timeline)
     return nil
 end
 
--- Remove the temp clip + track, if any, and return to the edit page in case
--- the user wandered off to Fusion mid session. Safe to call without an active
--- session.
+-- Remove the temp clip + track, if any. Safe to call without an active session.
 local function teardown_preset_edit_session()
     local session = presetEditSession
     presetEditSession = nil
+    -- Deliver ignores changes to tracks.
+    local page = show_timeline()
 
     -- Only ever touch the timeline the clip was added to: the user may have
     -- opened another one since, or closed it. Without an id, or without a
@@ -1078,33 +1072,33 @@ local function teardown_preset_edit_session()
         end)
     end
 
-    call_api(resolve, "OpenPage", "edit")
+    -- Back to where the user was, but not to Fusion, which had the clip open.
+    if page and page ~= "fusion" and call_api(resolve, "GetCurrentPage") ~= page then
+        call_api(resolve, "OpenPage", page)
+    end
 end
 
--- Remove a preview track left behind by a crash, a server restart or a hot
--- reload: the session only ever lived in memory, so nothing else would. Only
--- a track carrying nothing but our own stamped clips is touched.
-local function sweep_orphan_preset_edit_track(timeline)
+-- Take up the session of a script that was closed with a style open. Only a track
+-- with nothing but our own stamped clips counts.
+take_up_preset_edit = function()
     if presetEditSession ~= nil then return end
+    local timeline = call_api(project, "GetCurrentTimeline")
     local trackIndex = find_preset_edit_track(timeline)
     if not trackIndex then return end
-    print("[AutoSubs] Removing stranded '" .. PRESET_EDIT_TRACK_NAME .. "' track")
-    pcall(function()
-        local items = timeline:GetItemListInTrack("video", trackIndex)
-        if items and #items > 0 then
-            timeline:DeleteClips(items)
-        end
-    end)
-    pcall(function() timeline:DeleteTrack("video", trackIndex) end)
+    local item = safe_list(call_api(timeline, "GetItemListInTrack", "video", trackIndex))[1]
+    local comp = call_api(item, "GetFusionCompByIndex", 1)
+    print("[AutoSubs] Going on with the caption style on the timeline")
+    presetEditSession = {
+        timelineId = call_api(timeline, "GetUniqueId"),
+        timelineItem = item,
+        comp = comp,
+        tool = call_api(comp, "FindTool", "AutoSubs"),
+        timecode = tostring(preset_edit_marker(item).note):match("%d+:%d+:%d+[:;]%d+"),
+    }
 end
 
 function OpenPresetEdit(req)
     local initialSettings = req and req.initialSettings
-
-    -- Never stack sessions. Callers finalise or cancel first.
-    if presetEditSession ~= nil then
-        return { error = "A caption is already open for editing" }
-    end
 
     refresh_project()
     local busy = while_exporting("Could not open the caption for editing")
@@ -1114,7 +1108,10 @@ function OpenPresetEdit(req)
         return { error = "No active timeline", code = "no_timeline" }
     end
 
-    sweep_orphan_preset_edit_track(timeline)
+    -- One that nobody saved or cancelled. The app has a single editor, so it is not
+    -- open there any more.
+    take_up_preset_edit()
+    if presetEditSession then teardown_preset_edit_session() end
 
     local template = find_template(ANIMATED_CAPTION)
     if not template.item or not caption_style.is_autosubs_template(template.name) then
@@ -1138,7 +1135,7 @@ function OpenPresetEdit(req)
 
         -- Stamp it before anything else can go wrong: cleanup will not remove a
         -- track it cannot see an owned clip on.
-        mark_preset_edit_item(timelineItem)
+        mark_preset_edit_item(timelineItem, originalTimecode)
 
         -- Park the playhead at the middle of the preview clip: the animation
         -- has settled by then, so the caption reads as it will on export, and
@@ -1181,8 +1178,12 @@ end
 function SavePresetEdit(req)
     local exportDir = req and req.exportDir
 
+    refresh_project()
+    local busy = while_exporting("Could not save the caption style")
+    if busy then return busy end
+    take_up_preset_edit()
     if presetEditSession == nil then
-        return { error = "No caption is open for editing" }
+        return make_error("No caption is open for editing", nil, "style_not_open")
     end
 
     local tool = presetEditSession.tool
@@ -1208,7 +1209,7 @@ function SavePresetEdit(req)
 
     -- Render the thumbnail from the captured settings, the same path the
     -- gallery's re-render uses. Once per save, not once per tweak.
-    local previewPath, previewError
+    local previewPath, previewError, previewCode
     if type(exportDir) == "string" and exportDir ~= "" then
         local previewOk, result = pcall(GeneratePreview, {
             templateName = ANIMATED_CAPTION,
@@ -1218,6 +1219,7 @@ function SavePresetEdit(req)
         if previewOk and type(result) == "table" and result.path then
             previewPath = result.path
         elseif previewOk and type(result) == "table" then
+            previewCode = result.code
             previewError = (result.detail and result.detail ~= "" and result.detail)
                 or result.error
                 or "Preset preview render produced no image"
@@ -1229,11 +1231,17 @@ function SavePresetEdit(req)
         end
     end
 
-    return { settings = settings or {}, previewPath = previewPath, previewError = previewError }
+    return { settings = settings or {}, previewPath = previewPath, previewError = previewError,
+        previewCode = previewCode }
 end
 
 function CancelPresetEdit()
-    teardown_preset_edit_session()
+    refresh_project()
+    -- The app asks again when the export has ended.
+    local busy = while_exporting("Could not take the caption off the timeline")
+    if busy then return busy end
+    take_up_preset_edit()
+    if presetEditSession then teardown_preset_edit_session() end
     return { ok = true }
 end
 
@@ -1270,9 +1278,9 @@ local handlers = {
         return caption_insert.check_native(context(), req)
     end,
 
-    CancelNativeSubtitles = function()
+    CancelNativeSubtitles = function(req)
         refresh_project()
-        return caption_insert.cancel_native(context())
+        return caption_insert.cancel_native(context(), req)
     end,
 
     Ping = function() return { message = "Pong" } end,
@@ -1336,7 +1344,10 @@ local function serve(request, instance_id)
 
     local ok, result, control
     local handler = data and handlers[data.func]
-    if request.error then
+    if box:cancelled(id) then
+        -- The app gave up on it before we got to it, and has said so.
+        ok, result = false, { code = "request_cancelled", message = "The app stopped waiting for this request" }
+    elseif request.error then
         ok, result = false, request.error
     elseif not handler then
         ok, result = false, {

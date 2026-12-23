@@ -78,29 +78,12 @@ local function read_tracks(timeline)
     return tracks
 end
 
--- Turn audio tracks on or off and check it happened. Returns the tracks that
--- would not change.
+-- Turn audio tracks on or off. Returns the numbers of those that would not change.
 local function set_tracks(ctx, timeline, wanted)
-    local function wrong()
-        local list = {}
-        for i, on in ipairs(wanted) do
-            if (call(timeline, "GetIsTrackEnabled", "audio", i) == true) ~= on then
-                list[#list + 1] = i
-            end
-        end
-        return list
-    end
-    local pending = wrong()
-    for attempt = 1, 3 do
-        if #pending == 0 then return pending end
-        if attempt > 1 then bmd.wait(0.2) end
-        call(ctx.resolve, "OpenPage", "edit")
-        for _, i in ipairs(pending) do
-            call(timeline, "SetTrackEnable", "audio", i, wanted[i])
-        end
-        pending = wrong()
-    end
-    return pending
+    local tracks, stuck = {}, {}
+    for i, on in ipairs(wanted) do tracks[i] = { kind = "audio", index = i, on = on } end
+    for n, track in ipairs(env.set_tracks(ctx.resolve, timeline, tracks)) do stuck[n] = track.index end
+    return stuck
 end
 
 local function read_marks(timeline)
@@ -258,29 +241,38 @@ local function state_path(ctx)
     return ctx.join(ctx.mailbox, STATE_FILE)
 end
 
-local function write_state_file(ctx, state)
-    local ok, err = files.write(state_path(ctx), ctx.json.encode(state) .. "\n")
-    if not ok then
-        print("[AutoSubs] Could not save the export state: " .. tostring(err))
-    end
+-- The states that wait, one per project. An export in another project must not
+-- throw away what is still to be put back in the first one.
+local function read_state_file(ctx)
+    if not files.exists(state_path(ctx)) then return {} end
+    local saved = ctx.json.decode(files.read(state_path(ctx)) or "", 1, nil)
+    local projects = type(saved) == "table" and saved.projects
+    return type(projects) == "table" and projects or {}
 end
 
--- An empty object means nothing is pending. The sandbox may not let us delete.
-local function clear_state_file(ctx)
-    local path = state_path(ctx)
-    if files.exists(path) and not files.remove(path) then
-        files.write(path, "{}\n")
+-- `state` is nil when nothing is left to put back. The sandbox may not let us delete
+-- the file, and then it stays with an empty object.
+local function write_state_file(ctx, project_id, state)
+    local path, projects = state_path(ctx), read_state_file(ctx)
+    projects[tostring(project_id)] = state
+    if next(projects) == nil then
+        if files.exists(path) and not files.remove(path) then files.write(path, "{}\n") end
+        return
+    end
+    local ok, err = files.write(path, ctx.json.encode({ projects = projects }) .. "\n")
+    if not ok then
+        print("[AutoSubs] Could not save the export state: " .. tostring(err))
     end
 end
 
 -- Finish the restore an earlier run of this script could not do. Only for the
 -- project that is open, and only when the audio tracks are still the same ones.
 function M.recover(ctx)
-    if running or not files.exists(state_path(ctx)) then return end
-    local state = ctx.json.decode(files.read(state_path(ctx)) or "", 1, nil)
-    if type(state) ~= "table" or type(state.tracks) ~= "table" then return end
+    if running then return end
     local project = ctx.project()
-    if call(project, "GetUniqueId") ~= state.projectId then return end
+    local project_id = call(project, "GetUniqueId")
+    local state = read_state_file(ctx)[tostring(project_id)]
+    if type(state) ~= "table" or type(state.tracks) ~= "table" then return end
     if call(project, "IsRenderingInProgress") then return end
     local timeline = env.timeline_by_id(project, state.timelineId)
     if timeline and (call(timeline, "GetTrackCount", "audio") or 0) ~= #state.tracks then
@@ -295,7 +287,7 @@ function M.recover(ctx)
     for _, problem in ipairs(restore_state(ctx, project, timeline, state)) do
         print("[AutoSubs] Could not restore " .. problem)
     end
-    clear_state_file(ctx)
+    write_state_file(ctx, project_id, nil)
 end
 
 -- ---------------------------------------------------------------------------
@@ -429,6 +421,14 @@ local function queue_audio(job, settings)
         .. "Wave audio without video, and try again.")
 end
 
+local function stop_render(project)
+    call(project, "StopRendering")
+    for _ = 1, 50 do
+        if not call(project, "IsRenderingInProgress") then break end
+        bmd.wait(0.1)
+    end
+end
+
 local function start_render(ctx, job, request, name)
     local project, timeline, rate = job.project, job.timeline, job.rate
     local id, entry = queue_audio(job, {
@@ -474,7 +474,7 @@ local function close(ctx, job)
     for _, problem in ipairs(problems) do
         print("[AutoSubs] Could not restore " .. problem)
     end
-    clear_state_file(ctx)
+    write_state_file(ctx, job.state.projectId, nil)
     running = nil
     return problems
 end
@@ -489,7 +489,8 @@ end
     Start an export. Returns at once; ask with M.progress.
 
     request: { outputDir, inputTracks = { "1", ... }, exportRange = "entire" | "inout",
-               defaultRenderDir = where the user keeps videos }
+               defaultRenderDir = where the user keeps videos,
+               timelineId = the timeline the tracks were chosen on }
 ]]
 function M.start(ctx, request)
     if running then
@@ -502,6 +503,10 @@ function M.start(ctx, request)
     local timeline = call(project, "GetCurrentTimeline")
     if not timeline then
         return failure({ code = "no_timeline", message = "No timeline is open in Resolve" })
+    end
+    if request.timelineId and request.timelineId ~= call(timeline, "GetUniqueId") then
+        return failure({ code = "timeline_changed", message = "Another timeline is open in Resolve now",
+            detail = tostring(call(timeline, "GetName")) })
     end
 
     local job = { project = project, timeline = timeline }
@@ -556,7 +561,7 @@ function M.start(ctx, request)
 
     -- From here on things change, so every way out goes through close().
     running = job
-    write_state_file(ctx, job.state)
+    write_state_file(ctx, job.state.projectId, job.state)
     local ok, start_err = pcall(function()
         local wanted = {}
         for i = 1, #job.state.tracks do wanted[i] = false end
@@ -570,9 +575,13 @@ function M.start(ctx, request)
         job.state.defaultDir = type(request.defaultRenderDir) == "string" and request.defaultRenderDir ~= ""
             and request.defaultRenderDir or nil
         save_render_settings(ctx, project, job.state)
-        write_state_file(ctx, job.state)
+        write_state_file(ctx, job.state.projectId, job.state)
         local name = M.FILE_PREFIX .. os.date("!%Y%m%d-%H%M%S") .. "-" .. tostring(ctx.request_id or math.random(100000, 999999))
         start_render(ctx, job, request, name)
+        if ctx.cancelled() then
+            stop_render(project)
+            fail("render_cancelled", "Export cancelled", "the app stopped waiting for it")
+        end
     end)
     if not ok then
         local problems = close(ctx, job)
@@ -588,14 +597,6 @@ function M.start(ctx, request)
         pid = job.id,
         audioInfo = job.audio,
     }
-end
-
-local function stop_render(project)
-    call(project, "StopRendering")
-    for _ = 1, 50 do
-        if not call(project, "IsRenderingInProgress") then break end
-        bmd.wait(0.1)
-    end
 end
 
 local function stalled(job, detail)
@@ -681,7 +682,13 @@ function M.progress(ctx)
             pid = running.id,
         }
     end
-    return last_result or { active = false, progress = 0, message = "No export in progress" }
+    -- The app only asks about an export it started, so this script is not the one that
+    -- was asked for it: somebody started it again meanwhile.
+    return last_result or failure({
+        code = "export_interrupted",
+        message = "The audio export was interrupted",
+        detail = "the AutoSubs script was started again in Resolve",
+    })
 end
 
 -- Stop the render and restore. `path` is the partial file, for the app to

@@ -208,8 +208,11 @@ function M.new_item(fields)
     function item:GetFusionCompCount() return self.comp and 1 or 0 end
     function item:GetFusionCompByIndex(i) return i == 1 and self.comp or nil end
     function item:SetClipColor(color) self.color = color return true end
-    function item:AddMarker(_, _, _, _, _, data) self.markers[data] = { customData = data } return true end
-    function item:GetMarkerByCustomData(data) return self.markers[data] or {} end
+    function item:AddMarker(_, color, name, note, duration, data)
+        self.markers[data] = { color = color, name = name, note = note, duration = duration, customData = data }
+        return true
+    end
+    function item:GetMarkerByCustomData(data) return self.markers[data] end
     return item
 end
 
@@ -290,7 +293,10 @@ function M.new_timeline(world, opts)
         local track = self.tracks[kind][i]
         if not track then return false end
         -- Measured: on Deliver this returns true and does nothing.
-        if self.world.page ~= "deliver" and not track.stuck then track.enabled = on end
+        if self.world.page == "deliver" or track.stuck then return true end
+        -- One that needs to be told more than once.
+        if on and (track.deaf or 0) > 0 then track.deaf = track.deaf - 1 return true end
+        track.enabled = on
         return true
     end
     function tl:GetIsTrackLocked(kind, i) return self.tracks[kind][i] and self.tracks[kind][i].lock == true end
@@ -775,7 +781,7 @@ function M.install(opts)
         return {
             -- A string is ignored here; only WriteLine takes one.
             Write = function() end,
-            WriteLine = function(_, line) parts[#parts + 1] = line .. "\n" end,
+            WriteLine = function(_, line) parts[#parts + 1] = line .. (world.crlf and "\r\n" or "\n") end,
             Close = function() M.write_file(path, table.concat(parts)) end,
         }
     end
