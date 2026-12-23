@@ -316,7 +316,8 @@ export function OutputPane({ isConnected, onExport, children }: OutputPaneProps)
           // field, so the list ends at an edge rather than being cut off.
           className="shrink-0 border-t pt-1.5"
         >
-          {insertion.running?.canCancel && (
+          {/* Nothing is being added while the app still asks about the timeline. */}
+          {insertion.running?.canCancel && !insertion.question && (
             <div className="px-3.5 pb-1 pt-2">
               <InsertProgressBar
                 progress={insertion.running.progress}
