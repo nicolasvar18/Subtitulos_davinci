@@ -1259,7 +1259,7 @@
     },
     "bridge_timeout": {
       "title": "Resolve antwortet nicht",
-      "message": "Es ist vielleicht beschäftigt oder hat ein Fenster offen. Schließe offene Fenster in Resolve und versuche es erneut."
+      "message": "Wenn die Timeline gerade abgespielt wird, halte sie an: So lange antwortet Resolve nicht. Schließe auch offene Fenster in Resolve und versuche es erneut."
     },
     "bridge_protocol": {
       "title": "App und Resolve-Skript passen nicht zusammen",

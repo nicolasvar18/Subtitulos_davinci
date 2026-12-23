@@ -43,6 +43,8 @@ const PROTOCOL: u64 = 2;
 const OFFLINE_MESSAGE: &str = "DaVinci Resolve is not running or the AutoSubs bridge is unavailable. \
      Open DaVinci Resolve and run Workspace → Scripts → AutoSubs \
      (once per Resolve session).";
+const HELD_MESSAGE: &str = "DaVinci Resolve is not answering. It keeps its scripts waiting while a \
+     timeline plays or one of its windows is open.";
 
 /// How long the script has to say it took a request before we call it gone.
 const ACK_TIMEOUT: Duration = Duration::from_secs(2);
@@ -51,7 +53,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const PREFS_EVERY: u32 = 10;
 
 /// A script working on an earlier request leaves ours waiting: that is busy, not
-/// gone. Each sight of it gives the ack this much longer.
+/// gone. Each sight of it gives the ack this much longer. A script that Resolve itself
+/// keeps waiting gets it once.
 const BUSY_HOLD: Duration = Duration::from_secs(10);
 /// An unanswered request without a sign of life for this long was left by a script that
 /// died. While it adds or restyles captions it gives one about every second.
@@ -59,6 +62,8 @@ const BUSY_MAX_AGE_MS: u64 = 120_000;
 /// A script that dies while it works leaves the same traces as a busy one, so
 /// waiting for it ends at some point.
 const MAX_BUSY_WAIT: Duration = Duration::from_secs(60);
+/// How often to look whether the script is still open while it works in silence.
+const GONE_CHECK: Duration = Duration::from_secs(2);
 
 /// Longest line of `request.json`. Well under what `ReadLine` returns.
 const LINE_BYTES: usize = 32 * 1024;
@@ -462,6 +467,8 @@ fn parse_response(mut message: impl BufRead, id: &str) -> Option<Result<Value, B
 struct Mailbox<'a> {
     dir: &'a Path,
     prefs: Option<&'a Path>,
+    /// Whether the script is open in Resolve, answering or not.
+    script_is_open: fn() -> bool,
 }
 
 impl Mailbox<'_> {
@@ -671,7 +678,7 @@ async fn exchange(
     write_atomically(&request_path, &encode_request(&id, &ascii_json(payload), unix_millis(), timeout))
         .map_err(BridgeError::mailbox)?;
 
-    let result = wait_for_response(mailbox, &id, timeout, |progress| on_progress(&request, progress)).await;
+    let result = wait_for_response(mailbox, &request, timeout, |progress| on_progress(&request, progress)).await;
     drop(guard);
     let gave_up = matches!(&result, Err(e) if e.code == TIMED_OUT || e.code == NOT_RUNNING);
     if gave_up && !HARMLESS.contains(&request.func.as_str()) {
@@ -690,13 +697,17 @@ async fn exchange(
 
 async fn wait_for_response(
     mailbox: &Mailbox<'_>,
-    id: &str,
+    request: &Request,
     timeout: Duration,
     on_progress: impl Fn(Progress),
 ) -> Result<Value, BridgeError> {
+    let id = request.id.as_str();
+    let not_running = || BridgeError::new(NOT_RUNNING, OFFLINE_MESSAGE);
     let started = Instant::now();
     let mut ack_deadline = started + ACK_TIMEOUT;
     let mut busy = false;
+    let mut was_open = false;
+    let mut next_check = started + GONE_CHECK;
     // The last sign of life of our own request.
     let mut seen: Option<(u64, Instant)> = None;
 
@@ -714,7 +725,7 @@ async fn wait_for_response(
                     }
                 }
             } else if seen.is_none() && look_in_prefs {
-                busy = mailbox.is_busy(&ack, id);
+                busy = mailbox.is_busy(&ack, id) && (mailbox.script_is_open)();
                 if busy {
                     ack_deadline = (Instant::now() + BUSY_HOLD).min(started + MAX_BUSY_WAIT);
                 }
@@ -725,9 +736,25 @@ async fn wait_for_response(
         let silent_since = seen.map_or(started, |(_, at)| at);
         let unanswered = seen.is_none() && now >= ack_deadline;
         if unanswered && !busy {
-            return Err(BridgeError::new(NOT_RUNNING, OFFLINE_MESSAGE));
+            if !(mailbox.script_is_open)() {
+                return Err(not_running());
+            }
+            ack_deadline = started + BUSY_HOLD;
+            // What we only ask to know what is open is asked again soon anyway.
+            if now >= ack_deadline || HARMLESS.contains(&request.func.as_str()) {
+                return Err(BridgeError::new(TIMED_OUT, HELD_MESSAGE));
+            }
         }
-        if unanswered || now >= silent_since + timeout {
+        // It took the request and then Resolve was closed, or crashed.
+        if seen.is_some() && now >= next_check {
+            next_check = now + GONE_CHECK;
+            let is_open = (mailbox.script_is_open)();
+            if was_open && !is_open {
+                return Err(not_running());
+            }
+            was_open = is_open;
+        }
+        if (unanswered && busy) || now >= silent_since + timeout {
             return Err(BridgeError::new(
                 TIMED_OUT,
                 format!(
@@ -769,7 +796,8 @@ async fn send(
     rewrite_paths(&mut payload);
 
     let prefs = fusion_prefs_path();
-    let mailbox = Mailbox { dir: &dir, prefs: prefs.as_deref() };
+    let mailbox =
+        Mailbox { dir: &dir, prefs: prefs.as_deref(), script_is_open: crate::script_process::is_open };
     let mut answer = exchange(&mailbox, &payload, timeout, on_progress).await?;
     original_paths(&mut answer, &rewritten_paths());
     Ok(answer)

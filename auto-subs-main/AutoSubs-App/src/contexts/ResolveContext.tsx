@@ -14,7 +14,7 @@ import {
 } from '@/api/resolve-api';
 import { insertTextPlus, type InsertReport } from '@/api/insert-api';
 import i18n from '@/i18n';
-import { errorCodeOf, isNothingOpen, isOffline } from '@/lib/error-codes';
+import { errorCodeOf, isHeld, isNothingOpen, isOffline } from '@/lib/error-codes';
 import { useConnectionStore } from '@/stores/connection-store';
 import { useIntegration } from '@/contexts/IntegrationContext';
 import { useSettingsStore } from '@/stores/settings-store';
@@ -94,7 +94,7 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
     setTimelineInfo(info);
     setConnection("connected", { version: info.resolveVersion, isStudio: info.isStudio });
   }, [setConnection]);
-  const showNoTimeline = useCallback((connection: "offline" | "nothing_open", error?: unknown) => {
+  const showNoTimeline = useCallback((connection: "offline" | "held" | "nothing_open", error?: unknown) => {
     setTimelineInfo(EMPTY_TIMELINE_INFO);
     // Resolve being closed or its script not running is what the connect card
     // explains anyway. Anything else is worth naming.
@@ -111,7 +111,7 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
       // While connected, one missed answer can be Resolve being busy; the
       // poll below decides when it is gone.
       else if (isOffline(error)) {
-        if (useConnectionStore.getState().resolve !== "connected") showNoTimeline("offline");
+        if (useConnectionStore.getState().resolve !== "connected") showNoTimeline(isHeld(error) ? "held" : "offline");
       } else throw error;
       return null;
     }
@@ -183,6 +183,7 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
     const pollTimeline = async () => {
       if (cancelled || inFlight) return;
       inFlight = true;
+      let held = false;
       try {
         const info = await getTimelineInfo();
         if (!cancelled) {
@@ -195,6 +196,11 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
           // The bridge answered; Resolve just has no timeline open.
           offlineStrikes = 0;
           showNoTimeline("nothing_open");
+        } else if (isHeld(error)) {
+          // It answers again when the timeline stops, so what is known stays.
+          offlineStrikes = 0;
+          held = true;
+          if (!connectedRef.current) showNoTimeline("held");
         } else {
           if (!isOffline(error)) console.error("Reading the timeline failed:", error);
           offlineStrikes++;
@@ -206,7 +212,7 @@ export function ResolveProvider({ children }: { children: React.ReactNode }) {
         // soon so the second strike (or a success) settles the badge within
         // a few seconds instead of the usual 60 s cadence. After a clear,
         // force the disconnected cadence since connectedRef lags a render.
-        const delay = offlineStrikes >= 2
+        const delay = held || offlineStrikes >= 2
           ? 5000
           : connectedRef.current && offlineStrikes === 1
             ? 3000

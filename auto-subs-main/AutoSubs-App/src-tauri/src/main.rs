@@ -23,6 +23,7 @@ mod logging;
 mod resolve_bridge;
 mod resolve_scripts;
 mod resolve_launcher;
+mod script_process;
 mod adobe_bridge;
 mod cli;
 mod uninstall;

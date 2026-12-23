@@ -130,6 +130,7 @@ pista y cambia la posición en el inspector.
 |---|---|
 | AutoSubs no está en el menú de Resolve | Abre la app una vez: la entrada aparece sola en unos segundos, también con Resolve abierto. El menú solo se ve con un proyecto abierto. |
 | La app dice "Sin conexión" | Ejecuta el script otra vez desde el menú: hay que hacerlo cada vez que se abre Resolve. |
+| "Resolve no responde" | Detén la reproducción en Resolve y cierra sus ventanas abiertas: mientras tanto no atiende a la app. Sigue sola en unos segundos. |
 | "Resolve no empezó a exportar" (sobre todo en Linux) | En Resolve, **Preferencias > Sistema > Almacenamiento de medios**, añade tu carpeta `Videos`. Vacía la cola de renderizado y reinicia Resolve. |
 | Faltan palabras | Vuelve a transcribir ese tramo desde el menú del subtítulo. Mira también si elegiste la pista de diálogo correcta. |
 | Un nombre sale mal escrito | Añádelo a **Términos clave** antes de transcribir, escrito como quieres verlo. |

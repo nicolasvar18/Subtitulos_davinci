@@ -131,6 +131,7 @@ the track and change the position in the inspector.
 |---|---|
 | AutoSubs is not in Resolve's menu | Open the app once: the entry appears by itself within seconds, also with Resolve open. The menu only shows with a project open. |
 | The app says "Not connected" | Run the script again from the menu: it has to be done each time Resolve is opened. |
+| "Resolve is not answering" | Stop the playback in Resolve and close its open windows: until then it keeps the app waiting. It goes on by itself in a few seconds. |
 | "Resolve did not start the export" (above all on Linux) | In Resolve, **Preferences > System > Media Storage**, add your `Videos` folder. Empty the render queue and restart Resolve. |
 | Words are missing | Transcribe that part again from the subtitle's menu. Check too that you chose the right dialogue track. |
 | A name comes out wrong | Add it to **Key terms** before transcribing, written the way you want to see it. |

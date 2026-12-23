@@ -39,7 +39,7 @@ function useEditors(): Record<Editor, EditorInfo> {
     refresh: refreshAdobe,
   } = useAdobe();
   const isResolveConnected = Boolean(resolveTimeline?.timelineId);
-  const nothingOpen = useConnectionStore((s) => s.resolve === "nothing_open");
+  const connection = useConnectionStore((s) => s.resolve);
 
   return {
     davinci: {
@@ -52,11 +52,13 @@ function useEditors(): Record<Editor, EditorInfo> {
       disconnectedText: t("titlebar.resolve.tooltip.cantConnect"),
       helperText: isResolveConnected
         ? t("titlebar.resolve.tooltip.canGetAudio")
-        : nothingOpen
+        : connection === "nothing_open"
           ? t("workspace.editor.connect.noTimelineBody")
-          : t("titlebar.resolve.tooltip.openResolve", {
-              path: [t("resolveMenu.workspace"), t("resolveMenu.scripts"), "AutoSubs"].join(" > "),
-            }),
+          : connection === "held"
+            ? t("errors.bridge_timeout.message")
+            : t("titlebar.resolve.tooltip.openResolve", {
+                path: [t("resolveMenu.workspace"), t("resolveMenu.scripts"), "AutoSubs"].join(" > "),
+              }),
       refresh: refreshResolve,
     },
     premiere: {
@@ -245,7 +247,8 @@ export function EditorConnectCardView({
 
   const editor = selected === "standalone" ? null : selected;
   const nothingOpen = editor === "davinci" && connection === "nothing_open";
-  const showSteps = editor === "davinci" && !nothingOpen;
+  const held = editor === "davinci" && connection === "held";
+  const showSteps = editor === "davinci" && !nothingOpen && !held;
   const status = active?.connected
     ? active.connectedText
     : editor === "davinci" && connection === "checking"
@@ -255,19 +258,23 @@ export function EditorConnectCardView({
         : t("workspace.editor.connect.notConnected");
   const title = nothingOpen
     ? t("workspace.editor.connect.noTimelineTitle")
-    : editor
-      ? t(`workspace.editor.connect.${editor}Title`)
-      : t("workspace.editor.choose");
+    : held
+      ? t("errors.bridge_timeout.title")
+      : editor
+        ? t(`workspace.editor.connect.${editor}Title`)
+        : t("workspace.editor.choose");
   const body = nothingOpen
     ? t("workspace.editor.connect.noTimelineBody")
-    : editor && editor !== "davinci"
-      ? t("workspace.editor.connect.adobeBody")
-      : null;
+    : held
+      ? t("errors.bridge_timeout.message")
+      : editor && editor !== "davinci"
+        ? t("workspace.editor.connect.adobeBody")
+        : null;
   const answer = isRefreshing
     ? t("workspace.editor.connect.checking")
     : problem
       ? `${t(`errors.${problem}.title`)}. ${t(`errors.${problem}.message`)}`
-      : hasTried && !active?.connected
+      : hasTried && !active?.connected && !held
         ? nothingOpen
           ? t("workspace.editor.connect.stillNoTimeline")
           : editor === "davinci"

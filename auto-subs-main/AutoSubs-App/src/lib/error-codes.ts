@@ -78,7 +78,12 @@ export function isCancellation(error: unknown): boolean {
     return /cancell?ed/i.test(errorText(error));
 }
 
-/** Failures that only mean Resolve is closed or its script isn't running yet. */
+/** The script is there, but Resolve keeps it waiting: a timeline plays or a window is open. */
+export function isHeld(error: unknown): boolean {
+    return errorCodeOf(error) === 'bridge_timeout';
+}
+
+/** Failures that only mean no answer: Resolve is closed or held, or its script isn't running yet. */
 export function isOffline(error: unknown): boolean {
     const code = errorCodeOf(error);
     if (code) return code === 'script_not_running' || code === 'bridge_timeout';

@@ -1259,7 +1259,7 @@
     },
     "bridge_timeout": {
       "title": "Resolve no responde",
-      "message": "Puede estar ocupado o tener una ventana abierta. Cierra las ventanas abiertas en Resolve e inténtalo de nuevo."
+      "message": "Si la línea de tiempo se está reproduciendo, detenla: mientras tanto Resolve no contesta. Cierra también las ventanas abiertas en Resolve e inténtalo de nuevo."
     },
     "bridge_protocol": {
       "title": "La app y su script de Resolve no coinciden",

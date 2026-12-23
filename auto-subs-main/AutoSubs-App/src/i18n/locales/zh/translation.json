@@ -1237,7 +1237,7 @@
     },
     "bridge_timeout": {
       "title": "Resolve 没有响应",
-      "message": "它可能正忙，或有窗口处于打开状态。请关闭 Resolve 中打开的窗口，然后重试。"
+      "message": "如果时间线正在播放，请先停止：播放期间 Resolve 不会响应。也请关闭 Resolve 中打开的窗口，然后重试。"
     },
     "bridge_protocol": {
       "title": "应用与其 Resolve 脚本不匹配",

@@ -220,6 +220,10 @@ First frame of a timeline that starts at 01:00:00:00:
 - It takes a request after 21 to 67 ms and answers the simple ones in 0.2 to 0.3 s.
 - Resolve closed 4.3 s after being told to quit with the script running, and the script
   ended by itself half a second later.
+- While a timeline plays, on the Edit page or on Deliver, Resolve keeps every call of a
+  script waiting and answers it when the timeline stops. It was so with playbacks of 45
+  and 67 s. The script can't even say that it is there, so the app looks for its process,
+  `fuscript`, before it says that the script is not running.
 - What Resolve answers without doing it is in
   [What Resolve does not tell](../README.md#what-resolve-does-not-tell).
 

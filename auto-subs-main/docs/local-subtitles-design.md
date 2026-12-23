@@ -112,7 +112,7 @@ Failures are `code: sentence`. The codes for models are `models_missing`, `no_ne
 
 - The header is one line of JSON: `{ protocol: 2, id, bytes, created, timeoutSecs }` in a request and `{ protocol: 2, id, bytes, ok }` in an answer. `bytes` is the length of the body and tells a finished file from one that is being written. The body is cut into lines of 32 KB, because `ReadLine` returns at most 65535 bytes. Everything is ASCII.
 - Nothing in the folder is trusted or run as code. A request with another protocol gets `bridge_protocol`. An id that was handled before, a request whose timeout passed and a file that can't be read five times in a row are dropped. The app removes what older sessions left.
-- The script has 2 seconds to take a request. If it is still busy with another one the app waits up to a minute. `timeoutSecs` (180 by default) counts from the last sign of life, so progress keeps a long job going.
+- The script has 2 seconds to take a request. If it is still busy with another one the app waits up to a minute. If it takes nothing but its process (`fuscript`) is there, Resolve is keeping it waiting, as it does while a timeline plays: a question fails at once with `bridge_timeout`, and anything else gets 10 seconds. Without the process the answer is `script_not_running`, also in the middle of a request. `timeoutSecs` (180 by default) counts from the last sign of life, so progress keeps a long job going.
 - When the app gives up on a request that changes something, it leaves `cancel-<id>`, so the script doesn't do later what the app already called a failure.
 - Without `io` (21.1 and later) the script reads and writes with `fu:OpenFile`. If it can't write there, the same messages go to `Fusion.prefs` in base64.
 

@@ -452,6 +452,7 @@ async function askResolve(payload: Args): Promise<unknown> {
   const connection = query.get("resolve");
   await wait(60);
   if (connection === "offline") throw { code: "script_not_running", message: "DaVinci Resolve is not running or the AutoSubs bridge is unavailable." };
+  if (connection === "held") throw { code: "bridge_timeout", message: "DaVinci Resolve is not answering." };
   if (connection === "empty") return { error: "No timeline is open in Resolve", code: "no_timeline" };
   const failure = failures.get(payload.func);
   if (failure) return refuse(failure, "Resolve said no");

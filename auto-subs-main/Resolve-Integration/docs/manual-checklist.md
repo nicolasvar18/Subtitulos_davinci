@@ -55,6 +55,7 @@ seleccionados en… > Línea de tiempo con código de tiempo**.
 | A5 | Open another timeline and another project | The app shows the one that is open |
 | A6 | Close every timeline | "Open a timeline", and it goes on when you open one |
 | A7 | Quit Resolve with the app open | It closes within seconds without a crash report. The app says it is not connected. No `fuscript` process stays |
+| A8 | Open the app while the timeline plays, and stop it | "Resolve is not answering", and it connects by itself once stopped |
 
 ### B. Audio
 

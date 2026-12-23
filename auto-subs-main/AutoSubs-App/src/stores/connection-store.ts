@@ -3,10 +3,11 @@ import type { ErrorCode } from "@/lib/error-codes";
 
 /**
  * Whether the app can talk to Resolve. `nothing_open` is Resolve answering
- * that no project or timeline is open, which needs other help than Resolve
- * being closed or the script not running.
+ * that no project or timeline is open, and `held` is the script being there
+ * while Resolve keeps it waiting, as it does while a timeline plays. Both need
+ * other help than Resolve being closed or the script not running.
  */
-export type ResolveConnection = "checking" | "offline" | "nothing_open" | "connected";
+export type ResolveConnection = "checking" | "offline" | "held" | "nothing_open" | "connected";
 
 interface ConnectionStore {
   resolve: ResolveConnection;

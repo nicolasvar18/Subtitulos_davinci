@@ -48,8 +48,13 @@ fn script(
     })
 }
 
+/// A mailbox without a script behind it.
+fn mailbox(dir: &Path) -> Mailbox<'_> {
+    Mailbox { dir, prefs: None, script_is_open: || false }
+}
+
 async fn ask(dir: &Path, payload: Value, timeout: Duration) -> Result<Value, BridgeError> {
-    exchange(&Mailbox { dir, prefs: None }, &payload, timeout, |_, _| {}).await
+    exchange(&mailbox(dir), &payload, timeout, |_, _| {}).await
 }
 
 #[test]
@@ -182,7 +187,7 @@ async fn what_nobody_took_is_not_carried_out_later() {
 #[test]
 fn a_script_that_works_for_minutes_is_busy() {
     let dir = tempfile::tempdir().unwrap();
-    let mailbox = Mailbox { dir: dir.path(), prefs: None };
+    let mailbox = mailbox(dir.path());
     let is_busy = |age| {
         leave_ack(dir.path(), &old_id(), age);
         mailbox.is_busy(&mailbox.ack(false).unwrap(), "2")
@@ -209,6 +214,38 @@ async fn nobody_there_is_noticed_soon() {
 }
 
 #[tokio::test]
+async fn a_script_that_resolve_keeps_waiting_is_not_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    // It is there and takes nothing, as while a timeline plays.
+    let held = Mailbox { script_is_open: || true, ..mailbox(dir.path()) };
+    for (func, waited, cancelled) in [("GetTimelineInfo", ACK_TIMEOUT, 0), ("AddSubtitles", BUSY_HOLD, 1)] {
+        let started = Instant::now();
+        let error = exchange(&held, &json!({ "func": func }), Duration::from_secs(60), |_, _| {}).await.unwrap_err();
+        assert_eq!(error.code, TIMED_OUT, "{func}");
+        assert!(started.elapsed() >= waited && started.elapsed() < waited + Duration::from_secs(2), "{func}");
+        assert_eq!(files_named(dir.path(), CANCEL_PREFIX).len(), cancelled, "{func}");
+    }
+}
+
+#[tokio::test]
+async fn resolve_closing_ends_the_wait() {
+    static CHECKS: AtomicU64 = AtomicU64::new(0);
+    let dir = tempfile::tempdir().unwrap();
+    let playing = script(dir.path(), 1, |dir, id, _| {
+        fs::write(dir.join(ACK_FILE), ack(id, 1)).unwrap();
+    });
+    // Open at the first look, gone at the second.
+    let closing =
+        Mailbox { script_is_open: || CHECKS.fetch_add(1, Ordering::Relaxed) == 0, ..mailbox(dir.path()) };
+    let started = Instant::now();
+    let error =
+        exchange(&closing, &json!({ "func": "ExportAudio" }), Duration::from_secs(60), |_, _| {}).await.unwrap_err();
+    assert_eq!(error.code, NOT_RUNNING);
+    assert!(started.elapsed() < Duration::from_secs(10));
+    playing.join().unwrap();
+}
+
+#[tokio::test]
 async fn progress_is_reported_and_keeps_the_request_alive() {
     let dir = tempfile::tempdir().unwrap();
     // Works for longer than the timeout, but never silent for that long.
@@ -223,7 +260,7 @@ async fn progress_is_reported_and_keeps_the_request_alive() {
         fs::write(dir.join(RESPONSE_FILE), response(id, true, "{}")).unwrap();
     });
     let (tx, rx) = mpsc::channel();
-    let mailbox = Mailbox { dir: dir.path(), prefs: None };
+    let mailbox = mailbox(dir.path());
     let answer = exchange(&mailbox, &json!({ "func": "AddSubtitles" }), Duration::from_secs(1), |request, progress| {
         tx.send((request.func.clone(), progress.stage, progress.done, progress.total)).unwrap();
     })
@@ -264,7 +301,8 @@ async fn a_busy_script_is_waited_for() {
         .join()
         .unwrap();
     });
-    let answer = ask(dir.path(), json!({ "func": "Ping" }), Duration::from_secs(20)).await;
+    let busy = Mailbox { script_is_open: || true, ..mailbox(dir.path()) };
+    let answer = exchange(&busy, &json!({ "func": "Ping" }), Duration::from_secs(20), |_, _| {}).await;
     assert_eq!(answer.unwrap()["at"], "last");
     playing.join().unwrap();
 }
@@ -282,7 +320,7 @@ async fn answers_through_the_preferences_file_count_too() {
         std::thread::sleep(ACK_TIMEOUT + Duration::from_millis(500));
         fs::write(&at, text(&ack(id, 1), &response(id, true, "{\"via\":\"prefs\"}"))).unwrap();
     });
-    let mailbox = Mailbox { dir: dir.path(), prefs: Some(&prefs) };
+    let mailbox = Mailbox { prefs: Some(&prefs), ..mailbox(dir.path()) };
     let answer = exchange(&mailbox, &json!({ "func": "Ping" }), Duration::from_secs(10), |_, _| {}).await;
     assert_eq!(answer.unwrap()["via"], "prefs");
     playing.join().unwrap();
@@ -370,6 +408,7 @@ fn answers_name_the_paths_the_app_knows() {
 #[tokio::test]
 #[ignore = "needs DaVinci Resolve with the AutoSubs script running"]
 async fn live_resolve() {
+    assert!(crate::script_process::is_open());
     let version = resolve_server_version().await.unwrap();
     assert_eq!(version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
     let started = Instant::now();
