@@ -3,7 +3,6 @@
 
 use std::time::Duration;
 use tauri::{Manager, RunEvent};
-use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
 // Import plugins
 use tauri_plugin_fs::init as fs_plugin;
@@ -16,6 +15,7 @@ mod adobe_extension;
 mod audio_preprocess;
 mod installation;
 mod models;
+mod quitting;
 mod session_audio;
 mod transcription_api;
 mod transcript_types;
@@ -32,7 +32,6 @@ mod uninstall;
 mod tests;
 
 // Global guard to avoid re-entrant exit handling
-static EXITING: AtomicBool = AtomicBool::new(false);
 
 /// Read the Windows system proxy from the Internet Settings registry key and inject it
 /// into the process environment as HTTP_PROXY / HTTPS_PROXY, which the model downloader
@@ -432,6 +431,12 @@ fn main() {
     }
 
     builder
+        .manage(quitting::Quitting::default())
+        .on_menu_event(|app, event| {
+            if event.id() == quitting::MENU_ITEM {
+                app.exit(0);
+            }
+        })
         .setup(move |app| {
             // Initialize backend logging (file + in-memory ring buffer). Logs go to
             // the log file only, never stdout/stderr, so CLI output stays clean.
@@ -539,7 +544,8 @@ fn main() {
             installation::installation_notice,
             uninstall::can_remove_from_computer,
             uninstall::remove_from_computer,
-            uninstall::finish_removal
+            uninstall::finish_removal,
+            quitting::ready_to_close
         ])
         .build(tauri::generate_context!())
         .expect("error while building Tauri application")
@@ -564,45 +570,9 @@ fn main() {
                     });
                 }
                 RunEvent::ExitRequested { api, code, .. } => {
-                    if code == Some(tauri::RESTART_EXIT_CODE) {
-                        return;
-                    }
-
-                    // If we're already exiting, don't intercept again; allow exit to proceed
-                    if EXITING.swap(true, AtomicOrdering::SeqCst) {
-                        return;
-                    }
-
-                    // keep the app alive long enough to send the shutdown signal
-                    api.prevent_exit();
-
-                    // Proactively cancel any active long-running tasks (e.g., transcription)
-                    if let Ok(mut should_cancel) = crate::transcription_api::SHOULD_CANCEL.lock() {
-                        *should_cancel = true;
-                    }
-
-                    // The Lua bridge stays resident in Resolve after it is
-                    // started from Workspace > Scripts, so reopening the app
-                    // reconnects without re-running the script — it must NOT
-                    // be told to exit when the app quits. Just exit.
-                    #[cfg(target_os = "windows")]
-                    {
-                        app.exit(0);
-
-                        // last resort hard exit after a grace period
-                        std::thread::spawn(|| {
-                            std::thread::sleep(Duration::from_millis(1200));
-                            std::process::exit(0);
-                        });
-                    }
-
-                    // Non-Windows: keep async path
-                    #[cfg(not(target_os = "windows"))]
-                    {
-                        let app_handle = app.clone();
-                        tauri::async_runtime::spawn(async move {
-                            app_handle.exit(0);
-                        });
+                    let restarts = code == Some(tauri::RESTART_EXIT_CODE);
+                    if !headless && !restarts && !quitting::may_leave(app) {
+                        api.prevent_exit();
                     }
                 }
                 RunEvent::Exit if !headless => {
@@ -610,13 +580,11 @@ fn main() {
                         tracing::warn!("{e}");
                     }
                 }
-                RunEvent::WindowEvent { event, .. } => {
-                    // Ensure clicking the window close (X) reliably routes through ExitRequested
-                    if let tauri::WindowEvent::CloseRequested { .. } = event {
-                        if !EXITING.load(AtomicOrdering::SeqCst) {
-                            app.exit(0);
-                        }
-                    }
+                // Closing the window quits the app. The window stays until then,
+                // because the page in it saves the last edits.
+                RunEvent::WindowEvent { event: tauri::WindowEvent::CloseRequested { api, .. }, .. } => {
+                    api.prevent_close();
+                    app.exit(0);
                 }
                 _ => {}
             }

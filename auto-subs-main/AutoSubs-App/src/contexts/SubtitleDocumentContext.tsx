@@ -38,6 +38,7 @@ import { preserveSubtitleEdits } from '@/lib/subtitle-edits';
 import { carryReviewed } from '@/lib/asr-review';
 import { emptyHistory, recordEdit, redoEdit, undoEdit } from '@/lib/edit-history';
 import { createDocumentSaver, type DocumentSaver } from '@/lib/document-saver';
+import { beforeClosing } from '@/lib/closing';
 import { languagesOf, replaceSection, type SectionRange } from '@/lib/section-update';
 import type { RetranscribeResult } from '@/api/local-api';
 import {
@@ -305,7 +306,9 @@ export function SubtitleDocumentProvider({ children }: { children: React.ReactNo
     if (filename) saver.schedule(filename, patch);
   }, [saver]);
 
-  // Leaving the window is the last sure moment to save before it closes.
+  // Quitting waits for this. Shutting down the computer doesn't, so leaving the
+  // window saves too.
+  useEffect(() => beforeClosing(flushPendingSubtitleSave), [flushPendingSubtitleSave]);
   useEffect(() => {
     const save = () => void flushPendingSubtitleSave();
     window.addEventListener("blur", save);

@@ -8,6 +8,30 @@ export function speakerIdBase(
 }
 
 /**
+ * Captions whose speaker ids name positions of a list with `speakerCount`
+ * entries. Older transcripts can have ids with gaps, such as "1" and "3" for two
+ * speakers, listed in the order they first speak. `speakers.lua` reads them the
+ * same way.
+ */
+export function withPositionalSpeakers<T extends { speaker_id?: string }>(
+  subtitles: T[],
+  speakerCount: number,
+): T[] {
+  if (speakerCount === 0) return subtitles;
+  const idOf = ({ speaker_id }: T) => {
+    const id = String(speaker_id ?? "").trim().replace(/^Speaker\s+/, "");
+    return id === "?" ? "" : id;
+  };
+  const ids = [...new Set(subtitles.map(idOf))].filter(Boolean);
+  const base = speakerIdBase(subtitles);
+  if (ids.every((id) => /^\d+$/.test(id) && Number(id) - base < speakerCount)) return subtitles;
+  return subtitles.map((subtitle) => {
+    const id = idOf(subtitle);
+    return id ? { ...subtitle, speaker_id: String(ids.indexOf(id) + 1) } : subtitle;
+  });
+}
+
+/**
  * Display name for a speaker id. Custom names win. Otherwise the label is
  * `Speaker N`, matching the plain-text transcript export.
  */

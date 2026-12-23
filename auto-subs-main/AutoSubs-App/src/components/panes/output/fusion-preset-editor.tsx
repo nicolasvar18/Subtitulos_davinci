@@ -16,6 +16,7 @@ import { useSettingsStore } from "@/stores/settings-store";
 import { errorCodeOf, isOffline } from "@/lib/error-codes";
 import { errorLine } from "@/lib/explain-error";
 import { storePresetPreview } from "@/lib/caption-previews";
+import { beforeClosing } from "@/lib/closing";
 import type { CaptionPreset } from "@/types";
 
 interface FusionPresetEditorProps {
@@ -72,12 +73,20 @@ export function FusionPresetEditor({ preset, onDone }: FusionPresetEditorProps) 
                 });
         }, 0);
 
+        const endSession = async () => {
+            if (hasSessionRef.current) {
+                hasSessionRef.current = false;
+                await cancelPresetEdit().catch((err) => console.warn("Closing the style in Resolve failed:", err));
+            }
+            return true;
+        };
+        const stayOpen = beforeClosing(endSession);
+
         return () => {
             hasLeft = true;
             window.clearTimeout(timer);
-            if (!hasSessionRef.current) return;
-            hasSessionRef.current = false;
-            cancelPresetEdit().catch((err) => console.warn("Closing the style in Resolve failed:", err));
+            stayOpen();
+            void endSession();
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);

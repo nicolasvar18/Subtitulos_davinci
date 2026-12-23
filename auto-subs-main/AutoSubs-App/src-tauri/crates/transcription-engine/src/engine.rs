@@ -441,12 +441,13 @@ impl Engine {
 
         // Models that aren't in the manifest are Whisper files the user imported.
         let entry = manifest::get(&options.model);
-        let found = if entry.is_some_and(|e| e.is_composite()) {
+        let mut found = if entry.is_some_and(|e| e.is_composite()) {
             self.recognise_automatically(&samples, &options, &cb).await?
         } else {
             let kind = entry.map_or(ModelEngine::Whisper, |e| e.engine);
             self.recognise_with_model(kind, samples, options, &cb).await?
         };
+        number_speakers(&mut found.segments);
 
         // `segments` stay as recognised so the captions can be laid out again
         // later without transcribing.
@@ -732,6 +733,21 @@ fn levelled(samples: &[i16]) -> Vec<i16> {
     auto::level(samples).into_iter().map(|s| (s * 32768.0).round() as i16).collect()
 }
 
+/// Numbers the speakers from 1 in the order in which they first say something.
+/// The diarizer also counts voices that say no words, and the names and colours
+/// go by position: with a number missing, a caption would get somebody else's.
+fn number_speakers(segments: &mut [Segment]) {
+    let mut known: Vec<String> = Vec::new();
+    for segment in segments {
+        let Some(id) = segment.speaker_id.as_deref().filter(|id| *id != "?") else { continue };
+        let at = known.iter().position(|k| k == id).unwrap_or_else(|| {
+            known.push(id.to_string());
+            known.len() - 1
+        });
+        segment.speaker_id = Some((at + 1).to_string());
+    }
+}
+
 fn shift(segment: &mut Segment, by: f64) {
     segment.start += by;
     segment.end += by;
@@ -763,6 +779,24 @@ mod tests {
         let loud: Vec<i16> = (0..48_000).map(|i| if i % 9_000 < 6_000 { ((i as f32 * 0.09).sin() * 12_000.0) as i16 } else { 3 }).collect();
         assert_eq!(levelled(&loud), loud);
         assert_eq!(levelled(&[i16::MIN, i16::MAX, 0, -1]), [i16::MIN, i16::MAX, 0, -1]);
+    }
+
+    #[test]
+    fn speakers_are_numbered_without_gaps() {
+        let mut segments: Vec<Segment> = [Some("3"), Some("?"), Some("1"), None, Some("3"), Some("5")]
+            .into_iter()
+            .map(|id| Segment {
+                start: 0.0,
+                end: 1.0,
+                text: "a".into(),
+                words: None,
+                speaker_id: id.map(str::to_string),
+                asr: None,
+            })
+            .collect();
+        number_speakers(&mut segments);
+        let ids: Vec<_> = segments.iter().map(|s| s.speaker_id.as_deref()).collect();
+        assert_eq!(ids, [Some("1"), Some("?"), Some("2"), None, Some("1"), Some("3")]);
     }
 
     #[test]

@@ -653,6 +653,7 @@ async fn transcribe_to_transcript<R: Runtime>(
     .await?;
 
     let segments = to_app_segments(&output.formatted_segments);
+    let original_segments = to_app_segments(&output.segments);
     let diarized = options.enable_diarize.unwrap_or(false);
     if diarized && !segments.is_empty() && segments.iter().all(|s| s.speaker_id.as_deref() == Some("?")) {
         tracing::warn!(
@@ -664,11 +665,9 @@ async fn transcribe_to_transcript<R: Runtime>(
         processing_time_sec: 0, // The caller knows
         language: output.language,
         media_end: Some(round_ms(output.media_end)),
-        // From the display segments, which are the ones actually shown; the raw
-        // ones share the same speaker_id values.
-        speakers: if diarized { aggregate_speakers_from_segments(&segments) } else { Vec::new() },
+        speakers: if diarized { speakers_in(&original_segments, &segments) } else { Vec::new() },
         segments,
-        original_segments: to_app_segments(&output.segments),
+        original_segments,
         translation_error: output.translation_error,
         detected_languages: output.detected_languages,
         review_spans: output.review_spans,
@@ -838,51 +837,26 @@ pub(crate) fn to_engine_segment(seg: &Segment) -> WDSegment {
     }
 }
 
-/// Aggregates speakers from transcript segments, similar to the frontend logic
-fn aggregate_speakers_from_segments(segments: &[Segment]) -> Vec<Speaker> {
-    use std::collections::HashMap;
-
-    // Build speaker map: raw_speaker_id -> (index, start_time, end_time)
-    let mut speaker_info: HashMap<String, (usize, f64, f64)> = HashMap::new();
-    let mut next_index: usize = 0;
-
-    // First pass: collect unique speakers and assign indices
-    for segment in segments.iter() {
-        if let Some(ref speaker_id) = segment.speaker_id {
-            let trimmed = speaker_id.trim();
-            if trimmed.is_empty() || trimmed == "?" {
-                continue;
-            }
-
-            let raw_id = if let Some(rest) = trimmed.strip_prefix("Speaker ") {
-                rest.trim().to_string()
-            } else {
-                trimmed.to_string()
-            };
-
-            if !speaker_info.contains_key(&raw_id) {
-                speaker_info.insert(raw_id, (next_index, segment.start, segment.end));
-                next_index += 1;
-            }
-        }
-    }
-
-    // Convert speaker info to speakers array, sorted by index
-    let mut speakers = Vec::new();
-    let mut speaker_list: Vec<(String, (usize, f64, f64))> = speaker_info.into_iter().collect();
-    speaker_list.sort_by_key(|(_, (index, _, _))| *index);
-
-    for (raw_id, (_, start, end)) in speaker_list {
-        speakers.push(Speaker {
-            name: format!("Speaker {}", raw_id),
-            sample: Sample { start, end },
+/// The speakers in the order of their numbers, which the engine gives without
+/// gaps. Each one can be heard in their first caption, or in what they say first
+/// when no caption is theirs.
+fn speakers_in(original: &[Segment], captions: &[Segment]) -> Vec<Speaker> {
+    let said_first = |segments: &[Segment], id: &str| {
+        let said = segments.iter().find(|segment| segment.speaker_id.as_deref() == Some(id))?;
+        Some(Sample { start: said.start, end: said.end })
+    };
+    let speaker = |number: usize| {
+        let id = number.to_string();
+        let sample = said_first(captions, &id).or_else(|| said_first(original, &id))?;
+        Some(Speaker {
+            name: format!("Speaker {number}"),
+            sample,
             fill: ColorModifier::default(),
             outline: ColorModifier::default(),
             border: ColorModifier::default(),
-        });
-    }
-
-    speakers
+        })
+    };
+    (1..).map_while(speaker).collect()
 }
 
 // --- Frontend Formatting Options Struct ---
@@ -1042,6 +1016,34 @@ fn concurrent_job_cannot_clear_cancellation() {
     drop(job);
     let _next = begin_transcription_job(&active, &cancelled).unwrap();
     assert!(!*cancelled.lock().unwrap());
+}
+
+#[cfg(test)]
+mod speaker_tests {
+    use super::*;
+
+    fn said(speaker: &str, start: f64) -> Segment {
+        Segment {
+            start,
+            end: start + 1.0,
+            text: "a".into(),
+            speaker_id: Some(speaker.into()),
+            words: None,
+            asr: None,
+        }
+    }
+
+    #[test]
+    fn every_speaker_is_at_the_position_of_their_number() {
+        let original = [said("1", 0.0), said("2", 10.0), said("?", 15.0), said("3", 20.0), said("1", 30.0)];
+        // The second speaker's only words were taken out of the captions.
+        let captions = [said("1", 0.5), said("3", 20.5), said("1", 30.5)];
+        let list: Vec<_> =
+            speakers_in(&original, &captions).into_iter().map(|s| (s.name, s.sample.start)).collect();
+        let expected = [("Speaker 1", 0.5), ("Speaker 2", 10.0), ("Speaker 3", 20.5)];
+        assert_eq!(list, expected.map(|(name, start)| (name.to_string(), start)));
+        assert!(speakers_in(&[], &[]).is_empty());
+    }
 }
 
 #[cfg(test)]

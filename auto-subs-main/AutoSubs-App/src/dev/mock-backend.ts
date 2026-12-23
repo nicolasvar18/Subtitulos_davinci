@@ -21,7 +21,9 @@ import type { BackendSegment } from "@/types";
  *   fail=AddSubtitles:insert_failed   that command, or request to Resolve, fails with that code
  *   warn=parakeet_unavailable         the transcript comes with that warning
  *
- * `window.mock.files` holds what the app has written.
+ * `window.mock.files` holds what the app has written. `window.mock.timeline` can
+ * be changed to open another timeline, and `window.mock.quit()` closes the app:
+ * it answers whether the last edits were saved.
  */
 const query = new URLSearchParams(window.location.search);
 
@@ -44,6 +46,11 @@ const storeIds = new Map<string, number>();
 
 const isFolder = (path: string) => folders.has(path) || [...files.keys()].some((file) => file.startsWith(`${path}/`));
 const readJson = (path: string) => JSON.parse(new TextDecoder().decode(files.get(path)));
+function readFile(path: string): Uint8Array {
+  const bytes = files.get(path);
+  if (!bytes) throw new Error(`No such file: ${path}`);
+  return bytes;
+}
 const nameOf = (path: string) => path.split("/").pop() ?? "";
 
 function openStore(path: string): number {
@@ -85,11 +92,8 @@ const plugins: Record<string, (args: Args, headers: Record<string, string>) => u
 
   "fs|exists": ({ path }) => files.has(path) || isFolder(path),
   "fs|mkdir": ({ path }) => void folders.add(path),
-  "fs|read_text_file": ({ path }) => {
-    const bytes = files.get(path);
-    if (!bytes) throw new Error(`No such file: ${path}`);
-    return bytes;
-  },
+  "fs|read_text_file": ({ path }) => readFile(path),
+  "fs|read_file": ({ path }) => readFile(path),
   "fs|write_text_file": (bytes, headers) => void files.set(decodeURIComponent(headers.path), bytes as Uint8Array),
   "fs|read_dir": ({ path }) =>
     [...files.keys()]
@@ -317,12 +321,21 @@ const commands: Record<string, (args: Args) => unknown> = {
     return query.has("stays") ? [`${HOME}/Library/Caches/com.autosubs: Permission denied (os error 13)`] : [];
   },
   finish_removal: () => null,
+  ready_to_close: ({ saved }) => hasAnswered?.(saved),
   open_from_resolve_status: () => ({ supported: true, enabled: false }),
   set_open_from_resolve: ({ enabled }) => ({ supported: true, enabled }),
   resolve_bridge: async ({ args }) => JSON.stringify(await askResolve(args.payload)),
   // The Adobe side answers with an event of its own, and nobody is there to send it.
   send_to_adobe: () => "",
 };
+
+let hasAnswered: ((saved: boolean) => void) | undefined;
+
+function quit(): Promise<boolean> {
+  const answered = new Promise<boolean>((resolve) => (hasAnswered = resolve));
+  void emit("app-closing");
+  return answered;
+}
 
 // --- The script in Resolve ---------------------------------------------------
 
@@ -333,9 +346,14 @@ const toFrame = (seconds: number) => START_FRAME + Math.round((seconds * FRAME_R
 let exportPercent = 0;
 let isInserting = false;
 let isInsertCancelled = false;
+let isEditingStyle = false;
 let nativeChecks = 0;
 
 const refuse = (code: string, message: string) => ({ error: message, code, requested: 0, placed: 0, rolledBack: true, mismatches: [] });
+
+/** The app says which timeline it means, and nothing goes to another one. */
+const refuseOther = ({ timelineId }: Args) =>
+  timelineId && timelineId !== window.mock.timeline.id && refuse("timeline_changed", "Another timeline is open");
 
 async function addTitles(captions: number) {
   isInserting = true;
@@ -353,24 +371,28 @@ async function addTitles(captions: number) {
   }
   return {
     ok: true, mode: "textplus", templateName: "AutoSubs Caption", trackIndex: 2, trackName: "AutoSubs",
-    requested: captions, placed: captions, mismatches: [], rolledBack: false, shortened: 0, adjusted: 0, skippedCaptions: [],
+    requested: captions, placed: captions, mismatches: [], rolledBack: false, shortened: 0, together: 0, adjusted: 0, skippedCaptions: [],
   };
 }
 
 const resolveRequests: Record<string, (payload: Args) => unknown> = {
   GetTimelineInfo: () => ({
-    name: "Entrevista, corte 3", timelineId: "timeline-1", projectName: "Demo", projectId: "project-1",
+    name: window.mock.timeline.name, timelineId: window.mock.timeline.id, projectName: "Demo", projectId: "project-1",
     inputTracks: [{ value: "1", label: "Voz" }, { value: "2", label: "Música" }, { value: "3", label: "Ambiente" }],
     outputTracks: [{ value: "0", label: "New track" }],
     frameRate: FRAME_RATE, startFrame: START_FRAME, endFrame: toFrame(DURATION), startTimecode: "01:00:00:00",
-    subtitleTracks: 0, resolveVersion: "21.0.4", isStudio: false,
+    subtitleTracks: 0, resolveVersion: "21.0.4", isStudio: false, isEditingStyle,
   }),
   GetTemplates: () => [{ value: "AutoSubs Caption", label: "AutoSubs Caption" }, { value: "Text+", label: "Text+" }],
-  ExportAudio: ({ outputDir }) => {
+  ExportAudio: ({ outputDir, timelineId }) => {
+    const refusal = refuseOther({ timelineId });
+    if (refusal) return refusal;
     exportPercent = 0;
     files.set(`${outputDir}/export.wav`, new Uint8Array(64));
     return { started: true };
   },
+  CleanExportedAudio: () => ({ deleted: 0 }),
+  DeleteExportedAudio: ({ path }) => ({ deleted: files.delete(path) ? 1 : 0 }),
   GetExportProgress: () => {
     exportPercent = Math.min(100, exportPercent + 20 * pace);
     const path = [...files.keys()].find((file) => file.endsWith("/export.wav"));
@@ -383,7 +405,9 @@ const resolveRequests: Record<string, (payload: Args) => unknown> = {
     isInsertCancelled = isInserting;
     return { cancelled: isInserting };
   },
-  AddSubtitles: async ({ mode, filePath }) => {
+  AddSubtitles: async ({ mode, filePath, timelineId }) => {
+    const refusal = refuseOther({ timelineId });
+    if (refusal) return refusal;
     const { segments } = readJson(filePath);
     if (mode !== "native") return addTitles(segments.length);
     nativeChecks = 0;
@@ -391,14 +415,33 @@ const resolveRequests: Record<string, (payload: Args) => unknown> = {
     const cues = segments.map(({ start, end }: { start: number; end: number }, index: number) => ({
       index: index + 1, start: toFrame(start), duration: toFrame(end) - toFrame(start),
     }));
-    return { ok: true, mode, awaitingUser: true, clipName: "Entrevista, corte 3.srt", binName: "AutoSubs", trackIndex: 1, trackName: "AutoSubs", requested: cues.length, cues, skippedCaptions: [] };
+    return {
+      ok: true, mode, awaitingUser: true, timelineId: window.mock.timeline.id, clipName: "Entrevista, corte 3.srt",
+      srtPath: `${DATA}/resolve-bridge/Entrevista, corte 3.srt`, binName: "AutoSubs", trackIndex: 1, trackName: "AutoSubs",
+      requested: cues.length, cues, skippedCaptions: [], shortened: 0, together: 0,
+    };
   },
   // The user takes a while to insert them.
   CheckNativeSubtitles: ({ trackIndex, cues }) =>
     ++nativeChecks < 4
       ? { ok: false, waiting: true, code: "native_waiting", placed: 0, mismatches: [] }
       : { ok: true, mode: "native", trackIndex, trackName: "AutoSubs", requested: cues.length, placed: cues.length, mismatches: [], extra: 0 },
-  CancelNativeSubtitles: () => ({ ok: true }),
+  CancelNativeSubtitles: () => ({ ok: true, rolledBack: true }),
+  OpenPresetEdit: async () => {
+    await wait(1500);
+    isEditingStyle = true;
+    return { ok: true };
+  },
+  SavePresetEdit: async () => {
+    if (!isEditingStyle) return { error: "No style is open", code: "style_not_open" };
+    await wait(800);
+    isEditingStyle = false;
+    return { settings: { Size: 0.07 }, previewError: "The still could not be exported", previewCode: "render_failed" };
+  },
+  CancelPresetEdit: () => {
+    isEditingStyle = false;
+    return { ok: true };
+  },
   BatchApplyStyle: () => ({ matched: 12, updated: 12, failed: 0 }),
   JumpToTime: () => ({}),
 };
@@ -434,7 +477,7 @@ async function answer(command: string, args: Args, headers: Record<string, strin
 }
 
 export function installMockBackend() {
-  window.mock = { files };
+  window.mock = { files, timeline: { id: "timeline-1", name: "Entrevista, corte 3" }, quit };
   mockWindows("main");
   // Only its events and callbacks: it doesn't pass on the headers that say where a file goes.
   mockIPC(() => null, { shouldMockEvents: true });
@@ -463,7 +506,12 @@ export function installMockBackend() {
 
 declare global {
   interface Window {
-    mock: { files: Map<string, Uint8Array>; clipboard?: string };
+    mock: {
+      files: Map<string, Uint8Array>;
+      timeline: { id: string; name: string };
+      quit: () => Promise<boolean>;
+      clipboard?: string;
+    };
     __TAURI_INTERNALS__: {
       invoke: (command: string, args?: Args, options?: { headers?: Record<string, string> }) => Promise<unknown>;
       convertFileSrc: (path: string) => string;

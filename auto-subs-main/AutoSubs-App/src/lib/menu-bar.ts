@@ -35,7 +35,9 @@ export async function showMenuBar(language: string): Promise<void> {
           { item: "Hide", text: t("menuBar.hide", { app }) },
           { item: "HideOthers", text: t("menuBar.hideOthers") },
           line,
-          { item: "Quit", text: t("menuBar.quit", { app }) },
+          // Not the ready-made one, which ends the app before the last edits are
+          // saved. `quitting.rs` answers this one.
+          { id: "quit", text: t("menuBar.quit", { app }), accelerator: "Cmd+Q" },
         ],
       }),
       await Submenu.new({ text: t("menuBar.file"), items: [closeWindow] }),

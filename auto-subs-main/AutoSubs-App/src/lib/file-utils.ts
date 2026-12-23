@@ -20,6 +20,7 @@ import {
 } from "@tauri-apps/plugin-fs";
 import { platform } from "@tauri-apps/plugin-os";
 import { DetectedLanguage, ReviewSpan, Subtitle, Speaker, TranscriptionRunInfo } from "@/types";
+import { withPositionalSpeakers } from "@/lib/speaker-label";
 import { wordLines } from "@/lib/word-lines";
 
 export { generateTranscriptTxt } from "./transcript-txt.ts";
@@ -517,8 +518,13 @@ export async function readSubtitleDocument(filename: string): Promise<any | null
     console.log("Transcript file not found.");
     return null;
   }
-  const contents = await readTextFile(filePath);
-  return JSON.parse(contents);
+  const transcript = JSON.parse(await readTextFile(filePath));
+  for (const captions of ["segments", "originalSegments", "editedSegments"]) {
+    if (Array.isArray(transcript?.[captions])) {
+      transcript[captions] = withPositionalSpeakers(transcript[captions], transcript.speakers?.length ?? 0);
+    }
+  }
+  return transcript;
 }
 
 export function generateSubtitleDocumentFilename(

@@ -6,10 +6,12 @@ import "@fontsource-variable/geist-mono";
 import "./App.css";
 import { GlobalProvider } from "@/contexts/GlobalProvider";
 import { Toaster } from "@/components/kit";
+import { listenForClosing } from "@/lib/closing";
 
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
 
 function renderApp() {
+  listenForClosing().catch((error) => console.error("Quitting will not wait for the last edits:", error));
   root.render(
     <React.StrictMode>
       <GlobalProvider>
