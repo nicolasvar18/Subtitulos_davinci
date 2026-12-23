@@ -350,11 +350,13 @@ async fn being_offline_is_reported_soon() {
     // A port that was free a moment ago and has no listener.
     let free = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
     manager.endpoint = format!("http://{free}");
+    // Windows takes two seconds to say that nobody listens there.
+    manager.timing.stall = Duration::from_secs(20);
     let started = Instant::now();
     let error = manager.ensure_model(entry("base"), None, None).await.unwrap_err();
     assert_eq!(code(&error), "no_network");
     assert!(error.to_string().contains("127.0.0.1"), "{error}");
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(started.elapsed() < Duration::from_secs(10));
 }
 
 #[tokio::test]
