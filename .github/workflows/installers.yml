@@ -30,7 +30,7 @@ concurrency:
 defaults:
   run:
     shell: bash
-    working-directory: auto-subs-main/AutoSubs-App
+    working-directory: SubtitulosDaVinci-App
 
 env:
   CARGO_INCREMENTAL: '0'
@@ -46,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: key
-        run: echo "key=models-${{ hashFiles('auto-subs-main/AutoSubs-App/models.json') }}" >> "$GITHUB_OUTPUT"
+        run: echo "key=models-${{ hashFiles('SubtitulosDaVinci-App/models.json') }}" >> "$GITHUB_OUTPUT"
       - id: models
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -75,7 +75,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installers-linux
-          path: auto-subs-main/AutoSubs-App/installers/*
+          path: SubtitulosDaVinci-App/installers/*
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -145,7 +145,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installers-windows
-          path: auto-subs-main/AutoSubs-App/installers/*
+          path: SubtitulosDaVinci-App/installers/*
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -186,7 +186,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installers-macos-${{ matrix.label }}
-          path: auto-subs-main/AutoSubs-App/installers/*
+          path: SubtitulosDaVinci-App/installers/*
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -221,4 +221,4 @@ jobs:
           rm -- *.sha256
           sha256sum -c SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-            --title "AutoSubs ${GITHUB_REF_NAME#v}" --generate-notes -- *
+            --title "SubtitulosDaVinci ${GITHUB_REF_NAME#v}" --generate-notes -- *

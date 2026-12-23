@@ -7,7 +7,7 @@ body:
     id: description
     attributes:
       label: What happened? / ¿Qué pasó?
-      description: Include the message that AutoSubs showed. / Incluye el mensaje que mostró AutoSubs.
+      description: Include the message that Subtítulos DaVinci showed. / Incluye el mensaje que mostró Subtítulos DaVinci.
     validations:
       required: true
 
@@ -16,7 +16,7 @@ body:
     attributes:
       label: Steps to repeat it / Pasos para repetirlo
       placeholder: |
-        1. Workspace > Scripts > AutoSubs
+        1. Workspace > Scripts > SubtitulosDaVinci
         2. ...
     validations:
       required: true
@@ -48,7 +48,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: AutoSubs version / Versión de AutoSubs
+      label: Subtítulos DaVinci version / Versión de Subtítulos DaVinci
       placeholder: 4.0.0
     validations:
       required: true

@@ -1,0 +1,1416 @@
+{
+  "settings": {
+    "title": "Настройки",
+    "gpu": {
+      "title": "Ускорение на GPU"
+    },
+    "dtw": {
+      "title": "Уточнение слов Whisper",
+      "description": "Повышает точность таймингов по словам для моделей Whisper",
+      "supersededByAlignment": "Не используется при включённом выравнивании"
+    },
+    "forcedAlignment": {
+      "title": "Принудительное выравнивание",
+      "description": "Доп. проход таймингов, 317 МБ, CC BY-NC (некоммерч.)",
+      "translationIncompatible": "Недоступно при переводе: текст не совпадает с аудио",
+      "summary": "Принудительное выравнивание"
+    },
+    "uiLanguage": {
+      "title": "Язык приложения"
+    },
+    "cli": {
+      "title": "Инструмент командной строки",
+      "install": "Установить",
+      "remove": "Удалить",
+      "available": "Доступно",
+      "errorTitle": "Инструмент командной строки"
+    },
+    "openFromResolve": {
+      "title": "Открывать из Resolve"
+    },
+    "openLogsFolder": "Открыть папку с логами",
+    "reset": {
+      "button": "Сбросить настройки",
+      "confirm": "Сбросить все настройки, включая параметры транскрибации? Это действие нельзя отменить.",
+      "confirmTitle": "Сброс настроек"
+    },
+    "help": "Помощь",
+    "speechDetection": {
+      "title": "Распознавание речи",
+      "description": "Пропускает тишину; отключите при пропусках"
+    },
+    "licenses": "Лицензии и авторы",
+    "remove": {
+      "button": "Удалить с компьютера",
+      "title": "Удалить приложение",
+      "description": "Будут удалены загруженные модели, скрипт в DaVinci Resolve, расширение для Adobe и всё остальное, что Subtítulos DaVinci добавил на этот компьютер.",
+      "documents": "Удалить также мои транскрипты и настройки",
+      "confirm": "Удалить",
+      "running": "Удаление",
+      "doneTitle": "Остался один шаг",
+      "done": "Закройте Subtítulos DaVinci, а затем удалите само приложение.",
+      "left": "Не удалось удалить:",
+      "close": "Закрыть Subtítulos DaVinci",
+      "failed": "Не удалось удалить Subtítulos DaVinci"
+    }
+  },
+  "common": {
+    "close": "Закрыть",
+    "cancel": "Отмена",
+    "back": "Назад",
+    "next": "Далее",
+    "apply": "Применить",
+    "add": "Добавить",
+    "done": "Готово",
+    "delete": "Удалить",
+    "generateSubtitles": "Создать",
+    "startNewTranscription": "Новая транскрибация",
+    "refresh": "Обновить подключение",
+    "edit": "Изменить",
+    "loading": "Загрузка",
+    "notifications": "Уведомления",
+    "tryAgain": "Повторить"
+  },
+  "importExport": {
+    "button": "Экспорт / импорт",
+    "importTab": "Импорт",
+    "exportTab": "Экспорт",
+    "dropHere": "Перетащите файл сюда или нажмите для выбора",
+    "supportsSrt": "Поддерживаются файлы .srt",
+    "selected": "Выбрано:",
+    "importFile": "Импортировать файл",
+    "exportAsSrt": "Экспортировать в SRT",
+    "exportAsSrtSpeakers": "SRT со спикерами",
+    "exportAsSrtColors": "SRT с цветами спикеров",
+    "exportAsTxt": "Экспортировать в TXT",
+    "exportAsJson": "Экспортировать в JSON",
+    "exportFailed": "Не удалось сохранить файл экспорта.",
+    "fileDialog": {
+      "subtitleFiles": "Файлы субтитров"
+    },
+    "exportFormats": {
+      "srt": {
+        "title": "Субтитры (.srt)",
+        "description": "Субтитры с таймингами для плееров и платформ."
+      },
+      "srtSpeakers": {
+        "title": "SRT со спикерами",
+        "description": "Имя спикера в каждой реплике."
+      },
+      "srtColors": {
+        "title": "SRT цвета спикеров",
+        "description": "Один титр на строку, цвет спикера."
+      },
+      "txt": {
+        "title": "Транскрипт (.txt)",
+        "description": "Текст с метками спикера для LLM."
+      },
+      "json": {
+        "title": "Исходный JSON (.json)",
+        "description": "Тайминги слов, спикеры и правки."
+      },
+      "vtt": {
+        "title": "Веб-субтитры (.vtt)",
+        "description": "Субтитры с таймингами для сайтов и веб-плееров."
+      }
+    },
+    "exportAsVtt": "Экспортировать в VTT",
+    "importFailed": {
+      "title": "Не удалось импортировать файл",
+      "empty": "В нём нет субтитров. Выберите файл SRT."
+    }
+  },
+  "actionBar": {
+    "model": "Модель",
+    "common": {
+      "auto": "Авто",
+      "off": "Выкл."
+    },
+    "mode": {
+      "fileInput": "Файл",
+      "timeline": "Таймлайн"
+    },
+    "keyTerms": {
+      "title": "Ключевые термины",
+      "description": "Добавьте имена и термины, которые трудно распознать.",
+      "placeholder": "Например: DaVinci Resolve",
+      "remove": "Убрать «{{term}}»",
+      "savedContext": "Сохранённый контекст"
+    },
+    "format": {
+      "removePunctuationTitle": "Убрать пунктуацию",
+      "textCaseTitle": "Регистр текста",
+      "textCase": {
+        "normal": "Исходный регистр",
+        "lowercase": "строчные",
+        "uppercase": "ПРОПИСНЫЕ",
+        "titleCase": "Каждое Слово С Заглавной"
+      },
+      "lineCountTitle": "Количество строк",
+      "textDensity": {
+        "shorter": "Строки короче",
+        "longer": "Строки длиннее"
+      },
+      "linesShort_one": "{{count}} строка",
+      "linesShort_few": "{{count}} строки",
+      "linesShort_many": "{{count}} строк",
+      "linesShort_other": "{{count}} строки"
+    },
+    "censor": {
+      "title": "Цензура слов",
+      "wordCount": "Слов: {{count}}",
+      "inputPlaceholder": "Добавить слово для цензуры",
+      "lists": "Списки слов",
+      "listBuiltIn": "Встроенный",
+      "noLists": "Списки слов недоступны.",
+      "customSection": "Свои слова",
+      "listWordCount": "Слов: {{count}}",
+      "styleTitle": "Стиль цензуры",
+      "styleMiddle": "Середина (H***o)",
+      "styleWhole": "Всё слово (*****)"
+    },
+    "speakers": {
+      "title": "Метки спикеров",
+      "countTitle": "Количество спикеров",
+      "liteTitle": "Лёгкая модель спикеров",
+      "liteDescription": "Легче, но менее точная.",
+      "liteForced": "Всегда используется для 9+ спикеров."
+    },
+    "tracks": {
+      "exportRange": {
+        "entire": "Весь таймлайн",
+        "inout": "Точки In/Out"
+      },
+      "trackN": "Дорожка {{n}}",
+      "countSelected": "Выбрано дорожек: {{count}}",
+      "selectedLabel": "Выбрано: {{label}}",
+      "noneSelected": "Дорожки не выбраны",
+      "selectAll": "Выбрать все",
+      "clearAll": "Снять выделение",
+      "noneFound": "Аудиодорожки не найдены.",
+      "createTrack": "Таймлайн не найден",
+      "refresh": "Обновить дорожки"
+    },
+    "fileDrop": {
+      "aria": "Перетащите аудиофайл сюда или нажмите для выбора",
+      "prompt": "Перетащите файл или нажмите",
+      "supports": "Поддерживается большинство форматов",
+      "ready_one": "{{count}} файл готов",
+      "ready_few": "{{count}} файла готовы",
+      "ready_many": "{{count}} файлов готовы",
+      "ready_other": "{{count}} файла готовы"
+    },
+    "fileDialog": {
+      "mediaFiles": "Аудио и видео"
+    },
+    "language": {
+      "title": "Язык",
+      "source": "Исходный",
+      "translate": "Перевести",
+      "searchSourcePlaceholder": "Поиск языков...",
+      "searchTargetPlaceholder": "Поиск языков перевода...",
+      "noLanguageFound": "Язык не найден.",
+      "notListedHint": "Omni-ASR поддерживает более 1600 языков.",
+      "useOmniAsr": "Использовать Авто с Omni-ASR",
+      "count_one": "{{count}} язык",
+      "count_few": "{{count}} языка",
+      "count_many": "{{count}} языков",
+      "count_other": "{{count}} языка",
+      "listEmpty": "Если ничего не выбрать, подойдёт любой язык.",
+      "shortSingle": "один язык",
+      "shortMulti": "несколько языков",
+      "choice": {
+        "single": {
+          "title": "Один язык",
+          "description": "Определяется сам, для всего аудио."
+        },
+        "multi": {
+          "title": "Несколько языков",
+          "description": "Определяются для каждого отрезка."
+        },
+        "list": {
+          "title": "Только эти языки",
+          "description": "Для каждого отрезка язык из вашего списка."
+        },
+        "fixed": {
+          "title": "Заданный язык",
+          "description": "Выбираете вы. Ничего не определяется."
+        }
+      }
+    },
+    "rows": {
+      "format": "Формат"
+    },
+    "advanced": {
+      "title": "Доп. параметры"
+    },
+    "density": {
+      "characters": "Символов",
+      "words": "Слов",
+      "charsShort": "{{count}} симв.",
+      "charsUnit": "симв.",
+      "wordsUnit": "сл.",
+      "unit": "Единица",
+      "wordsShort_one": "{{count}} слово",
+      "wordsShort_few": "{{count}} слова",
+      "wordsShort_many": "{{count}} слов",
+      "wordsShort_other": "{{count}} слова"
+    },
+    "timing": {
+      "title": "Тайминг",
+      "readingSpeed": "Скорость чтения",
+      "readingSpeedHint": "Символов в секунду; 0 выключает",
+      "minDuration": "Мин. длительность",
+      "minDurationHint": "Наименьшее время показа субтитра",
+      "maxDuration": "Макс. длительность",
+      "maxDurationHint": "Длинная речь делится на несколько субтитров",
+      "gap": "Пауза между субтитрами",
+      "gapHint": "Чтобы смена субтитров была заметна",
+      "cpsUnit": "симв./с",
+      "secondsUnit": "с",
+      "decrease": "Уменьшить",
+      "increase": "Увеличить"
+    }
+  },
+  "speakerEditor": {
+    "name": "Имя спикера",
+    "namePlaceholder": "Введите имя спикера",
+    "outputTrack": "Дорожка вывода",
+    "style": "Индивидуальный стиль",
+    "colors": {
+      "none": "Нет",
+      "fill": "Заливка",
+      "outline": "Обводка"
+    },
+    "customColor": "Свой цвет",
+    "track": {
+      "shared": "Общая дорожка",
+      "own": "Своя новая дорожка"
+    }
+  },
+  "modelStatus": {
+    "cached": "Загружена",
+    "storage": "Место:",
+    "ram": "ОЗУ:",
+    "accuracy": "Точность",
+    "downloadProgress": "{{progress}}%",
+    "speed": "Скорость",
+    "ramShort": "{{size}} ОЗУ",
+    "downloadShort": "{{size}} загрузка"
+  },
+  "models": {
+    "searchPlaceholder": "Поиск моделей...",
+    "noResults": "Модели не найдены.",
+    "filters": {
+      "accuracy": "Точность",
+      "recommended": "Рекомендуемые",
+      "search": "Поиск",
+      "speed": "Скорость",
+      "filter": "Фильтр",
+      "onDevice": "На этом устройстве",
+      "allModels": "Все модели",
+      "incompatible": "Измените язык в настройках",
+      "currentLanguage": "Текущий язык",
+      "orderLabel": "Порядок: {{order}}"
+    },
+    "englishOnly": {
+      "title": "Модели только для английского",
+      "description": "Показывать специализированные английские модели с более высокой точностью."
+    },
+    "manage": {
+      "title": "Модели",
+      "supportingModels": "Вспомогательные модели",
+      "empty": "Загруженные модели не найдены",
+      "deleteModel": "Удалить модель",
+      "confirmTitle": "Вы уверены?",
+      "confirmBody": "Модель {{model}} будет удалена с устройства. Если она понадобится снова, её придётся загрузить заново.",
+      "unused": "Не используется",
+      "downloadModel": "Скачать {{model}}",
+      "downloadFailed": "Не удалось скачать модель",
+      "deleteFailed": "Не удалось удалить модель",
+      "partsKept": {
+        "title": "Часть останется на компьютере",
+        "message": "Она есть у вас и как отдельная модель: {{models}}."
+      },
+      "cancelDownload": "Остановить загрузку"
+    },
+    "diarize": {
+      "label": "Лёгкая модель спикеров",
+      "description": "Набор для распознавания говорящих",
+      "details": "Используется для диаризации и разметки спикеров.",
+      "badge": "Метки спикеров",
+      "legacyNote": "Используется, если включена, или для 9+ спикеров."
+    },
+    "diarizeSortformer": {
+      "label": "Определение спикеров",
+      "description": "Набор для распознавания говорящих",
+      "details": "Используется для диаризации и разметки спикеров.",
+      "badge": "Метки спикеров",
+      "licenseSummary": "OpenMDW 1.1 · Коммерческое использование разрешено",
+      "attribution": "NVIDIA Nemotron-3-Diarization · ONNX-конвертация: altunenes"
+    },
+    "aligner": {
+      "label": "Модель принудительного выравнивания MMS",
+      "description": "Набор для акустических таймингов слов",
+      "details": "Дополнительная модель, которая сопоставляет слова транскрипта с речью.",
+      "badge": "Тайминги слов",
+      "licenseRestriction": "CC BY-NC 4.0 · Некоммерческая",
+      "attribution": "Модель Meta MMS · конвертация MahmoudAshraf · ONNX-конвертация onnx-community",
+      "repository": "Репозиторий модели",
+      "licenseLink": "Лицензия модели"
+    },
+    "tiny": {
+      "label": "Whisper Tiny",
+      "description": "Сверхбыстрая",
+      "details": "Самая быстрая транскрибация при минимуме памяти. Подходит для черновиков.",
+      "badge": "Многоязычная"
+    },
+    "tiny_en": {
+      "label": "Whisper Tiny",
+      "description": "Сверхбыстрая",
+      "details": "Самая быстрая транскрибация английского при минимуме памяти. Подходит для черновиков.",
+      "badge": "Английский"
+    },
+    "base": {
+      "label": "Whisper Base",
+      "description": "Быстрая",
+      "details": "Надёжная транскрибация с низким расходом памяти. Хороша для повседневных задач.",
+      "badge": "Многоязычная"
+    },
+    "base_en": {
+      "label": "Whisper Base",
+      "description": "Быстрая",
+      "details": "Надёжная транскрибация английского с низким расходом памяти. Хороша для повседневных задач.",
+      "badge": "Английский"
+    },
+    "small": {
+      "label": "Whisper Small",
+      "description": "Сбалансированная",
+      "details": "Баланс скорости и точности при умеренном расходе памяти. Хорошо справляется с разными акцентами.",
+      "badge": "Многоязычная"
+    },
+    "small_en": {
+      "label": "Whisper Small",
+      "description": "Сбалансированная",
+      "details": "Баланс скорости и точности английского при умеренном расходе памяти. Справляется с разными акцентами.",
+      "badge": "Английский"
+    },
+    "medium": {
+      "label": "Whisper Medium",
+      "description": "Точная",
+      "details": "Высокая точность при умеренной скорости и расходе памяти. Подходит для сложного аудио.",
+      "badge": "Многоязычная"
+    },
+    "medium_en": {
+      "label": "Whisper Medium",
+      "description": "Точная",
+      "details": "Высокая точность английского при умеренной скорости. Подходит для сложного аудио.",
+      "badge": "Английский"
+    },
+    "large_v3_turbo": {
+      "label": "Whisper Large Turbo",
+      "description": "Быстрая и точная",
+      "details": "Отличная точность при большей скорости, чем у Large, и умеренном расходе памяти.",
+      "badge": "Многоязычная"
+    },
+    "large_v3": {
+      "label": "Whisper Large",
+      "description": "Наивысшая точность",
+      "details": "Наивысшая точность на сложном аудио, но медленнее и требует много памяти.",
+      "badge": "Многоязычная"
+    },
+    "parakeet": {
+      "label": "Parakeet",
+      "description": "Быстрая и точная",
+      "details": "Отличная точность и скорость для европейских языков.",
+      "badge": "Европейские"
+    },
+    "moonshine_tiny": {
+      "label": "Moonshine Tiny",
+      "description": "Сверхбыстрая",
+      "details": "Очень быстрая локальная транскрибация английского при минимуме ресурсов. Подходит для работы в реальном времени.",
+      "badge": "Английский"
+    },
+    "moonshine_tiny_ar": {
+      "label": "Moonshine Tiny",
+      "description": "Сверхбыстрая",
+      "details": "Быстрая локальная транскрибация арабского при минимуме ресурсов.",
+      "badge": "Арабский"
+    },
+    "moonshine_tiny_zh": {
+      "label": "Moonshine Tiny",
+      "description": "Сверхбыстрая",
+      "details": "Быстрая локальная транскрибация китайского при минимуме ресурсов.",
+      "badge": "Китайский"
+    },
+    "moonshine_tiny_ja": {
+      "label": "Moonshine Tiny",
+      "description": "Сверхбыстрая",
+      "details": "Быстрая локальная транскрибация японского при минимуме ресурсов.",
+      "badge": "Японский"
+    },
+    "moonshine_tiny_ko": {
+      "label": "Moonshine Tiny",
+      "description": "Сверхбыстрая",
+      "details": "Быстрая локальная транскрибация корейского при минимуме ресурсов.",
+      "badge": "Корейский"
+    },
+    "moonshine_tiny_uk": {
+      "label": "Moonshine Tiny",
+      "description": "Сверхбыстрая",
+      "details": "Быстрая локальная транскрибация украинского при минимуме ресурсов.",
+      "badge": "Украинский"
+    },
+    "moonshine_tiny_vi": {
+      "label": "Moonshine Tiny",
+      "description": "Сверхбыстрая",
+      "details": "Быстрая локальная транскрибация вьетнамского при минимуме ресурсов.",
+      "badge": "Вьетнамский"
+    },
+    "moonshine_base": {
+      "label": "Moonshine Base",
+      "description": "Быстрая и точная",
+      "details": "Быстрая локальная транскрибация английского, точнее чем Moonshine Tiny.",
+      "badge": "Английский"
+    },
+    "moonshine_base_es": {
+      "label": "Moonshine Base",
+      "description": "Быстрая и точная",
+      "details": "Быстрая локальная транскрибация испанского с хорошей точностью.",
+      "badge": "Испанский"
+    },
+    "sense_voice": {
+      "label": "SenseVoice",
+      "description": "Многоязычная (азиатские)",
+      "details": "Высокая точность для китайского, английского, японского, корейского и кантонского.",
+      "badge": "Многоязычная"
+    },
+    "canary": {
+      "label": "Canary",
+      "description": "Многоязычная (европейские)",
+      "details": "Понимает контекст и поддерживает перевод, 25 языков.",
+      "badge": "Европейские"
+    },
+    "cohere": {
+      "label": "Cohere",
+      "description": "Многоязычная (большая)",
+      "details": "Большая многоязычная модель транскрибации от Cohere.",
+      "badge": "Многоязычная"
+    },
+    "cohere_2_nano": {
+      "label": "Cohere 2 Nano",
+      "description": "Многоязычная (быстрая)",
+      "details": "Компактная Cohere Transcribe 2.0 с определением языка, 14 языков.",
+      "badge": "Многоязычная"
+    },
+    "cohere_2": {
+      "label": "Cohere 2",
+      "description": "Многоязычная (большая)",
+      "details": "Cohere Transcribe 2.0 с определением языка, 14 языков.",
+      "badge": "Многоязычная"
+    },
+    "gigaam_v4_ctc": {
+      "label": "GigaAM v4",
+      "description": "Русский и английский",
+      "details": "Расставляет знаки препинания и оформляет числа цифрами.",
+      "badge": "Русский и английский"
+    },
+    "omni_asr_1b_ctc": {
+      "label": "Omni-ASR",
+      "description": "Более 1600 языков",
+      "details": "Более крупная и точная многоязычная модель для 1600+ языков. Выдаёт текст строчными буквами, без пунктуации и заглавных.",
+      "badge": "Многоязычная"
+    },
+    "bestPick": "Советуем",
+    "orukeet": {
+      "label": "Orukeet",
+      "description": "25 европейских языков",
+      "details": "Быстрее и точнее, чем Parakeet. CC BY-SA 4.0.",
+      "badge": "CC BY-SA 4.0"
+    },
+    "imported": {
+      "importButton": "Импорт файла модели…",
+      "groupTitle": "Импортированные",
+      "builtInTitle": "Встроенные",
+      "badge": "Импорт",
+      "englishBadge": "Английский",
+      "details": "Импортированный файл Whisper, используется на месте.",
+      "fileFilter": "Модель Whisper (GGML)",
+      "nameTitle": "Название модели",
+      "nameLabel": "Название модели",
+      "nameHint": "Оставьте пустым, чтобы назвать {{name}}.",
+      "noWordTiming": "{{feature}} здесь выключено.",
+      "confirm": "Импортировать",
+      "rename": "Переименовать",
+      "remove": "Убрать",
+      "removeConfirmTitle": "Убрать эту модель?",
+      "removeConfirmBody": "{{model}} будет убрана из Subtítulos DaVinci. Файл останется на компьютере:\n\n{{path}}",
+      "errors": {
+        "title": "Файл не подходит",
+        "missingTitle": "Файл модели не найден",
+        "notFound": "Файл модели перемещён или удалён:\n\n{{path}}\n\nИмпортируйте его снова из нового места.",
+        "notGgml": "Это не файл модели whisper.cpp. Выберите файл с именем вроде ggml-model.bin, а не model.bin или pytorch_model.bin.",
+        "unreadable": "Subtítulos DaVinci не удалось прочитать этот файл:\n\n{{path}}\n\nПроверьте, есть ли у вас права на его открытие.",
+        "incomplete": "Файл модели неполный или повреждён, часто из-за незавершённой загрузки:\n\n{{path}}\n\nСкачайте его заново и затем импортируйте."
+      }
+    },
+    "inUse": "Используется",
+    "gigaam_v3": {
+      "label": "GigaAM v3",
+      "description": "Лучшая для русского",
+      "details": "Обучена на 700 000 часов русской речи, ставит знаки препинания и приводит текст в порядок. Самый точный вариант для русского.",
+      "badge": "Русский"
+    },
+    "gigaam_multilingual": {
+      "label": "GigaAM Multilingual",
+      "description": "Языки Центральной Азии и русский",
+      "details": "Лучшее открытое качество для казахского, киргизского и узбекского, хорошо знает и русский. Выдаёт текст строчными буквами, без пунктуации.",
+      "badge": "Многоязычная"
+    },
+    "auto": {
+      "label": "Автовыбор",
+      "description": "Parakeet + Whisper",
+      "details": "Сам определяет язык. Пишет с Parakeet, а если Parakeet не знает язык, с Whisper.",
+      "badge": "Многоязычная"
+    },
+    "vad": {
+      "label": "Определение речи"
+    },
+    "download": {
+      "title": "Скачать модели?",
+      "message": "Для этой транскрибации нужны модели, которых ещё нет на компьютере. Они скачиваются один раз и потом работают без интернета.",
+      "nonCommercial": "Некоммерческая",
+      "license": "Лицензия: {{license}}",
+      "total": "Всего",
+      "note": "Если связь прервётся, загрузка продолжится с того же места. Каждый файл проверяется перед использованием.",
+      "confirm": "Скачать {{size}}"
+    },
+    "folder": {
+      "import": "Импорт из папки…",
+      "importing": "Импорт",
+      "imported_one": "Установлена {{count}} модель",
+      "imported_few": "Установлено {{count}} модели",
+      "imported_many": "Установлено {{count}} моделей",
+      "imported_other": "Установлено {{count}} модели",
+      "alreadyInstalled": "Эти модели уже установлены",
+      "failed": "Не удалось импортировать папку",
+      "nothingFound": {
+        "title": "В этой папке нет моделей",
+        "message": "Выберите папку, в которой лежат модели. Папку моделей можно скопировать с компьютера, где они уже есть."
+      },
+      "reasons": {
+        "wrong_size": "неполный или другая версия",
+        "wrong_hash": "повреждён или другая версия",
+        "incomplete_model": "не хватает других файлов этой модели",
+        "git_lfs_pointer": "только ссылка на настоящий файл, его тоже нужно скачать",
+        "archive": "это архив, сначала распакуйте его",
+        "not_supported": "приложение не использует такие файлы",
+        "unreadable": "не удалось прочитать"
+      }
+    }
+  },
+  "completion": {
+    "noSpeechDetected": "Речь не обнаружена. Возможно, аудиофайл беззвучный или не содержит распознаваемой речи."
+  },
+  "progressSteps": {
+    "processing": "Обработка",
+    "stepCounter": "Шаг {{current}} из {{total}}",
+    "complete": "Готово",
+    "transcriptReady": "Транскрипт готов",
+    "prepare": "Подготовка аудио и моделей",
+    "prepare.export": "Экспорт аудио с таймлайна",
+    "prepare.normalize": "Нормализация аудио",
+    "prepare.download": "Загрузка моделей",
+    "prepare.asr": "Загрузка модели распознавания речи",
+    "prepare.vad": "Загрузка детектора речи",
+    "prepare.diarize": "Загрузка модели спикеров",
+    "prepare.aligner": "Загрузка модели выравнивания",
+    "analyze": "Анализ аудио",
+    "analyze.vad": "Поиск фрагментов с речью",
+    "analyze.diarize": "Определение спикеров",
+    "analyze.loading": "Загрузка модели в память",
+    "speakersFound_one": "{{count}} спикер",
+    "speakersFound_few": "{{count}} спикера",
+    "speakersFound_many": "{{count}} спикеров",
+    "speakersFound_other": "{{count}} спикеров",
+    "transcribe": "Речь в текст",
+    "refine": "Выравнивание таймингов слов",
+    "finish": "Форматирование субтитров",
+    "analyze.language": "Определение языка"
+  },
+  "subtitles": {
+    "title": "Субтитры",
+    "draftTitle": "Черновой транскрипт",
+    "draftDescription": "Уточняется по мере завершения шагов",
+    "draftEmpty": "Прослушивание речи…",
+    "speakerLabel": "Спикер {{number}}",
+    "speakers": "Спикеры",
+    "waitingForSubtitles": "Ожидание субтитров...",
+    "searchPlaceholderCount_one": "Поиск по {{count}} субтитру...",
+    "searchPlaceholderCount_few": "Поиск по {{count}} субтитрам...",
+    "searchPlaceholderCount_many": "Поиск по {{count}} субтитрам...",
+    "searchPlaceholderCount_other": "Поиск по {{count}} субтитрам...",
+    "searchAria": "Поиск по субтитрам",
+    "search": {
+      "clear": "Очистить поиск",
+      "caseMatch": "Учитывать регистр",
+      "wholeWord": "Слово целиком",
+      "replaceAll": "Заменить все",
+      "replaceWithPlaceholder": "Заменить на...",
+      "replaced_one": "Изменён {{count}} субтитр",
+      "replaced_few": "Изменено {{count}} субтитра",
+      "replaced_many": "Изменено {{count}} субтитров",
+      "replaced_other": "Изменено {{count}} субтитра",
+      "accentMatch": "Учитывать диакритику"
+    },
+    "addToTimeline": "Отправить на таймлайн",
+    "jumpToTimeline": "Перейти к месту на таймлайне",
+    "unknownSpeaker": "Неизвестный спикер",
+    "previousSubtitles": "История субтитров",
+    "empty": {
+      "noSubtitlesAvailable": "Здесь появятся субтитры после завершения транскрибации",
+      "noMatches": "Подходящих субтитров нет"
+    },
+    "status": {
+      "matches_one": "{{count}} совпадение",
+      "matches_few": "{{count}} совпадения",
+      "matches_many": "{{count}} совпадений",
+      "matches_other": "{{count}} совпадений"
+    },
+    "wordMove": {
+      "toPrevious": "Первое слово вверх · {{shortcut}}",
+      "toNext": "Последнее слово вниз · {{shortcut}}"
+    },
+    "captionActions": {
+      "addAfter": "Добавить субтитр",
+      "deleteCaption": "Удалить",
+      "split": "Разделить у курсора",
+      "merge": "Соединить со следующим",
+      "transcribeAgain": "Распознать заново"
+    },
+    "changeSpeaker": "Сменить говорящего",
+    "timing": {
+      "edit": "Изменить тайминг",
+      "start": "Начало",
+      "end": "Конец",
+      "errors": {
+        "invalid": "Формат: 00:01:23.450",
+        "order": "Конец должен быть после начала",
+        "overlap": "Пересекается с другим субтитром"
+      },
+      "earlier": "На 0,1 с раньше",
+      "later": "На 0,1 с позже",
+      "duration": "Длительность"
+    },
+    "listLabel": "Список субтитров",
+    "emptyCaption": "Пустой субтитр",
+    "captionText": "Текст субтитра {{number}}",
+    "play": {
+      "start": "Прослушать отрезок",
+      "stop": "Остановить",
+      "failed": {
+        "title": "Не удалось воспроизвести отрезок",
+        "message": "Возможно, аудио перемещено или удалено. Выполните транскрибацию снова, чтобы слушать его здесь."
+      }
+    },
+    "speed": {
+      "tooFast": "Слишком быстро для чтения: {{speed}} симв./с",
+      "noTime": "Нет времени показа"
+    },
+    "split": {
+      "notPossible": "Здесь субтитр разделить нельзя",
+      "out_of_range": "Сначала выберите субтитр.",
+      "edge": "Поставьте курсор между двумя словами.",
+      "too_short": "Он слишком короткий для двух."
+    },
+    "saveFailed": {
+      "title": "Последние изменения не сохранены",
+      "message": "Проверьте, есть ли место на диске. Изменения остались здесь и сохранятся при следующей правке."
+    },
+    "recognition": {
+      "title": "Как распознано",
+      "languages": "Языки",
+      "engine": "Движок",
+      "caption": "Субтитр {{number}}",
+      "captions_one": "{{count}} субтитр",
+      "captions_few": "{{count}} субтитра",
+      "captions_many": "{{count}} субтитров",
+      "captions_other": "{{count}} субтитра",
+      "chooseCaption": "Выберите субтитр, чтобы увидеть подробности.",
+      "count_one": "{{count}} язык",
+      "count_few": "{{count}} языка",
+      "count_many": "{{count}} языков",
+      "count_other": "{{count}} языка",
+      "share": "{{percent}} речи",
+      "sure": "уверенность {{percent}}",
+      "reasons": {
+        "supported": "Parakeet знает этот язык.",
+        "unsupported": "Parakeet не знает этот язык, поэтому текст написал Whisper.",
+        "parakeet_failed": "Текст Parakeet не подходил к аудио, поэтому его написал Whisper.",
+        "parakeet_kept": "Whisper тоже пробовали, но текст Parakeet лучше.",
+        "parakeet_unavailable": "Parakeet не загрузился, поэтому текст написал Whisper.",
+        "manual": "Вы сами выбрали движок или язык."
+      }
+    },
+    "weakLanguage": {
+      "hint_one": "{{languages}}: маленькая модель Whisper чаще ошибается в этом языке. В списке моделей можно выбрать модель Whisper побольше.",
+      "hint_few": "{{languages}}: маленькая модель Whisper чаще ошибается в этих языках. В списке моделей можно выбрать модель Whisper побольше.",
+      "hint_many": "{{languages}}: маленькая модель Whisper чаще ошибается в этих языках. В списке моделей можно выбрать модель Whisper побольше.",
+      "hint_other": "{{languages}}: маленькая модель Whisper чаще ошибается в этих языках. В списке моделей можно выбрать модель Whisper побольше.",
+      "models": "Открыть список моделей"
+    },
+    "warnings": {
+      "parakeet_unavailable": {
+        "title": "Использован только Whisper",
+        "message": "Parakeet не загрузился, чаще всего из-за нехватки памяти. Закройте другие программы и повторите транскрибацию, результат будет лучше."
+      },
+      "other": "Что-то прошло не так, как планировалось ({{code}})."
+    },
+    "review": {
+      "filter": "Проверить",
+      "filterHint": "Показать только то, что нужно проверить",
+      "previous": "Предыдущий для проверки",
+      "next": "Следующий для проверки",
+      "pending": "Осталось проверить: {{count}}",
+      "markReviewed": "Отметить проверенным",
+      "markAll": "Отметить всё",
+      "allDone": "Проверять больше нечего",
+      "noText": "Речь без текста, {{seconds}} с",
+      "addCaption": "Добавить субтитр",
+      "dismiss": "Пропустить",
+      "reasons": {
+        "wrong_language": "Текст похож на другой язык",
+        "wrong_script": "Есть буквы другого языка",
+        "language_uncertain": "Язык неясен",
+        "low_confidence": "Слова могут быть неверными",
+        "repeated": "Слова повторяются",
+        "too_fast": "Слишком много слов для этого времени",
+        "too_slow": "Мало слов для этого времени",
+        "other": "Стоит проверить"
+      }
+    },
+    "transcribeAgain": {
+      "description": "Изменится только часть с {{start}} по {{end}}, и это можно отменить.",
+      "scope": "Что распознать",
+      "onlyCaption": "Этот субтитр",
+      "section": "Его отрезок ({{count}})",
+      "sectionHint": "Соседние субтитры на том же языке: {{language}}.",
+      "language": "Язык речи",
+      "automatic": "Автоматически",
+      "notThisLanguage": "Не для этого языка",
+      "running": "Эта часть прослушивается заново",
+      "stop": "Остановить",
+      "nothingFound": "В этой части слов не найдено. Ничего не изменено.",
+      "busy": "Дождитесь окончания текущей транскрибации.",
+      "failed": "Не удалось распознать эту часть",
+      "done": "Эта часть распознана заново"
+    }
+  },
+  "gettingStarted": {
+    "title": "Добро пожаловать в Subtítulos DaVinci",
+    "description": "Выберите язык приложения. Язык аудио определяется автоматически.",
+    "resolveNote": "Откройте DaVinci Resolve и перейдите в:",
+    "continue": "Начать"
+  },
+  "titlebar": {
+    "subtitleHistory": {
+      "title": "История субтитров",
+      "searchPlaceholder": "Поиск по истории субтитров...",
+      "loading": "Загрузка...",
+      "empty": "Документы с субтитрами не найдены.",
+      "no_results": "Ничего не найдено",
+      "delete_title": "Удалить документ с субтитрами?",
+      "delete_description": "Документ будет безвозвратно удалён из истории. Это действие нельзя отменить."
+    },
+    "status": {
+      "disconnected": "Нет подключения"
+    },
+    "resolve": {
+      "productName": "DaVinci Resolve",
+      "description": "Интеграция через Workspace Scripts",
+      "tooltip": {
+        "connected": "Подключено",
+        "canGetAudio": "Можно добавлять субтитры.",
+        "cantConnect": "Не удаётся подключиться к таймлайну",
+        "openResolve": "Откройте Resolve и запустите {{path}}."
+      }
+    },
+    "premiere": {
+      "productName": "Premiere Pro",
+      "description": "Интеграция через расширение Adobe",
+      "tooltip": {
+        "connected": "Подключено",
+        "canGetAudio": "Можно добавлять субтитры.",
+        "disconnected": "Расширение отключено",
+        "openPremiere": "Откройте Premiere Pro для автоматического подключения."
+      }
+    },
+    "aftereffects": {
+      "productName": "After Effects",
+      "description": "Интеграция через расширение Adobe",
+      "tooltip": {
+        "connected": "Подключено",
+        "canGetAudio": "Можно добавлять субтитры.",
+        "disconnected": "Расширение отключено",
+        "openAfterEffects": "Откройте After Effects для автоматического подключения."
+      }
+    }
+  },
+  "theme": {
+    "appearance": "Оформление",
+    "light": "Светлая",
+    "dark": "Тёмная",
+    "system": "Системная"
+  },
+  "replaceStrings": {
+    "title": "Поиск и замена слов",
+    "find": "Найти",
+    "findPlaceholder": "Что искать...",
+    "matchCase": "Учитывать регистр",
+    "replaceWith": "Заменить на",
+    "replacePlaceholder": "Текст замены...",
+    "occurrencesFound": "Найдено совпадений: {{count}}",
+    "occurrencePosition": "{{current}} из {{total}}",
+    "noOccurrencesFound": "Совпадений не найдено",
+    "replaceCurrent": "Заменить текущее",
+    "replaceAll": "Заменить все ({{count}})"
+  },
+  "captions": {
+    "style": {
+      "loading": "Загрузка шаблонов...",
+      "noTemplates": "Шаблоны не найдены.",
+      "label": "Стиль субтитров",
+      "autosubs": {
+        "name": "Subtítulos DaVinci",
+        "description": "Анимация по словам с простыми настройками стиля.",
+        "unavailable": "Нет в медиапуле этого проекта."
+      },
+      "resolve": {
+        "name": "Титр Resolve",
+        "description": "Титр Text+ из медиапула этого проекта."
+      },
+      "refresh": "Обновить список",
+      "unavailable": "Стиль недоступен"
+    },
+    "speakers": {
+      "label_one": "{{count}} говорящий",
+      "label_few": "{{count}} говорящих",
+      "label_many": "{{count}} говорящих",
+      "label_other": "{{count}} говорящих"
+    },
+    "notConnected": "Подключите DaVinci Resolve, чтобы отправлять субтитры на таймлайн.",
+    "noSubtitles": "Нет субтитров для отправки",
+    "errors": {
+      "notConnected": "Редактор не подключён. Подключите DaVinci Resolve, Adobe Premiere Pro или After Effects, чтобы настраивать шаблоны.",
+      "timedOut": "Время ожидания истекло. Убедитесь, что программа монтажа запущена, и повторите попытку.",
+      "templatesFailed": "Не удалось загрузить шаблоны"
+    },
+    "sentAgain": "Отправлено · Отправить снова",
+    "title": "Настройки вывода",
+    "batchStyle": {
+      "applyAll": "Обновить стили таймлайна",
+      "updating": "Обновление стилей...",
+      "success": "Обновлено клипов: {{count}}",
+      "noMatches": "Подходящие клипы Subtítulos DaVinci не найдены",
+      "partial": "Обновлено: {{updated}}, ошибок: {{failed}}",
+      "failed": "Не удалось обновить стили таймлайна"
+    },
+    "send": {
+      "adding": "Отправка...",
+      "place": "Добавление субтитров",
+      "text": "Запись текста",
+      "removing": "Удаление добавленного",
+      "count": "{{done}} из {{total}}"
+    },
+    "preset": {
+      "new": "Новый пресет",
+      "moreActions": "Другие действия",
+      "preview": "Создать предпросмотр",
+      "duplicate": "Дублировать",
+      "delete": "Удалить",
+      "export": "Экспорт JSON",
+      "copyJson": "Копировать JSON",
+      "copied": "Скопировано в буфер обмена",
+      "import": "Импорт файла",
+      "paste": "Вставить JSON",
+      "phase": {
+        "openingTitle": "Субтитр открывается в Resolve...",
+        "savingTitle": "Сохранение из Resolve...",
+        "editingTitle": "Измените субтитр в Resolve",
+        "editingBody": "Субтитр находится на таймлинии, плейхед стоит на нём. Измените его в инспекторе, посмотрите воспроизведение, затем вернитесь и сохраните.",
+        "savingBody": "Читаем настройки и создаём превью."
+      },
+      "action": {
+        "cancel": "Отмена",
+        "save": "Сохранить пресет",
+        "saving": "Сохранение..."
+      },
+      "nameLabel": "Название пресета",
+      "namePlaceholder": "например: Жирный жёлтый, Стиль TikTok",
+      "descriptionLabel": "Описание",
+      "descriptionPlaceholder": "Необязательная заметка об этом пресете",
+      "confirmDeleteTitle": "Удалить пресет?",
+      "confirmDelete": "Пресет будет удалён из вашей библиотеки. Встроенные пресеты не затрагиваются.",
+      "confirmDeleteConfirm": "Удалить",
+      "importTitle": "Вставьте JSON пресета",
+      "importPlaceholder": "Вставьте сюда содержимое файла пресета…",
+      "importSubmit": "Импортировать пресет",
+      "errors": {
+        "invalidJson": "Это не похоже на корректный файл пресета.",
+        "captureFailed": "Не удалось считать настройки титра из Resolve.",
+        "nameRequired": "Введите название.",
+        "saveFailed": "Не удалось сохранить пресет",
+        "openFailed": "Не удалось открыть стиль в Resolve"
+      },
+      "previewFailed": "Не удалось создать предпросмотр",
+      "needsResolve": "Откройте DaVinci Resolve, чтобы менять стили.",
+      "rendering": "Создаётся превью...",
+      "editTitle": "Изменить стиль",
+      "createTitle": "Новый стиль"
+    },
+    "chooseStyle": "Выберите стиль",
+    "speakerCount_one": "{{count}} говорящий",
+    "speakerCount_few": "{{count}} говорящих",
+    "speakerCount_many": "{{count}} говорящих",
+    "speakerCount_other": "{{count}} говорящих",
+    "font": {
+      "swapped": {
+        "title": "Шрифт заменён на {{font}}",
+        "message": "Обычный шрифт не поддерживает этот язык. Другой можно выбрать в стиле субтитров."
+      },
+      "missing": {
+        "title": "Нет шрифта для этого языка",
+        "message": "Вместо субтитров могут быть пустые квадраты. Установите шрифт для {{script}}, например бесплатный Noto, и добавьте их снова."
+      }
+    },
+    "mode": {
+      "label": "Как добавить",
+      "newTrack": "Они попадут на новую дорожку. Остальное не изменится.",
+      "heavy": "Столько титров ({{titles}}) замедлят Resolve. Дорожка субтитров его не замедлит.",
+      "textplus": {
+        "name": "Титры Text+",
+        "description": "Оформленный титр на каждый субтитр, автоматически."
+      },
+      "native": {
+        "name": "Дорожка субтитров",
+        "description": "Собственные субтитры Resolve. Завершаете вы, два клика."
+      }
+    },
+    "native": {
+      "title": "Два клика в Resolve",
+      "description": "Субтитры готовы в медиапуле, и для них есть новая дорожка.",
+      "steps": {
+        "find": "В DaVinci Resolve найдите этот клип в медиапуле:",
+        "insert": "Щёлкните по нему правой кнопкой и выберите:",
+        "back": "Вернитесь сюда. Приложение само проверит каждый субтитр."
+      },
+      "waiting": "Ожидание субтитров на дорожке",
+      "unreachable": "Resolve не отвечает. Приложение продолжает проверять.",
+      "retry": "Отмените действие в Resolve и вставьте клип снова, выбрав вариант с таймкодом.",
+      "keep": "Оставить так",
+      "check": "Проверить сейчас",
+      "trackLeft": {
+        "title": "Пустая дорожка осталась",
+        "message": "Приложение не смогло её убрать. Удалите её в Resolve."
+      },
+      "done": "Субтитры вставлены"
+    },
+    "result": {
+      "placed_one": "{{count}} субтитр на месте",
+      "placed_few": "{{count}} субтитра на месте",
+      "placed_many": "{{count}} субтитров на месте",
+      "placed_other": "{{count}} субтитра на месте",
+      "partial": "На месте субтитров: {{placed}} из {{count}}",
+      "track": "Новая дорожка: {{track}}",
+      "skipped_one": "Пропущен {{count}} субтитр: он пустой или вне таймлайна.",
+      "skipped_few": "Пропущено {{count}} субтитра: они пустые или вне таймлайна.",
+      "skipped_many": "Пропущено {{count}} субтитров: они пустые или вне таймлайна.",
+      "skipped_other": "Пропущено {{count}} субтитра: они пустые или вне таймлайна.",
+      "extra_one": "На дорожке {{count}} лишний субтитр.",
+      "extra_few": "На дорожке {{count}} лишних субтитра.",
+      "extra_many": "На дорожке {{count}} лишних субтитров.",
+      "extra_other": "На дорожке {{count}} лишних субтитра.",
+      "untimed_one": "Слова {{count}} субтитра не следуют за голосом.",
+      "untimed_few": "Слова {{count}} субтитров не следуют за голосом.",
+      "untimed_many": "Слова {{count}} субтитров не следуют за голосом.",
+      "untimed_other": "Слова {{count}} субтитра не следуют за голосом.",
+      "fitted": "Текст мельче, чем в стиле, чтобы он поместился в кадр.",
+      "missing": "Субтитра {{number}} нет на {{at}}.",
+      "moved": "Субтитр {{number}} начинается на {{got}} вместо {{want}}.",
+      "resized": "Субтитр {{number}}: кадров {{got}} вместо {{want}}.",
+      "more": "И ещё {{count}}",
+      "rolledBack": "Всё добавленное убрано. Таймлайн остался прежним.",
+      "notRolledBack": "На новой дорожке могли остаться субтитры. Удалите эту дорожку в Resolve.",
+      "shortened_one": "{{count}} субтитр кончается раньше, потому что начинается следующий.",
+      "shortened_few": "{{count}} субтитра кончаются раньше, потому что начинается следующий.",
+      "shortened_many": "{{count}} субтитров кончаются раньше, потому что начинается следующий.",
+      "shortened_other": "{{count}} субтитра кончаются раньше, потому что начинается следующий.",
+      "together_one": "{{count}} субтитр стоит в одном титре с другим, сказанным одновременно.",
+      "together_few": "{{count}} субтитра стоят в одном титре с другими, сказанными одновременно.",
+      "together_many": "{{count}} субтитров стоят в одном титре с другими, сказанными одновременно.",
+      "together_other": "{{count}} субтитра стоят в одном титре с другими, сказанными одновременно."
+    },
+    "otherTimeline": {
+      "title": "Открыт другой таймлайн",
+      "message": "Эти субтитры сделаны для «{{made}}», а открыт «{{open}}». Они могут не совпасть с тем, что там говорят.",
+      "confirm": "Добавить сюда"
+    }
+  },
+  "errorDialog": {
+    "addToTimelineFailed": "Не удалось добавить субтитры на таймлайн",
+    "reformatFailed": "Ошибка форматирования",
+    "copied": "Скопировано",
+    "unknownHint": "Попробуйте ещё раз. Если это повторится, скопируйте диагностику и приложите её к просьбе о помощи.",
+    "details": "Подробности",
+    "openLogs": "Открыть логи",
+    "copyDiagnostic": "Скопировать диагностику",
+    "copiedHint": "Вставьте там, где просите о помощи. Путей к файлам нет, и ничего не отправлено.",
+    "copyFailed": "Не удалось скопировать",
+    "logsFailed": "Не удалось открыть папку с логами",
+    "modelsFailed": "Не удалось подготовить модели",
+    "transcriptionFailed": "Транскрибация остановилась",
+    "exportFailed": "Не удалось экспортировать",
+    "noSpeech": {
+      "title": "Речь не найдена",
+      "timeline": "На этих дорожках никто не говорит. Проверьте, что дорожка с диалогом выбрана и не заглушена, и попробуйте снова.",
+      "file": "В этом файле никто не говорит, или голос слишком тихий. Прослушайте его и проверьте звук."
+    },
+    "notTranslated": {
+      "title": "Текст не переведён",
+      "message": "Эта модель не переводит между этими языками. Субтитры на том языке, на котором говорят."
+    },
+    "notRestored": {
+      "title": "Проверьте проект в Resolve",
+      "message": "После экспорта не всё удалось вернуть. Посмотрите аудиодорожки, точки In и Out и настройки рендера.",
+      "fileName": "Имя следующего файла рендера снова совпадает с именем таймлайна. Раньше оно было «{{name}}»."
+    },
+    "timelineChanged": "Теперь в Subtítulos DaVinci показан «{{timeline}}». Проверьте его аудиодорожки и начните снова."
+  },
+  "workspace": {
+    "paneSwitch": {
+      "setup": "Настройка"
+    },
+    "new": "Новая",
+    "editor": {
+      "choose": "Выберите редактор",
+      "connect": {
+        "davinciTitle": "Откройте Subtítulos DaVinci",
+        "premiereTitle": "Откройте Premiere Pro",
+        "aftereffectsTitle": "Откройте After Effects",
+        "adobeBody": "Расширение Subtítulos DaVinci подключится само. Ваш таймлайн появится здесь.",
+        "notConnected": "Не подключено",
+        "refresh": "Проверить",
+        "checking": "Проверка подключения",
+        "noTimeline": "Нет таймлайна",
+        "noTimelineTitle": "Откройте таймлайн",
+        "noTimelineBody": "Resolve подключён. Откройте таймлайн, и его дорожки появятся здесь.",
+        "stillNoTimeline": "В Resolve всё ещё не открыт таймлайн.",
+        "stillNotConnected": "Resolve пока не отвечает. Subtítulos DaVinci нужно запускать из меню при каждом открытии Resolve.",
+        "steps": {
+          "open": "Откройте проект в DaVinci Resolve.",
+          "menu": "В строке меню выберите:",
+          "back": "Вернитесь сюда. Таймлайн появится сам."
+        }
+      }
+    },
+    "moreActions": "Другие действия",
+    "rerun": "Повторить",
+    "reformatted": "Субтитры переформатированы",
+    "undo": "Отменить",
+    "speakers": {
+      "cueCount_one": "{{count}} субтитр",
+      "cueCount_few": "{{count}} субтитра",
+      "cueCount_many": "{{count}} субтитров",
+      "cueCount_other": "{{count}} субтитра",
+      "showOnly": "Только этот спикер",
+      "showAll": "Все спикеры",
+      "only": "Только {{name}}",
+      "edit": "Изменить: {{name}}"
+    },
+    "batch": {
+      "addFiles": "Добавить файлы",
+      "remove": "Убрать",
+      "generateAll": "Создать все ({{count}})",
+      "progress": "Готово {{done}} из {{total}}",
+      "open": "Открыть",
+      "retry": "Повторить",
+      "allFiles": "Все файлы",
+      "noSpeakers": "В этих файлах нет спикеров.",
+      "title_one": "{{count}} файл",
+      "title_few": "{{count}} файла",
+      "title_many": "{{count}} файлов",
+      "title_other": "{{count}} файла",
+      "exported_one": "Экспортирован {{count}} файл",
+      "exported_few": "Экспортировано {{count}} файла",
+      "exported_many": "Экспортировано {{count}} файлов",
+      "exported_other": "Экспортировано {{count}} файла",
+      "exportAll": "Экспорт всех ({{count}})",
+      "status": {
+        "queued": "В очереди",
+        "done": "Готово",
+        "failed": "Ошибка",
+        "cancelled": "Отменено"
+      },
+      "totalLength": "общая длина"
+    },
+    "scope": {
+      "oneFile": "Правка: {{name}}",
+      "allFiles_one": "Правка {{count}} файла",
+      "allFiles_few": "Правка всех {{count}} файлов",
+      "allFiles_many": "Правка всех {{count}} файлов",
+      "allFiles_other": "Правка всех {{count}} файлов"
+    },
+    "reformattingFiles": "Форматирование {{done}} из {{total}}…",
+    "redo": "Повторить",
+    "resizePanes": "Изменить ширину панелей",
+    "flow": {
+      "label": "Шаги добавления субтитров",
+      "connect": "Подключить",
+      "configure": "Настроить",
+      "transcribe": "Распознать",
+      "review": "Проверить",
+      "insert": "Вставить",
+      "export": "Экспорт",
+      "done": "готово"
+    }
+  },
+  "format": {
+    "style": {
+      "label": "Стиль субтитров",
+      "youtube": "YouTube",
+      "social": "Вертикальный (TikTok)",
+      "broadcast": "Эфир",
+      "film": "Кино и ТВ",
+      "custom": "Свой",
+      "reference": "В стиле {{name}}",
+      "adapts": "Зависит от языка",
+      "reset": "Вернуть стиль",
+      "standard": "Стандарт",
+      "customDescription": "Свои строки, длина и время"
+    },
+    "sample": {
+      "restore": "Вернуть пример текста",
+      "default": "Каждое слово появляется точно вовремя, и зритель ничего не упустит.",
+      "placeholder": "Введите строку на своём языке",
+      "edit": "Изменить пример текста",
+      "more_one": "Ещё {{count}} субтитр",
+      "more_few": "Ещё {{count}} субтитра",
+      "more_many": "Ещё {{count}} субтитров",
+      "more_other": "Ещё {{count}} субтитра",
+      "page": "Субтитр {{n}} из {{count}}",
+      "save": "Сохранить"
+    },
+    "lineLimit": {
+      "label": "Длина строки",
+      "clear": "Длина из стиля"
+    }
+  },
+  "resolveMenu": {
+    "workspace": "Workspace",
+    "scripts": "Scripts",
+    "insertSelected": "Insert Selected Subtitles to...",
+    "usingTimecode": "Timeline Using Timecode",
+    "namesInEnglish": "Названия меню даны как в Resolve на английском.",
+    "inEnglish": "По-английски: {{path}}"
+  },
+  "adobe": {
+    "connected": "{{app}}: подключено",
+    "disconnected": "{{app}}: отключено",
+    "noAnswer": "Редактор не ответил. Проверьте, что проект открыт и расширение Subtítulos DaVinci работает, и попробуйте снова.",
+    "trackCreated": "Субтитры на новой дорожке",
+    "srtImported": "Субтитры добавлены в проект как файл SRT",
+    "extension": {
+      "installed": {
+        "title": "Расширение установлено",
+        "message": "Если {{app}} открыт, перезапустите его, чтобы он подключился."
+      },
+      "failed": {
+        "title": "Расширение не установлено",
+        "message": "Без него {{app}} не сможет подключиться. Перезапустите Subtítulos DaVinci, чтобы попробовать снова."
+      }
+    }
+  },
+  "player": {
+    "audio": "Аудиоплеер",
+    "video": "Видеоплеер",
+    "speed": "Скорость",
+    "play": "Воспроизвести",
+    "pause": "Пауза",
+    "failed": "Предпросмотр этого файла невозможен, но распознать его можно."
+  },
+  "help": {
+    "resolve": "Подключение к Resolve",
+    "keys": {
+      "title": "Клавиши в списке",
+      "choose": "Выбрать субтитр",
+      "edit": "Изменить текст",
+      "moveWord": "Сдвинуть слово",
+      "review": "Перейти к нужному проверить"
+    },
+    "madeWith": "Сделано на основе",
+    "basedOn": "Изменённая версия AutoSubs (tmoroney/auto-subs)",
+    "local": "Всё работает на этом компьютере. В сеть ничего не отправляется."
+  },
+  "errors": {
+    "no_project": {
+      "title": "Проект не открыт",
+      "message": "Откройте проект в DaVinci Resolve и проверьте снова."
+    },
+    "no_timeline": {
+      "title": "Таймлайн не открыт",
+      "message": "Откройте таймлайн в DaVinci Resolve и проверьте снова."
+    },
+    "no_audio_track": {
+      "title": "Нет подходящего аудио",
+      "message": "Выберите хотя бы одну дорожку со звуком в этой части таймлайна и попробуйте снова."
+    },
+    "track_toggle_failed": {
+      "title": "Resolve не переключил дорожки",
+      "message": "Проверьте в Resolve, что дорожки не заблокированы, и попробуйте снова."
+    },
+    "render_failed": {
+      "title": "Resolve не смог экспортировать аудио",
+      "message": "Проверьте, что на диске есть место и таймлайн воспроизводится, и попробуйте снова."
+    },
+    "render_stalled": {
+      "title": "Resolve не начал экспорт",
+      "message": "Возможно, у Resolve нет доступа к папке с видео. Добавьте её в места хранения в настройках Resolve, очистите очередь рендеринга и попробуйте снова."
+    },
+    "render_busy": {
+      "title": "Resolve уже выполняет экспорт",
+      "message": "Дождитесь окончания или остановите его в Resolve и попробуйте снова."
+    },
+    "render_cancelled": {
+      "title": "Экспорт аудио остановлен",
+      "message": "На таймлайне ничего не изменилось. Можно начать снова в любой момент."
+    },
+    "locked_timeline": {
+      "title": "Не удалось добавить дорожку",
+      "message": "Возможно, таймлайн заблокирован или открыт у другого человека. Разблокируйте его в Resolve или работайте с копией и попробуйте снова."
+    },
+    "template_missing": {
+      "title": "Не найден шаблон субтитров",
+      "message": "Выберите другой стиль субтитров и попробуйте снова."
+    },
+    "insert_mismatch": {
+      "title": "Часть субтитров не на своих местах",
+      "message": "Resolve поставил не все субтитры точно по времени. Попробуйте снова или используйте дорожку субтитров."
+    },
+    "insert_failed": {
+      "title": "Не удалось добавить субтитры",
+      "message": "Проверьте, что это тот таймлайн, который вы распознавали, не закрывайте его во время добавления и попробуйте снова."
+    },
+    "native_waiting": {
+      "title": "Субтитров ещё нет на дорожке",
+      "message": "Вставьте клип из медиапула Resolve и вернитесь сюда."
+    },
+    "bridge_timeout": {
+      "title": "Resolve не отвечает",
+      "message": "Если таймлайн воспроизводится, остановите его: до этого Resolve не отвечает. Закройте также открытые окна в Resolve и попробуйте снова."
+    },
+    "bridge_protocol": {
+      "title": "Приложение и скрипт Resolve не совпадают",
+      "message": "Закройте Resolve, откройте снова и запустите Subtítulos DaVinci из его меню. Если не поможет, переустановите приложение."
+    },
+    "script_not_running": {
+      "title": "Subtítulos DaVinci не запущен в Resolve",
+      "message": "В Resolve выберите Workspace > Scripts > SubtitulosDaVinci и проверьте снова."
+    },
+    "models_missing": {
+      "title": "Не хватает моделей",
+      "message": "Скачайте их из списка моделей или импортируйте из папки и попробуйте снова."
+    },
+    "no_network": {
+      "title": "Нет подключения к интернету",
+      "message": "Подключитесь и попробуйте снова или импортируйте модели из папки. После установки интернет не нужен."
+    },
+    "download_stalled": {
+      "title": "Загрузка остановилась",
+      "message": "Соединение прервалось или очень медленное. Попробуйте снова: загрузка продолжится с того же места."
+    },
+    "http_error": {
+      "title": "Сервер не прислал модель",
+      "message": "На сайте с моделями неполадки. Попробуйте позже или импортируйте модели из папки."
+    },
+    "disk_full": {
+      "title": "На диске нет места",
+      "message": "Освободите место и попробуйте снова. Уже скачанное сохранится."
+    },
+    "bad_hash": {
+      "title": "Файл модели повреждён",
+      "message": "Это не исходный файл, поэтому он не сохранён. Попробуйте снова. Если не поможет, импортируйте модели из папки."
+    },
+    "unknown_model": {
+      "title": "Эта модель недоступна",
+      "message": "В этой версии приложения её нет. Выберите другую в списке моделей."
+    },
+    "not_a_folder": {
+      "title": "Это не папка",
+      "message": "Выберите папку с моделями, а не файл из неё."
+    },
+    "io_error": {
+      "title": "Не удалось прочитать или сохранить файл",
+      "message": "Проверьте, что диск подключён, на нём есть место и разрешена запись, и попробуйте снова."
+    },
+    "audio_missing": {
+      "title": "Аудио больше нет",
+      "message": "Приложение хранит аудио только до закрытия. Чтобы исправить эту часть, распознайте всё заново."
+    },
+    "bad_range": {
+      "title": "В этой части нет аудио",
+      "message": "Её время выходит за пределы аудио. Исправьте начало и конец субтитра и попробуйте снова."
+    },
+    "insert_cancelled": {
+      "title": "Добавление субтитров остановлено",
+      "message": "Их можно отправить снова в любой момент."
+    },
+    "timeline_changed": {
+      "title": "Открыт другой таймлайн",
+      "message": "Откройте таймлайн, для которого эти субтитры, и отправьте их снова. Не закрывайте его, пока не добавятся все."
+    },
+    "bridge_failed": {
+      "title": "Общая папка недоступна",
+      "message": "Через эту папку приложение связывается с Resolve. Проверьте, есть ли место на диске и можно ли сохранять файлы в папку пользователя, затем попробуйте снова."
+    },
+    "export_interrupted": {
+      "title": "Экспорт аудио прерван",
+      "message": "Тем временем скрипт Subtítulos DaVinci снова запустили в Resolve. Проверьте там дорожки и попробуйте ещё раз."
+    },
+    "tracks_left_off": {
+      "title": "Некоторые видеодорожки выключены",
+      "message": "Resolve не включил их снова после предпросмотра. Включите их на таймлайне."
+    },
+    "style_not_open": {
+      "title": "Стиль не открыт в Resolve",
+      "message": "Его субтитра больше нет на таймлайне. Отмените здесь и отредактируйте стиль заново."
+    }
+  },
+  "installation": {
+    "move": {
+      "title": "Переместите Subtítulos DaVinci в «Программы»",
+      "message": "Закройте приложение, перетащите его в папку «Программы» и откройте оттуда. До этого Resolve не сможет его открыть."
+    }
+  },
+  "menuBar": {
+    "about": "О программе {{app}}",
+    "services": "Службы",
+    "hide": "Скрыть {{app}}",
+    "hideOthers": "Скрыть остальные",
+    "quit": "Завершить {{app}}",
+    "file": "Файл",
+    "closeWindow": "Закрыть окно",
+    "edit": "Правка",
+    "undo": "Отменить",
+    "redo": "Повторить",
+    "cut": "Вырезать",
+    "copy": "Скопировать",
+    "paste": "Вставить",
+    "selectAll": "Выбрать все",
+    "view": "Вид",
+    "fullscreen": "Полный экран",
+    "window": "Окно",
+    "minimize": "Свернуть",
+    "zoom": "Изменить масштаб",
+    "help": "Справка"
+  }
+}

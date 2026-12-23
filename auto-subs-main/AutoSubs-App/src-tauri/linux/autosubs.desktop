@@ -1,8 +1,0 @@
-[Desktop Entry]
-Categories=AudioVideo;Video;
-Comment=Instantly generate AI-powered subtitles
-Exec=/usr/bin/autosubs
-Icon=autosubs
-Name=AutoSubs
-Terminal=false
-Type=Application

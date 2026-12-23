@@ -1,0 +1,267 @@
+{
+  "$schema": "https://schema.tauri.app/config/2.0.0",
+  "productName": "SubtitulosDaVinci",
+  "version": "4.0.0",
+  "identifier": "com.subtitulosdavinci",
+  "build": {
+    "beforeDevCommand": "npm run dev:frontend",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build:tauri-prep",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' asset: http://asset.localhost data:",
+        "media-src": "'self' asset: http://asset.localhost",
+        "font-src": "'self' data:",
+        "connect-src": "'self' ipc: http://ipc.localhost",
+        "worker-src": "'none'",
+        "frame-src": "'none'",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "form-action": "'none'",
+        "frame-ancestors": "'none'"
+      },
+      "dangerousDisableAssetCspModification": [
+        "style-src"
+      ],
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$APPLOCALDATA/caption-previews/**",
+          "$APPLOCALDATA/Audio/**",
+          "$VIDEO/SubtitulosDaVinci/**",
+          "$DESKTOP/**",
+          "$DOCUMENT/**",
+          "$DOWNLOAD/**",
+          "$RESOURCE/**"
+        ]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis",
+      "app",
+      "deb",
+      "rpm"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": [
+      "resources/"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "13.3",
+      "signingIdentity": "-"
+    },
+    "linux": {
+      "deb": {
+        "desktopTemplate": "./linux/subtitulos-davinci.desktop",
+        "postInstallScript": "./linux/postinst.sh",
+        "postRemoveScript": "./linux/postrm.sh",
+        "depends": [
+          "libvulkan1"
+        ],
+        "recommends": [
+          "gstreamer1.0-plugins-base",
+          "gstreamer1.0-plugins-good"
+        ],
+        "files": {
+          "/usr/lib/subtitulos-davinci/SubtitulosDaVinci.lua": "gen-resolve-linux/SubtitulosDaVinci.lua",
+          "/etc/xdg/autostart/com.subtitulosdavinci.resolve-launcher.desktop": "gen-resolve-linux/com.subtitulosdavinci.resolve-launcher.desktop",
+          "/usr/lib/subtitulos-davinci/libonnxruntime.so": "runtime/libonnxruntime.so"
+        }
+      },
+      "rpm": {
+        "desktopTemplate": "./linux/subtitulos-davinci.desktop",
+        "postInstallScript": "./linux/postinst.sh",
+        "postRemoveScript": "./linux/postrm.sh",
+        "epoch": 0,
+        "release": "1",
+        "depends": [
+          "libvulkan.so.1()(64bit)",
+          "util-linux"
+        ],
+        "recommends": [
+          "gstreamer1-plugins-base",
+          "gstreamer1-plugins-good"
+        ],
+        "files": {
+          "/usr/lib/subtitulos-davinci/SubtitulosDaVinci.lua": "gen-resolve-linux/SubtitulosDaVinci.lua",
+          "/etc/xdg/autostart/com.subtitulosdavinci.resolve-launcher.desktop": "gen-resolve-linux/com.subtitulosdavinci.resolve-launcher.desktop",
+          "/usr/lib/subtitulos-davinci/libonnxruntime.so": "runtime/libonnxruntime.so"
+        }
+      }
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "./windows/hooks.nsi",
+        "installerIcon": "icons/icon.ico",
+        "languages": ["English", "Spanish", "French", "German", "Japanese", "Korean", "Russian", "SimpChinese"]
+      }
+    }
+  },
+  "plugins": {
+    "cli": {
+      "description": "Subtitles from an audio or video file, made on this computer. Run with no arguments to open the app.",
+      "longDescription": "Transcribes an audio or video file on this computer and prints the text, or writes subtitles with --output (SRT, VTT or JSON). With a file it runs without a window and exits; with no arguments it opens the app.",
+      "args": [
+        {
+          "name": "input",
+          "description": "Path to the audio or video file to transcribe.",
+          "index": 1,
+          "takesValue": true
+        },
+        {
+          "name": "model",
+          "short": "m",
+          "description": "Transcription model: auto, a Whisper size (tiny, base, small, medium, large-v3, large-v3-turbo, plus .en variants), parakeet, or a moonshine variant (moonshine-tiny, moonshine-base, ...). Default: auto, which detects the language and picks Parakeet or Whisper base. See --list-models.",
+          "takesValue": true
+        },
+        {
+          "name": "list-models",
+          "description": "List the available transcription models and exit."
+        },
+        {
+          "name": "download",
+          "description": "Download the models that are missing. Without it a missing model is an error."
+        },
+        {
+          "name": "import-models",
+          "description": "Copy the models found in this folder, for computers without internet, and exit.",
+          "takesValue": true
+        },
+        {
+          "name": "install-resolve-scripts",
+          "description": "Install the DaVinci Resolve bridge scripts and exit (used by the installers)."
+        },
+        {
+          "name": "output",
+          "short": "o",
+          "description": "Write to this file instead of stdout (format inferred from extension if --format is omitted).",
+          "takesValue": true
+        },
+        {
+          "name": "format",
+          "short": "f",
+          "description": "Output format: text (default), json, srt, or vtt.",
+          "takesValue": true
+        },
+        {
+          "name": "lang",
+          "short": "l",
+          "description": "Source language code (e.g. en). Auto-detected if omitted.",
+          "takesValue": true
+        },
+        {
+          "name": "multi-language",
+          "description": "The speakers change language: detect it for each stretch of speech (model auto)."
+        },
+        {
+          "name": "languages",
+          "description": "Languages to choose from when detecting, separated by commas, e.g. es,en (model auto).",
+          "takesValue": true
+        },
+        {
+          "name": "translate",
+          "description": "Translate with the model itself: Whisper into English, Canary between its languages."
+        },
+        {
+          "name": "target-language",
+          "description": "Target language code for --translate. Default: en.",
+          "takesValue": true
+        },
+        {
+          "name": "diarize",
+          "description": "Enable speaker diarization."
+        },
+        {
+          "name": "max-speakers",
+          "description": "Maximum number of speakers when diarizing.",
+          "takesValue": true
+        },
+        {
+          "name": "diarize-model",
+          "description": "Diarization model: sortformer (default, up to 8 speakers) or pyannote (lighter, any count).",
+          "takesValue": true
+        },
+        {
+          "name": "forced-alignment",
+          "description": "Refine word timestamps with the optional MMS forced aligner."
+        },
+        {
+          "name": "gpu",
+          "description": "Use the graphics card."
+        },
+        {
+          "name": "no-gpu",
+          "description": "Use only the processor (default)."
+        },
+        {
+          "name": "no-dtw",
+          "description": "Disable Whisper word refinement (DTW word timestamps)."
+        },
+        {
+          "name": "no-vad",
+          "description": "Disable Speech Detection (VAD); use if words are missed."
+        },
+        {
+          "name": "style",
+          "description": "How the text is split into subtitles: standard (default), youtube, vertical, broadcast, or film.",
+          "takesValue": true
+        },
+        {
+          "name": "frame-rate",
+          "description": "Frame rate of the video, such as 23.976 or 25, to leave whole frames between subtitles.",
+          "takesValue": true
+        },
+        {
+          "name": "density",
+          "description": "Subtitle text density: less, standard, more, single, or custom.",
+          "takesValue": true
+        },
+        {
+          "name": "max-lines",
+          "description": "Maximum lines per subtitle.",
+          "takesValue": true
+        },
+        {
+          "name": "max-chars-per-line",
+          "description": "Custom maximum characters per line (used with --density custom).",
+          "takesValue": true
+        },
+        {
+          "name": "max-words-per-line",
+          "description": "Max words per line (custom density; overrides characters).",
+          "takesValue": true
+        },
+        {
+          "name": "text-case",
+          "description": "Text case: none, lowercase, uppercase, or titlecase.",
+          "takesValue": true
+        },
+        {
+          "name": "remove-punctuation",
+          "description": "Strip punctuation from the transcript."
+        },
+        {
+          "name": "prompt",
+          "description": "Custom prompt to guide transcription.",
+          "takesValue": true
+        }
+      ]
+    }
+  }
+}

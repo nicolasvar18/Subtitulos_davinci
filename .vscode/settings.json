@@ -1,0 +1,5 @@
+{
+  "rust-analyzer.linkedProjects": [
+    "SubtitulosDaVinci-App/src-tauri/Cargo.toml"
+  ]
+}

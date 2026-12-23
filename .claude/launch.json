@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "subtitulos-davinci-frontend",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "SubtitulosDaVinci-App", "run", "dev:frontend"],
+      "port": 1420
+    }
+  ]
+}

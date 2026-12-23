@@ -1,0 +1,8 @@
+[Desktop Entry]
+Categories=AudioVideo;Video;
+Comment=Instantly generate AI-powered subtitles
+Exec=/usr/bin/subtitulos-davinci
+Icon=subtitulos-davinci
+Name=Subtítulos DaVinci
+Terminal=false
+Type=Application
