@@ -48,7 +48,10 @@ otool -L "$program" | tail -n +2 | awk '{print $1}' | tee /dev/stderr |
 
 echo "== Transcribing without internet"
 offline() {
+  # Rosetta hides AVX2 unless it is told not to. Every Intel Mac that can run the app
+  # has it, and the libraries use other instructions then.
   env -i HOME="$work/home" CFFIXED_USER_HOME="$work/home" TMPDIR="$TMPDIR" PATH=/usr/bin:/bin \
+    ROSETTA_ADVERTISE_AVX=1 \
     sandbox-exec -p '(version 1)(allow default)(deny network*)(allow network* (local unix)(remote unix))' \
     "$program" "$@"
 }

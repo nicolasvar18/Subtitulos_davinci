@@ -162,6 +162,13 @@ fn build_session(path: &Path, intra_threads: usize) -> Result<Session, ort::Erro
         builder = builder.with_intra_threads(intra_threads.max(1))?;
     }
 
+    // On x86 processors with AVX2 or AVX-512 but without VNNI, the fast products
+    // of 8 bit numbers cut large sums off and words come out wrong ("aliviar"
+    // became "libir"). This asks for exact products there; no other processor
+    // changes. See "When and why do I need to try U8U8?" in
+    // https://onnxruntime.ai/docs/performance/model-optimizations/quantization.html
+    builder = builder.with_precise_qmm()?;
+
     builder = builder.with_parallel_execution(false)?;
     if forbids_memory_pattern() {
         builder = builder.with_memory_pattern(false)?;

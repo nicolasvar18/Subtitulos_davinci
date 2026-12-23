@@ -41,6 +41,9 @@ as_user() { docker exec -u person -w /home/person -e HOME=/home/person "$contain
 
 echo "== Installing $file on $image"
 as_root 'grep PRETTY_NAME /etc/os-release; useradd -m person'
+# What the processor can do decides how ONNX Runtime multiplies, and once the text.
+grep -m1 'model name' /proc/cpuinfo
+grep -owE 'avx2|avx512f|avx512_vnni|avx_vnni' /proc/cpuinfo | sort -u | xargs
 # Resolve makes this folder the first time it is opened. The script goes there.
 as_user 'mkdir -p .local/share/DaVinciResolve'
 case $file in
