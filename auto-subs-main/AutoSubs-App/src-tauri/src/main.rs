@@ -12,7 +12,9 @@ use tauri_plugin_clipboard_manager::init as clipboard_plugin;
 use tauri_plugin_opener::init as opener_plugin;
 use tauri_plugin_single_instance::init as single_instance_plugin;
 
+mod adobe_extension;
 mod audio_preprocess;
+mod installation;
 mod models;
 mod session_audio;
 mod transcription_api;
@@ -23,6 +25,7 @@ mod resolve_scripts;
 mod resolve_launcher;
 mod adobe_bridge;
 mod cli;
+mod uninstall;
 
 // Include integration-like tests that need crate visibility
 #[cfg(test)]
@@ -363,6 +366,15 @@ fn ensure_caption_preview_dir(app: tauri::AppHandle) -> Result<String, String> {
 }
 
 fn main() {
+    // WebKitGTK's faster way to draw leaves the window blank with some graphics
+    // drivers, NVIDIA's above all. Set here and not only in the desktop entry, so
+    // that it also counts when Resolve or a terminal opens the app.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        // SAFETY: nothing else runs yet.
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
+
     // The "Open from Resolve" watcher runs before Tauri is built: no window,
     // no webview, no dock icon (see resolve_launcher.rs).
     resolve_launcher::handle_args();
@@ -496,6 +508,7 @@ fn main() {
             transcription_api::transcribe_audio,
             transcription_api::retranscribe_range,
             session_audio::delete_session_audio,
+            session_audio::find_saved_audio,
             transcription_api::ensure_models,
             transcription_api::download_model,
             transcription_api::cancel_transcription,
@@ -516,12 +529,17 @@ fn main() {
             resolve_bridge::resolve_bridge,
             ensure_caption_preview_dir,
             adobe_bridge::send_to_adobe,
+            adobe_extension::ensure_adobe_extension,
             audio_preprocess::extract_audio_peaks,
             cli::cli_command_status,
             cli::install_cli_command,
             cli::uninstall_cli_command,
             resolve_launcher::open_from_resolve_status,
-            resolve_launcher::set_open_from_resolve
+            resolve_launcher::set_open_from_resolve,
+            installation::installation_notice,
+            uninstall::can_remove_from_computer,
+            uninstall::remove_from_computer,
+            uninstall::finish_removal
         ])
         .build(tauri::generate_context!())
         .expect("error while building Tauri application")

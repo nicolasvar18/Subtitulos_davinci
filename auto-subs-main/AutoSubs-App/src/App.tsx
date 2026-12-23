@@ -15,6 +15,7 @@ import { DEFAULT_SETTINGS, useSettingsStore } from "@/stores/settings-store"
 import { useWorkspaceStore } from "@/stores/workspace-store"
 import { EditorWorkspaceProviders } from "@/contexts/GlobalProvider"
 import { useSubtitleDocument } from "@/contexts/SubtitleDocumentContext"
+import { useInstallationNotice } from "@/hooks/use-installation-notice"
 import { TranscriptionRunProvider } from "@/contexts/TranscriptionRunContext"
 import { cn } from "@/lib/utils"
 import {
@@ -103,6 +104,7 @@ const PANE_KEYBOARD_STEP = 24
 
 function AppContentBody() {
   useNarrowLayout()
+  useInstallationNotice()
   const { t } = useTranslation()
   const isNarrow = useWorkspaceStore((s) => s.isNarrow)
   const narrowPane = useWorkspaceStore((s) => s.narrowPane)

@@ -589,8 +589,6 @@ pub struct CliStatus {
     manageable: bool,
     /// Where the command is (or would be) installed.
     location: Option<String>,
-    /// Human-readable platform note (shown when not manageable in-app).
-    note: Option<String>,
 }
 
 #[cfg(target_os = "macos")]
@@ -604,9 +602,9 @@ pub fn cli_command_status() -> CliStatus {
     {
         CliStatus {
             installed: std::fs::symlink_metadata(MACOS_CLI_LINK).is_ok(),
-            manageable: true,
+            // A link to an app that is still in its disk image breaks right away.
+            manageable: crate::installation::is_permanent(),
             location: Some(MACOS_CLI_LINK.to_string()),
-            note: None,
         }
     }
     #[cfg(target_os = "windows")]
@@ -620,20 +618,16 @@ pub fn cli_command_status() -> CliStatus {
             installed,
             manageable: true,
             location: dir.map(|d| d.to_string_lossy().to_string()),
-            note: None,
         }
     }
     #[cfg(target_os = "linux")]
     {
+        // The package (deb, rpm) puts it in place and takes it away.
         let found = which::which("autosubs").ok();
         CliStatus {
             installed: found.is_some(),
             manageable: false,
             location: found.map(|p| p.to_string_lossy().to_string()),
-            note: Some(
-                "On Linux the `autosubs` command is installed and managed by your package (deb/rpm)."
-                    .to_string(),
-            ),
         }
     }
 }
@@ -643,6 +637,9 @@ pub fn cli_command_status() -> CliStatus {
 pub fn install_cli_command() -> Result<CliStatus, String> {
     #[cfg(target_os = "macos")]
     {
+        if !crate::installation::is_permanent() {
+            return Err("Move AutoSubs to the Applications folder first.".to_string());
+        }
         let exe = current_exe_string()?;
         if let Err(_) = macos_create_link_unprivileged(&exe, MACOS_CLI_LINK) {
             let script = format!(
@@ -699,6 +696,16 @@ pub fn uninstall_cli_command() -> Result<CliStatus, String> {
         );
     }
     Ok(cli_command_status())
+}
+
+/// Removes the `autosubs` command if it is the link that this app makes. Another
+/// program may have the same name.
+pub fn remove_own_command() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if std::fs::read_link(MACOS_CLI_LINK).is_ok_and(|target| target.ends_with("Contents/MacOS/autosubs")) {
+        uninstall_cli_command()?;
+    }
+    Ok(())
 }
 
 /// Quote a string for safe use inside `/bin/sh` single-quoted arguments.

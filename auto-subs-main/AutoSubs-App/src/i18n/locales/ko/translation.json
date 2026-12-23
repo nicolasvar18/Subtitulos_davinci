@@ -25,7 +25,7 @@
       "ready_other": "파일 {{count}}개 준비됨"
     },
     "fileDialog": {
-      "mediaFiles": "미디어 파일 (ffmpeg 지원)"
+      "mediaFiles": "오디오 및 비디오"
     },
     "keyTerms": {
       "title": "핵심 용어",
@@ -568,7 +568,6 @@
       "install": "설치",
       "remove": "제거",
       "available": "사용 가능",
-      "notFound": "찾을 수 없음",
       "errorTitle": "명령줄 도구"
     },
     "openFromResolve": {
@@ -591,6 +590,20 @@
     "speechDetection": {
       "title": "음성 감지",
       "description": "음성을 감지합니다. 누락되면 끄세요"
+    },
+    "licenses": "라이선스 및 크레딧",
+    "remove": {
+      "button": "이 컴퓨터에서 제거",
+      "title": "AutoSubs 제거",
+      "description": "다운로드한 모델, DaVinci Resolve의 스크립트, Adobe용 확장 프로그램 등 AutoSubs가 이 컴퓨터에 추가한 모든 항목을 삭제합니다.",
+      "documents": "내 전사문과 설정도 삭제",
+      "confirm": "제거",
+      "running": "제거 중",
+      "doneTitle": "한 단계 남았습니다",
+      "done": "AutoSubs를 닫은 다음 앱 자체를 삭제하세요.",
+      "left": "다음 항목은 제거하지 못했습니다:",
+      "close": "AutoSubs 닫기",
+      "failed": "AutoSubs를 제거하지 못했습니다"
     }
   },
   "speakerEditor": {
@@ -929,6 +942,7 @@
     "mode": {
       "label": "추가 방식",
       "newTrack": "새 트랙에 추가합니다. 나머지는 그대로입니다.",
+      "heavy": "타이틀 {{titles}}개는 Resolve를 느리게 합니다. 자막 트랙은 가볍습니다.",
       "textplus": {
         "name": "Text+ 타이틀",
         "description": "자막마다 꾸민 타이틀을 자동으로 넣습니다."
@@ -963,6 +977,8 @@
       "track": "새 트랙: {{track}}",
       "skipped_other": "자막 {{count}}개를 제외했습니다. 비어 있거나 타임라인 밖에 있습니다.",
       "extra_other": "트랙에 자막이 {{count}}개 더 있습니다.",
+      "untimed_other": "자막 {{count}}개의 단어가 음성과 맞지 않습니다.",
+      "fitted": "화면에 맞도록 글자를 스타일보다 작게 했습니다.",
       "missing": "자막 {{number}}번이 {{at}}에 없습니다.",
       "moved": "자막 {{number}}번의 시작이 {{want}}이 아니라 {{got}}입니다.",
       "resized": "자막 {{number}}번의 길이가 {{want}}프레임이 아니라 {{got}}프레임입니다.",
@@ -1116,7 +1132,17 @@
     "disconnected": "{{app}} 연결이 끊겼습니다",
     "noAnswer": "편집 프로그램이 응답하지 않았습니다. 프로젝트가 열려 있고 AutoSubs 확장 프로그램이 실행 중인지 확인한 뒤 다시 시도하세요.",
     "trackCreated": "자막을 새 트랙에 추가했습니다",
-    "srtImported": "자막을 SRT 파일로 프로젝트에 가져왔습니다"
+    "srtImported": "자막을 SRT 파일로 프로젝트에 가져왔습니다",
+    "extension": {
+      "installed": {
+        "title": "확장 프로그램을 설치했습니다",
+        "message": "{{app}}이(가) 열려 있으면 다시 시작해야 연결됩니다."
+      },
+      "failed": {
+        "title": "확장 프로그램을 설치하지 못했습니다",
+        "message": "확장 프로그램이 없으면 {{app}}에 연결할 수 없습니다. AutoSubs를 다시 시작해 보세요."
+      }
+    }
   },
   "player": {
     "audio": "오디오 플레이어",
@@ -1159,6 +1185,10 @@
     "render_failed": {
       "title": "Resolve가 오디오를 내보내지 못했습니다",
       "message": "디스크에 여유 공간이 있고 타임라인이 재생되는지 확인한 뒤 다시 시도하세요."
+    },
+    "render_stalled": {
+      "title": "Resolve가 내보내기를 시작하지 않았습니다",
+      "message": "Resolve가 동영상 폴더에 접근하지 못할 수 있습니다. Resolve 환경설정의 저장 위치에 폴더를 추가하고 렌더 대기열을 비운 뒤 다시 시도하세요."
     },
     "render_busy": {
       "title": "Resolve가 이미 내보내는 중입니다",
@@ -1255,6 +1285,12 @@
     "bridge_failed": {
       "title": "공유 폴더를 사용할 수 없습니다",
       "message": "앱은 이 폴더를 통해 Resolve와 통신합니다. 디스크에 여유가 있는지, 사용자 폴더에 저장할 수 있는지 확인한 뒤 다시 시도하세요."
+    }
+  },
+  "installation": {
+    "move": {
+      "title": "AutoSubs를 응용 프로그램으로 옮기세요",
+      "message": "앱을 닫고 응용 프로그램 폴더로 드래그한 다음 거기에서 여세요. 그 전에는 Resolve에서 열 수 없습니다."
     }
   }
 }

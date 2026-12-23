@@ -110,7 +110,7 @@ end
 function App:export(data)
     local started = self:ask("ExportAudio", data)
     if not started.started then return started, started end
-    for _ = 1, 200 do
+    for _ = 1, 1000 do
         local progress = self:ask("GetExportProgress")
         if not progress.active then return progress, started end
         for _ = 1, 5 do coroutine.yield() end
@@ -469,7 +469,7 @@ local function scenarios(sandbox)
         end
         scene("the installed script brings its modules", { timeline = {}, modules = modules }, function(app)
             same(app:ask("GetVersion").captionTemplateVersion, mock.TEMPLATE_VERSION, "it starts without reading a file")
-            same(app:ask("AddSubtitles", add_request({ { 0, 1 } })).result.ok, true, "and works")
+            same(app:ask("AddSubtitles", add_request({ { 0, 1 } })).ok, true, "and works")
         end)
     end
 
@@ -477,7 +477,7 @@ local function scenarios(sandbox)
         local list = {}
         for n = 1, 1500 do list[n] = { n * 2, n * 2 + 1.9, "línea " .. n .. " " .. string.rep("日本語 ", 12) } end
         local reply = app:ask("AddSubtitles", add_request(list), { step = 32768, timeout = 900 })
-        same(reply.result.placed, 1500, "a transcript far beyond one ReadLine arrives whole")
+        same(reply.placed, 1500, "a transcript far beyond one ReadLine arrives whole")
         same(#tl.tracks.video[2].items, 1500, "and lands on the timeline")
         local last = tl.tracks.video[2].items[1500].comp.tools.Template.__inputs.Text
         same(last, list[1500][3], "with its text intact")
@@ -513,7 +513,7 @@ local function scenarios(sandbox)
         same(info.code, "no_timeline", "no timeline")
         same(info.timelineId, "", "and no id")
         same(app:ask("ExportAudio", { inputTracks = { "1" }, outputDir = app.out }).code, "no_timeline", "nothing to export")
-        same(app:ask("AddSubtitles", add_request({ { 0, 1 } })).result.code, "no_timeline", "nowhere to add")
+        same(app:ask("AddSubtitles", add_request({ { 0, 1 } })).code, "no_timeline", "nowhere to add")
     end)
 
     -- -----------------------------------------------------------------------
@@ -532,7 +532,7 @@ local function scenarios(sandbox)
             local before = mock.snapshot(tl)
             local list = { { 0, 1 }, { 1, 2.5 }, { 2.52, 3.36 }, { 61.123, 65.9 }, { 7199.5, 7201.25 } }
             for _, template in ipairs({ "AutoSubs Caption", "Basic Template" }) do
-                local reply = app:ask("AddSubtitles", add_request(list, { templateName = template })).result
+                local reply = app:ask("AddSubtitles", add_request(list, { templateName = template }))
                 same(reply.ok, true, "added")
                 same(reply.placed, 5, "all of them")
                 same(reply.adjusted, 0, "with their exact length")
@@ -558,36 +558,34 @@ local function scenarios(sandbox)
             local before = mock.snapshot(tl)
             local request = add_request({ { 0, 1, "Hola" }, { 2, 3 } }, { trackIndex = "1", conflictMode = "replace" })
             local reply = app:ask("AddSubtitles", request)
-            same(reply.message, "Job completed", "the reply keeps its old shape")
-            same(reply.result.trackIndex, 4, "captions go above everything else")
-            same(reply.result.trackName, "AutoSubs", "on a named track")
+            same(reply.trackIndex, 4, "captions go above everything else")
+            same(reply.trackName, "AutoSubs", "on a named track")
             same(spans(tl.tracks.video[4]), "0+24 48+24", "at their frames")
             local comp = tl.tracks.video[4].items[1].comp
             same(comp.tools.Template.__inputs.Text, "Hola", "with their text")
             same(comp.tools.AutoSubs.__data.AutoSubsTranscriptId, "tx-1", "and tagged for restyling")
-            reply = app:ask("AddSubtitles", request).result
+            reply = app:ask("AddSubtitles", request)
             same(reply.trackIndex, 5, "a second time adds another track")
             same(reply.trackName, "AutoSubs 2", "with another name")
             tl:DeleteTrack("video", 5)
             tl:DeleteTrack("video", 4)
             tl.timecode = "00:00:00:00"
             same(mock.snapshot(tl), before, "the user's tracks are untouched")
-            same(app:ask("CheckTrackConflicts", request).hasConflicts, false, "there is never a conflict")
         end)
 
     scene("captions that overlap or fall outside", { timeline = { length = 24 * 10 } }, function(app, _, tl)
         local reply = app:ask("AddSubtitles", add_request({
             { 0, 1 }, { 0.5, 2 }, { 3, 6 }, { 3, 6 }, { 7, 8, "" }, { 9.5, 14 }, { 11, 12 },
-        })).result
+        }))
         same(reply.ok, true, "the others are added")
         same(#reply.tracks, 2, "two tracks for two at once")
         same(spans(tl.tracks.video[2]), "0+12 12+36 72+72 228+12", "no overlap, nothing past the end")
         same(spans(tl.tracks.video[3]), "72+72", "the other one of the pair")
         same(reply.shortened, 1, "shortened are counted")
         same(#reply.skippedCaptions, 2, "left out are listed")
-        same(reply.failed .. "/" .. reply.total, "2/7", "for the app's warning")
+        same(reply.requested, 7, "out of all of them")
         same(tl:GetEndFrame(), 240, "the timeline is no longer than before")
-        reply = app:ask("AddSubtitles", add_request({ { 20, 21 } })).result
+        reply = app:ask("AddSubtitles", add_request({ { 20, 21 } }))
         same(reply.code, "insert_failed", "nothing to add is an error")
         same(#tl.tracks.video, 3, "without leaving a track")
     end)
@@ -597,7 +595,7 @@ local function scenarios(sandbox)
             { 0, 1, speaker = "1" }, { 1, 2, speaker = "2" }, { 2, 3, speaker = "3" }, { 3, 4, speaker = "1" }, { 4, 5 },
         }, nil, { speakers = {
             { name = "Ana", track = "2" }, { name = "Luis", track = "0", color = "#ff0000", style = "Fill" }, { name = "Eva", track = "2" },
-        } })).result
+        } }))
         same(#reply.tracks, 3, "grouped by the number chosen")
         same(reply.tracks[1].name, "AutoSubs - Ana", "named after the speaker")
         same(spans(tl.tracks.video[2]), "0+24 48+24 72+24", "speakers with the same number share")
@@ -608,7 +606,7 @@ local function scenarios(sandbox)
 
     scene("a dropped clip is tried again", { timeline = {}, world = { drop_append = function(n) return n == 2 end } },
         function(app, _, tl)
-            local reply = app:ask("AddSubtitles", add_request({ { 0, 1 }, { 1, 2 }, { 2, 3 } })).result
+            local reply = app:ask("AddSubtitles", add_request({ { 0, 1 }, { 1, 2 }, { 2, 3 } }))
             same(reply.placed, 3, "all captions end up there")
             same(#tl.tracks.video[2].items, 3, "once each")
         end)
@@ -623,7 +621,7 @@ local function scenarios(sandbox)
             local request = add_request({ { 0, 1 }, { 1, 2 }, { 2, 3 }, { 3, 4 } }, { templateName = opts.template })
             local id = app:post("AddSubtitles", request)
             world.running_id = id
-            local reply = app:wait_for(id).result
+            local reply = app:wait_for(id)
             same(reply.ok, nil, "is not reported as done")
             same(reply.code, code, "code")
             check(type(reply.error) == "string" and reply.error ~= "", "says what happened", reply.error)
@@ -663,7 +661,7 @@ local function scenarios(sandbox)
             world.before_append = nil
             mock.occupy(tl, "video", 2, 1000, 1100, "theirs")
         end
-        local reply = app:ask("AddSubtitles", add_request({ { 0, 1 }, { 1, 2 } })).result
+        local reply = app:ask("AddSubtitles", add_request({ { 0, 1 }, { 1, 2 } }))
         same(reply.code, "insert_mismatch", "is noticed")
         same(reply.rolledBack, true, "our captions go")
         same(spans(tl.tracks.video[2]), "1000+100", "theirs stays, and its track with it")
@@ -679,7 +677,7 @@ local function scenarios(sandbox)
         mock.occupy(tl, "subtitle", 1, 107892, 108000, "mine")
         local before = mock.snapshot(tl)
         local list = { { 0, 1.5, "Uno" }, { 1.5, 3, "Dos --> tres" }, { 60.02, 63, "Fin" }, { 60.02, 62, "Y" }, { 400, 401 } }
-        local reply = app:ask("AddSubtitles", add_request(list, { mode = "native", srtDir = app.out })).result
+        local reply = app:ask("AddSubtitles", add_request(list, { mode = "native", srtDir = app.out }))
         same(reply.ok, true, "prepared")
         same(reply.awaitingUser, true, "and waiting for the user")
         same(reply.trackIndex, 2, "on a new track")
@@ -735,7 +733,7 @@ local function scenarios(sandbox)
 
     scene("a native import that fails", { timeline = {}, world = { import_media_fails = true } }, function(app, _, tl)
         local before = mock.snapshot(tl)
-        local reply = app:ask("AddSubtitles", add_request({ { 0, 1 } }, { mode = "native", srtDir = app.out })).result
+        local reply = app:ask("AddSubtitles", add_request({ { 0, 1 } }, { mode = "native", srtDir = app.out }))
         same(reply.code, "insert_failed", "is reported")
         same(mock.snapshot(tl), before, "and leaves nothing")
     end)
@@ -819,7 +817,8 @@ local function scenarios(sandbox)
     end
     export_fails("a render that fails", { render_error = "No queda espacio en el disco" }, "render_failed")
     export_fails("a render without a file", { no_output = true }, "render_failed")
-    export_fails("a render that never starts", { silent_starts = 9 }, "render_failed")
+    export_fails("a render that never starts", { silent_starts = 9 }, "render_stalled")
+    export_fails("a render that stands still", {}, "render_stalled", function(_, world) world.render.speed = 0 end)
     export_fails("a render Resolve refuses", { start_refusals = 9 }, "render_failed")
     export_fails("a job Resolve refuses", { job_refused = true }, "render_failed")
     export_fails("settings Resolve refuses", { settings_refused = true }, "render_failed")
@@ -882,7 +881,7 @@ local function scenarios(sandbox)
         local before, deliver = mock.snapshot(tl), deliver_state(world)
         app:ask("ExportAudio", { inputTracks = { "1" }, outputDir = app.out })
         same(app:ask("ExportAudio", { inputTracks = { "1" }, outputDir = app.out }).code, "render_busy", "one at a time")
-        same(app:ask("AddSubtitles", add_request({ { 0, 1 } })).result.code, "render_busy", "and nothing else meanwhile")
+        same(app:ask("AddSubtitles", add_request({ { 0, 1 } })).code, "render_busy", "and nothing else meanwhile")
         local info = app:ask("GetTimelineInfo")
         same(info.inputTracks[3].enabled, true, "the app still sees the user's tracks")
         same(info.markIn, 86400 + 24, "and marks")
@@ -958,12 +957,12 @@ local function scenarios(sandbox)
         same(table.concat(clips, ", "), "AutoSubs Caption " .. mock.TEMPLATE_VERSION
             .. "@60, Basic Template@24, My title@25, My title@25", "the old version is replaced, the user's own stay")
         same(#world.pool.imports, 1, "imported once")
-        local reply = app:ask("AddSubtitles", add_request({ { 0, 1 }, { 1, 2 } }, { templateName = "Not there" })).result
+        local reply = app:ask("AddSubtitles", add_request({ { 0, 1 }, { 1, 2 } }, { templateName = "Not there" }))
         same(reply.templateName, "AutoSubs Caption " .. mock.TEMPLATE_VERSION, "a missing template falls back, and says so")
     end)
 
     scene("an old template at 60 fps", { timeline = { fps = 60 }, world = { bundle_fps = 24 } }, function(app, _, tl)
-        local reply = app:ask("AddSubtitles", add_request({ { 0, 1.0167 }, { 1.0167, 2 } })).result
+        local reply = app:ask("AddSubtitles", add_request({ { 0, 1.0167 }, { 1.0167, 2 } }))
         same(reply.ok, true, "works")
         same(reply.adjusted, 2, "and says lengths were rounded down")
         same(spans(tl.tracks.video[2]), "0+60 61+57", "without overlaps")
@@ -1021,7 +1020,7 @@ local function scenarios(sandbox)
             segments[1].words = { { word = "uno", start = 1, ["end"] = 1.3 }, { word = " dos", start = 1.5, ["end"] = 1.8 },
                 { word = " tres", start = 2.021, ["end"] = 2.5 } }
             segments[2].words = { { word = "cuatro", start = 3.02, ["end"] = 3.5 } }
-            return app:ask("AddSubtitles", request).result
+            return app:ask("AddSubtitles", request)
         end
         local function moments(track, n)
             local comp = tl.tracks.video[track].items[n].comp
@@ -1069,7 +1068,7 @@ local function scenarios(sandbox)
         local function width(text, size) return #text * size * mock.CHARACTER_WIDTH end
         local style = { TextSize = 0.07 }
         local list = { { 1, 2, "corto" }, { 2, 3, long .. "\nab" }, { 3, 4, ("b"):rep(38) }, { 4, 5, "otro" } }
-        local result = app:ask("AddSubtitles", add_request(list, { presetSettings = style })).result
+        local result = app:ask("AddSubtitles", add_request(list, { presetSettings = style }))
         local got = sizes(2)
         check(result.textFit and result.textFit.from == 0.07 and result.textFit.to < 0.07, "a long line makes the text smaller")
         same(result.textFit.own, 0, "for all captions alike")
@@ -1084,7 +1083,7 @@ local function scenarios(sandbox)
         same(restyled.textFit and restyled.textFit.to, result.textFit.to, "and says so")
 
         world.drawings = 0
-        result = app:ask("AddSubtitles", add_request({ { 1, 2, "corto" }, { 2, 3, ("a"):rep(20) } }, { presetSettings = style })).result
+        result = app:ask("AddSubtitles", add_request({ { 1, 2, "corto" }, { 2, 3, ("a"):rep(20) } }, { presetSettings = style }))
         same(result.textFit, nil, "short lines keep the size of the style")
         same(sizes(3)[1], 0.07, "exactly")
         same(world.drawings, 0, "and nothing needs measuring")
@@ -1092,19 +1091,19 @@ local function scenarios(sandbox)
         list = {}
         for n = 1, 30 do list[n] = { n, n + 0.9, ("c"):rep(n % 3 + 30) } end
         list[31] = { 31, 32, ("d"):rep(100) }
-        result = app:ask("AddSubtitles", add_request(list, { presetSettings = style })).result
+        result = app:ask("AddSubtitles", add_request(list, { presetSettings = style }))
         got = sizes(4)
         same(result.textFit.own, 1, "a caption far longer than the others")
         same(got[1], 0.07, "doesn't shrink them")
         check(width(("d"):rep(100), got[31]) <= 0.93, "and fits by itself", got[31])
 
-        result = app:ask("AddSubtitles", add_request({ { 1, 2, long } }, { templateName = "Basic Template" })).result
+        result = app:ask("AddSubtitles", add_request({ { 1, 2, long } }, { templateName = "Basic Template" }))
         check(result.textFit and sizes(5)[1] == result.textFit.to, "a title of the user is sized too")
         result = app:ask("AddSubtitles", add_request({ { 1, 2, "Привет" }, { 2, 3, "Как дела" }, { 3, 4, ("ж"):rep(50) } },
-            { templateName = "Basic Template" })).result
+            { templateName = "Basic Template" }))
         same(result.fontSwap and result.fontSwap.captions, 3, "each caption counts once in the change of font")
         world.no_pictures = true
-        result = app:ask("AddSubtitles", add_request({ { 1, 2, long } }, { presetSettings = style })).result
+        result = app:ask("AddSubtitles", add_request({ { 1, 2, long } }, { presetSettings = style }))
         check(result.ok and result.textFit and width(long, result.textFit.to) < 0.95, "also when Resolve doesn't draw it",
             result.textFit and result.textFit.to)
         world.no_pictures = nil
@@ -1112,7 +1111,7 @@ local function scenarios(sandbox)
 
     scene("a title that wraps its text", { timeline = {} }, function(app, world, tl)
         world.pool:AddSubFolder(world.pool.root, "Titles").clips = { mock.template({ name = "Boxed", fps = 24, wraps = true }) }
-        local result = app:ask("AddSubtitles", add_request({ { 1, 2, ("a"):rep(90) } }, { templateName = "Boxed" })).result
+        local result = app:ask("AddSubtitles", add_request({ { 1, 2, ("a"):rep(90) } }, { templateName = "Boxed" }))
         same(result.ok and result.textFit, nil, "keeps its size")
         same(tl.tracks.video[2].items[1].comp.tools.Template.__inputs.Size, 0.075, "exactly")
     end)

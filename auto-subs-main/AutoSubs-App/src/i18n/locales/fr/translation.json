@@ -23,7 +23,6 @@
       "install": "Installer",
       "remove": "Supprimer",
       "available": "Disponible",
-      "notFound": "Introuvable",
       "errorTitle": "Outil en ligne de commande"
     },
     "openFromResolve": {
@@ -39,6 +38,20 @@
     "speechDetection": {
       "title": "Détection vocale",
       "description": "Ignore le silence; désactive si mots manquants"
+    },
+    "licenses": "Licences et crédits",
+    "remove": {
+      "button": "Retirer de cet ordinateur",
+      "title": "Retirer AutoSubs",
+      "description": "Supprime les modèles téléchargés, le script dans DaVinci Resolve, l'extension pour Adobe et tout ce qu'AutoSubs a ajouté à cet ordinateur.",
+      "documents": "Supprimer aussi mes transcriptions et réglages",
+      "confirm": "Retirer",
+      "running": "Suppression en cours",
+      "doneTitle": "Encore une étape",
+      "done": "Fermez AutoSubs, puis supprimez l'application elle-même.",
+      "left": "Ceci n'a pas pu être supprimé :",
+      "close": "Fermer AutoSubs",
+      "failed": "AutoSubs n'a pas pu être retiré"
     }
   },
   "common": {
@@ -183,7 +196,7 @@
       "ready_other": "{{count}} fichiers prêts"
     },
     "fileDialog": {
-      "mediaFiles": "Fichiers multimédias (pris en charge par ffmpeg)"
+      "mediaFiles": "Audio et vidéo"
     },
     "language": {
       "title": "Langue",
@@ -944,6 +957,7 @@
     "mode": {
       "label": "Mode d’ajout",
       "newTrack": "Ils vont sur une nouvelle piste. Rien d’autre ne change.",
+      "heavy": "{{titles}} titres ralentissent Resolve. La piste de sous-titres, non.",
       "textplus": {
         "name": "Titres Text+",
         "description": "Un titre stylé par sous-titre, placé tout seul."
@@ -981,6 +995,9 @@
       "skipped_other": "{{count}} sous-titres ont été laissés de côté : ils sont vides ou hors de la timeline.",
       "extra_one": "Il y a {{count}} sous-titre de trop sur la piste.",
       "extra_other": "Il y a {{count}} sous-titres de trop sur la piste.",
+      "untimed_one": "Les mots de {{count}} sous-titre ne suivent pas la voix.",
+      "untimed_other": "Les mots de {{count}} sous-titres ne suivent pas la voix.",
+      "fitted": "Le texte est plus petit que dans le style pour tenir dans l’image.",
       "missing": "Le sous-titre {{number}} manque à {{at}}.",
       "moved": "Le sous-titre {{number}} commence à {{got}} au lieu de {{want}}.",
       "resized": "Le sous-titre {{number}} dure {{got}} images au lieu de {{want}}.",
@@ -1135,7 +1152,17 @@
     "disconnected": "{{app}} est déconnecté",
     "noAnswer": "L’éditeur n’a pas répondu. Vérifiez que le projet est ouvert et que l’extension AutoSubs est active, puis réessayez.",
     "trackCreated": "Les sous-titres sont sur une nouvelle piste",
-    "srtImported": "Les sous-titres sont dans votre projet au format SRT"
+    "srtImported": "Les sous-titres sont dans votre projet au format SRT",
+    "extension": {
+      "installed": {
+        "title": "L'extension est installée",
+        "message": "Si {{app}} est ouvert, redémarrez-le pour qu'il se connecte."
+      },
+      "failed": {
+        "title": "L'extension n'a pas été installée",
+        "message": "{{app}} ne peut pas se connecter sans elle. Redémarrez AutoSubs pour réessayer."
+      }
+    }
   },
   "player": {
     "audio": "Lecteur audio",
@@ -1178,6 +1205,10 @@
     "render_failed": {
       "title": "Resolve n’a pas pu exporter l’audio",
       "message": "Vérifiez qu’il reste de l’espace sur le disque et que la timeline se lit, puis réessayez."
+    },
+    "render_stalled": {
+      "title": "Resolve n’a pas commencé l’export",
+      "message": "Resolve n’a peut-être pas accès à votre dossier de vidéos. Ajoutez-le aux emplacements de stockage dans les préférences de Resolve, videz la file de rendu, puis réessayez."
     },
     "render_busy": {
       "title": "Resolve exporte déjà",
@@ -1274,6 +1305,12 @@
     "bridge_failed": {
       "title": "L’app ne peut pas utiliser son dossier partagé",
       "message": "C’est par ce dossier qu’elle communique avec Resolve. Vérifiez que le disque n’est pas plein et que vous pouvez enregistrer dans votre dossier utilisateur, puis réessayez."
+    }
+  },
+  "installation": {
+    "move": {
+      "title": "Déplacez AutoSubs dans Applications",
+      "message": "Fermez l'application, faites-la glisser dans le dossier Applications et ouvrez-la depuis là. D'ici là, Resolve ne peut pas l'ouvrir."
     }
   }
 }

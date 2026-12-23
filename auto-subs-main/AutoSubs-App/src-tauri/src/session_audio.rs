@@ -2,7 +2,8 @@
 //!
 //! Each one is a 16 kHz mono WAV file, kept so the editor can play a caption and
 //! transcribe a section again. They are removed when the app closes and, in case
-//! it was killed, when it starts.
+//! it was killed, when it starts. After that, a transcript of a file is played from
+//! the file.
 
 use std::path::{Path, PathBuf};
 
@@ -79,9 +80,43 @@ pub async fn delete_session_audio<R: Runtime>(app: AppHandle<R>) -> Result<(), S
     clear(&app)
 }
 
+/// What the user can pick in the app: `SUPPORTED_MEDIA_EXTENSIONS` in transcription.ts.
+const MEDIA_EXTENSIONS: [&str; 19] = [
+    "wav", "mp3", "m4a", "flac", "ogg", "aac", "mp4", "mov", "mkv", "webm", "avi", "wmv", "mpeg", "mpg", "m4v", "3gp",
+    "aiff", "opus", "alac",
+];
+
+/// Whether the audio of a saved transcript is still there. If so the interface may
+/// play it, also when it is in a folder it can't open by itself, like an external disk.
+#[tauri::command]
+pub fn find_saved_audio<R: Runtime>(app: AppHandle<R>, path: PathBuf) -> bool {
+    is_media(&path) && app.asset_protocol_scope().allow_file(&path).is_ok()
+}
+
+fn is_media(path: &Path) -> bool {
+    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase();
+    MEDIA_EXTENSIONS.contains(&extension.as_str()) && path.is_file()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_audio_and_video_can_be_played() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, plays) in [("Vídeo final.MOV", true), ("notes.txt", false), ("mov", false)] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"x").unwrap();
+            assert_eq!(is_media(&path), plays, "{name}");
+        }
+        assert!(!is_media(&dir.path().join("gone.wav")));
+
+        let interface = include_str!("../../src/lib/transcription.ts");
+        let list = interface.split_once("SUPPORTED_MEDIA_EXTENSIONS = [").unwrap().1.split_once(']').unwrap().0;
+        let list: Vec<_> = list.split(',').map(|e| e.trim().trim_matches('"')).filter(|e| !e.is_empty()).collect();
+        assert_eq!(list, MEDIA_EXTENSIONS);
+    }
 
     #[test]
     fn only_session_audio_can_be_read_and_removed() {

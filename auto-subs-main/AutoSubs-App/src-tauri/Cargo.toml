@@ -61,6 +61,8 @@ tauri-plugin-window-state = "2"
 base64 = "0.22.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Whether the app runs from a disk image (installation.rs).
+libc = "0.2"
 # Runtime override of NSWindow `zoom:` (see `install_smooth_zoom`).
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry"] }

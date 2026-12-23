@@ -319,6 +319,7 @@ dependencies = [
  "dirs 5.0.1",
  "eyre",
  "futures-util",
+ "libc",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",

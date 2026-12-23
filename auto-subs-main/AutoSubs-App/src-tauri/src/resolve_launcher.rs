@@ -24,6 +24,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
+use crate::installation;
 use crate::resolve_bridge::{fusion_prefs_path, pref_value};
 
 pub const WATCHER_FLAG: &str = "--resolve-watcher";
@@ -111,13 +112,20 @@ fn status() -> OpenFromResolveStatus {
     }
 }
 
-/// Flatpak's sandbox can neither add a login item nor read Resolve's prefs.
+/// Takes the watcher and its login item off this computer, for good.
+pub fn remove() -> Result<(), String> {
+    stop_watcher();
+    unregister()
+}
+
+/// Flatpak's sandbox can neither add a login item nor read Resolve's prefs, and a
+/// copy that is about to disappear can't be opened at the next login.
 fn is_supported() -> bool {
     #[cfg(all(unix, not(target_os = "macos")))]
     if std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").exists() {
         return false;
     }
-    true
+    installation::is_permanent()
 }
 
 fn state_dir() -> Option<PathBuf> {
@@ -133,7 +141,7 @@ fn is_disabled() -> bool {
 }
 
 fn activate() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
+    let exe = installation::program().map_err(|e| format!("current_exe: {e}"))?;
     // A failed login entry only costs the next login; still start it now.
     if let Err(e) = register(&exe) {
         tracing::warn!("open from Resolve: could not add login item: {e}");
@@ -152,7 +160,7 @@ fn run_watcher() -> ! {
     let Some(_lock) = acquire_lock(LOCK_WAIT) else {
         std::process::exit(0); // another watcher is running
     };
-    let exe = std::env::current_exe().ok();
+    let exe = installation::program().ok();
     let exe_stamp = exe.as_deref().and_then(modified);
 
     let mut seen_mtime = None;
@@ -199,7 +207,7 @@ fn is_fresh(request: &str, now: i64) -> bool {
 }
 
 fn open_app() {
-    let Ok(exe) = std::env::current_exe() else {
+    let Ok(exe) = installation::program() else {
         return;
     };
     // LaunchServices starts the bundle, or activates the copy already running.

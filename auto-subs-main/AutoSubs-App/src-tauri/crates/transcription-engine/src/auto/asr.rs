@@ -7,11 +7,24 @@ use crate::engines::parakeet::ParakeetEngine;
 use crate::engines::whisper::{create_context, get_token_timestamps};
 use crate::types::WordTimestamp;
 use eyre::{eyre, Result};
+use std::ffi::c_void;
 use std::path::Path;
 use std::sync::Arc;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperState};
 
 pub type Cancelled = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// How whisper.cpp asks, while it works, whether to stop.
+///
+/// `FullParams::set_abort_callback_safe` of whisper-rs 0.16 is meant for this. It puts
+/// the closure in a box and then calls the box as if it were the closure, which ends the
+/// program in release builds.
+///
+/// # Safety
+/// `cancelled` has to point to a [`Cancelled`].
+unsafe extern "C" fn is_cancelled(cancelled: *mut c_void) -> bool {
+    unsafe { (*cancelled.cast::<Cancelled>())() }
+}
 
 /// A recogniser that returns words with start, end and confidence.
 pub trait AsrEngine {
@@ -119,15 +132,20 @@ impl WhisperAsr {
         if let Some(prompt) = self.prompt.as_deref().or(default_prompt(language)) {
             params.set_initial_prompt(prompt);
         }
-        if let Some(cancelled) = self.cancelled.clone() {
-            params.set_abort_callback_safe(move || cancelled());
+        let cancelled = self.cancelled.clone();
+        if let Some(cancelled) = &cancelled {
+            // SAFETY: only `full`, below, calls it, and `cancelled` is still there then.
+            unsafe {
+                params.set_abort_callback(Some(is_cancelled));
+                params.set_abort_callback_user_data(std::ptr::from_ref(cancelled).cast_mut().cast());
+            }
         }
 
         let secs = samples.len() as f64 / SAMPLE_RATE as f64;
         let mut padded = samples.to_vec();
         padded.resize(padded.len().max((MIN_SECS * SAMPLE_RATE as f64) as usize), 0.0);
         let outcome = self.state.full(params, &padded);
-        if self.cancelled.as_ref().is_some_and(|c| c()) {
+        if cancelled.is_some_and(|c| c()) {
             eyre::bail!("Transcription cancelled");
         }
         outcome.map_err(|e| eyre!("Whisper failed: {e}"))?;
@@ -251,6 +269,19 @@ fn clean(words: Vec<WordTimestamp>) -> Vec<WordTimestamp> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn whisper_is_told_when_to_stop() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let asked = stop.clone();
+        let cancelled: Cancelled = Arc::new(move || asked.load(Ordering::Relaxed));
+        let data = std::ptr::from_ref(&cancelled).cast_mut().cast();
+
+        assert!(!unsafe { is_cancelled(data) });
+        stop.store(true, Ordering::Relaxed);
+        assert!(unsafe { is_cancelled(data) });
+    }
 
     fn tokens(pieces: &[(&str, f64, f64, f32)]) -> Vec<WordTimestamp> {
         pieces

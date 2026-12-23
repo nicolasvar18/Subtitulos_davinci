@@ -1,5 +1,4 @@
 import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { videoDir } from '@tauri-apps/api/path';
 import { getSubtitleDocumentPath, getAudioExportDir } from '@/lib/file-utils';
 import { Speaker, Template, TimelineInfo } from '@/types';
@@ -87,30 +86,6 @@ async function callResolve(
   }
 }
 
-/** How far a long request in Resolve is, like `{ func: "AddSubtitles", stage: "text", done: 40, total: 200 }`. */
-export interface ResolveProgress {
-  id: string;
-  func: string;
-  /** For `AddSubtitles`: "place" while clips are added, then "text" while they are written. */
-  stage: string;
-  done: number;
-  total: number;
-}
-
-export function onResolveProgress(listener: (progress: ResolveProgress) => void): Promise<UnlistenFn> {
-  return listen<ResolveProgress>('resolve-progress', (event) => listener(event.payload));
-}
-
-/**
- * Stops the captions that are being added. The script takes out what it had
- * added, and the pending `AddSubtitles` call fails with `insert_cancelled`.
- * Returns false when no captions were being added.
- */
-export async function cancelAddSubtitles(): Promise<boolean> {
-  const data = await callResolve({ func: 'CancelRequest', target: 'AddSubtitles' });
-  return data.cancelled === true;
-}
-
 /** Exports of crashed sessions stay behind. Later ones are removed once they have been read. */
 const LEFTOVER_AUDIO_HOURS = 24;
 
@@ -173,19 +148,6 @@ export async function getTemplates(force = false): Promise<Template[]> {
   return Array.isArray(data) ? data : [];
 }
 
-export interface ConflictInfo {
-  hasConflicts: boolean;
-  conflictingClips?: Array<{ start: number; end: number; name: string }>;
-  trackName?: string;
-  subtitleRange?: { start: number; end: number };
-  totalConflicts?: number;
-  trackExists?: boolean;
-  message?: string;
-  error?: string;
-}
-
-export type ConflictMode = 'replace' | 'skip' | 'new_track' | null;
-
 // Emitted by the Resolve Lua server when the AutoSubs Caption macro's default
 // font was auto-swapped to something that supports the transcript's script
 // (e.g. Japanese). `to` is null when the script is known but no candidate font
@@ -196,22 +158,6 @@ export interface FontSwapInfo {
   language: string;
   script: string;
   missing: boolean;
-}
-
-export interface AddSubtitlesResult {
-  message?: string;
-  result?: {
-    ok?: boolean;
-    fontSwap?: FontSwapInfo | null;
-    /** Placement stats so the UI can localize a partial-failure warning. */
-    failed?: number;
-    total?: number;
-    /** Clips Resolve refused to place (dead handles / no Fusion comp). */
-    noFusionComp?: number;
-    /** Segments skipped for falling outside the timeline's range. */
-    skipped?: number;
-    detail?: string;
-  } | false;
 }
 
 export interface BatchApplyStyleResult {
@@ -231,43 +177,6 @@ export interface BatchApplyStyleResult {
 export interface GeneratePreviewResult {
   path: string;
   fontSwap?: FontSwapInfo | null;
-}
-
-export async function checkTrackConflicts(
-  filename: string,
-  outputTrack: string,
-): Promise<ConflictInfo> {
-  const filePath = await getSubtitleDocumentPath(filename);
-  return callResolve({
-    func: 'CheckTrackConflicts',
-    filePath,
-    trackIndex: outputTrack,
-  });
-}
-
-export async function addSubtitlesToTimeline(
-  filename: string,
-  currentTemplate: string,
-  outputTrack: string,
-  conflictMode: ConflictMode = null,
-  presetSettings?: Record<string, unknown>,
-): Promise<AddSubtitlesResult> {
-  const filePath = await getSubtitleDocumentPath(filename);
-  const data = await callResolve({
-    func: 'AddSubtitles',
-    filePath,
-    templateName: currentTemplate,
-    trackIndex: outputTrack,
-    conflictMode,
-    presetSettings,
-  });
-  // Top-level failure (e.g. the server-side handler's pcall caught an error).
-  throwIfError(data, 'AddSubtitles');
-  // Nested failure: `AddSubtitles()` returns `{ error, detail }` inside `result`.
-  if (data && typeof data === 'object' && data.result) {
-    throwIfError(data.result, 'AddSubtitles');
-  }
-  return data;
 }
 
 export async function applyStylesToTimeline(

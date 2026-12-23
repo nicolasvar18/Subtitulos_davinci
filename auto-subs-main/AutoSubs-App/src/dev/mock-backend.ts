@@ -297,6 +297,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     };
   },
   cancel_transcription: () => void (isCancelled = true),
+  find_saved_audio: ({ path }) => files.has(path),
   delete_session_audio: () => [...files.keys()].filter((path) => path.includes("/Audio/")).forEach((path) => files.delete(path)),
   reformat_subtitles: ({ segments, options }) => layOut(segments, { ...options, customMaxCharsPerLine: options.customMaxCharsPerLine ?? 38 }),
   caption_styles: () => STYLES,
@@ -306,7 +307,15 @@ const commands: Record<string, (args: Args) => unknown> = {
   get_backend_logs: () => `INFO run finished\nWARN ${HOME}/Library/Application Support/com.autosubs/Audio/session-demo.wav was already gone`,
   open_log_dir: () => null,
   ensure_caption_preview_dir: () => `${DATA}/caption-previews`,
-  cli_command_status: () => ({ installed: false, manageable: true, location: null, note: null }),
+  cli_command_status: () => ({ installed: false, manageable: true, location: null }),
+  installation_notice: () => (query.has("diskimage") ? "move_to_applications" : null),
+  ensure_adobe_extension: () => "installed",
+  can_remove_from_computer: () => true,
+  remove_from_computer: async () => {
+    await wait(1500);
+    return query.has("stays") ? [`${HOME}/Library/Caches/com.autosubs: Permission denied (os error 13)`] : [];
+  },
+  finish_removal: () => null,
   open_from_resolve_status: () => ({ supported: true, enabled: false }),
   set_open_from_resolve: ({ enabled }) => ({ supported: true, enabled }),
   resolve_bridge: async ({ args }) => JSON.stringify(await askResolve(args.payload)),
@@ -375,13 +384,13 @@ const resolveRequests: Record<string, (payload: Args) => unknown> = {
   },
   AddSubtitles: async ({ mode, filePath }) => {
     const { segments } = readJson(filePath);
-    if (mode !== "native") return { result: await addTitles(segments.length) };
+    if (mode !== "native") return addTitles(segments.length);
     nativeChecks = 0;
     await wait(800);
     const cues = segments.map(({ start, end }: { start: number; end: number }, index: number) => ({
       index: index + 1, start: toFrame(start), duration: toFrame(end) - toFrame(start),
     }));
-    return { result: { ok: true, mode, awaitingUser: true, clipName: "Entrevista, corte 3.srt", binName: "AutoSubs", trackIndex: 1, trackName: "AutoSubs", requested: cues.length, cues, skippedCaptions: [] } };
+    return { ok: true, mode, awaitingUser: true, clipName: "Entrevista, corte 3.srt", binName: "AutoSubs", trackIndex: 1, trackName: "AutoSubs", requested: cues.length, cues, skippedCaptions: [] };
   },
   // The user takes a while to insert them.
   CheckNativeSubtitles: ({ trackIndex, cues }) =>

@@ -28,6 +28,10 @@ export interface InsertReport {
   skipped: number;
   /** Subtitles on the new track that the app did not ask for. */
   extra: number;
+  /** Animated captions whose words don't come in when they are said. */
+  untimed: number;
+  /** The text is smaller than the style asks for, to stay inside the picture. */
+  isFitted: boolean;
   fontSwap?: FontSwapInfo | null;
 }
 
@@ -82,18 +86,18 @@ const count = (value: unknown): number | undefined =>
 const list = <T,>(value: unknown): T[] => (Array.isArray(value) ? value : []);
 
 function toReport(reply: Reply): InsertReport {
-  const requested = count(reply.requested) ?? count(reply.total) ?? 0;
-  const skipped = count(reply.skippedCaptions) ?? count(reply.skipped) ?? 0;
   return {
     ok: reply.ok === true,
     trackIndex: count(reply.trackIndex),
     trackName: typeof reply.trackName === "string" ? reply.trackName : undefined,
-    requested,
+    requested: count(reply.requested) ?? 0,
     placed: count(reply.placed) ?? 0,
     mismatches: list<InsertMismatch>(reply.mismatches),
     rolledBack: reply.rolledBack === true,
-    skipped,
+    skipped: count(reply.skippedCaptions) ?? 0,
     extra: count(reply.extra) ?? 0,
+    untimed: count(reply.untimed) ?? 0,
+    isFitted: Boolean(reply.textFit),
     fontSwap: reply.fontSwap ?? null,
   };
 }
@@ -101,14 +105,12 @@ function toReport(reply: Reply): InsertReport {
 /** Send a request to the Resolve script. A reply with an `error` becomes an InsertError. */
 async function call(func: string, payload: Record<string, unknown>, timeoutSecs: number): Promise<Reply> {
   const text = await invoke<string>("resolve_bridge", { args: { payload: { func, ...payload }, timeoutSecs } });
-  let data: Reply;
+  let reply: Reply;
   try {
-    data = text ? JSON.parse(text) : {};
+    reply = text ? JSON.parse(text) : {};
   } catch {
     throw new ResolveApiError("Resolve sent an answer the app can't read", text.slice(0, 200), func, "bridge_protocol");
   }
-  // Older handlers wrap the answer in `result`.
-  const reply: Reply = data.result && typeof data.result === "object" ? { ...data, ...data.result } : data;
   if (reply.error) {
     const message = typeof reply.error === "string" ? reply.error : String(reply.message ?? "Resolve reported an error");
     throw new InsertError(

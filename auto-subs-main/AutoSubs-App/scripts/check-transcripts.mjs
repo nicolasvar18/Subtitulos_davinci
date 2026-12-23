@@ -15,7 +15,7 @@ import path from 'path';
 const EXPECTED = {
   es: { engine: 'parakeet', words: ['medicamentos para aliviar el dolor', 'está prohibido su uso'], seconds: 7.68 },
   en: { engine: 'parakeet', words: ['a lot of things about birds', 'look like a dinosaur'], seconds: 5.4 },
-  ja: { engine: 'whisper', words: ['必ずしも', '必要ありません'], seconds: 7.0 },
+  ja: { engine: 'whisper-base', words: ['必ずしも', '必要ありません'], seconds: 7.0 },
 };
 
 const folder = process.argv[2];

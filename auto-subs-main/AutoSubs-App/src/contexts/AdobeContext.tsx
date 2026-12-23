@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from "@ui-sdk/react/toast";
 import { TimelineInfo } from '@/types';
@@ -37,6 +38,8 @@ const emptyTimeline: TimelineInfo = {
   projectName: ""
 };
 
+const HOST_NAMES = { premiere: 'Premiere Pro', aftereffects: 'After Effects' };
+
 /** Maps raw API data from either Adobe host into a normalised TimelineInfo shape. */
 function toTimelineInfo(data: any): TimelineInfo {
   return {
@@ -72,6 +75,29 @@ export function AdobeProvider({ children }: { children: React.ReactNode }) {
   const isAfterEffectsConnected = appConnections.aftereffects;
   const isConnected = selectedIntegration === 'aftereffects' ? isAfterEffectsConnected : isPremiereConnected;
   const timelineInfo = selectedIntegration === 'aftereffects' ? aeTimeline : premiereTimeline;
+
+  // The editor finds nothing to connect with until its extension is in place.
+  useEffect(() => {
+    if (selectedIntegration !== 'premiere' && selectedIntegration !== 'aftereffects') return;
+    const app = HOST_NAMES[selectedIntegration];
+    invoke<'ready' | 'installed'>('ensure_adobe_extension')
+      .then((state) => {
+        if (state !== 'installed') return;
+        toast.info(i18n.t("adobe.extension.installed.title"), {
+          id: 'adobe-extension',
+          description: i18n.t("adobe.extension.installed.message", { app }),
+          duration: Infinity,
+        });
+      })
+      .catch((error) => {
+        console.error('Installing the Adobe extension failed:', error);
+        toast.error(i18n.t("adobe.extension.failed.title"), {
+          id: 'adobe-extension',
+          description: i18n.t("adobe.extension.failed.message", { app }),
+          duration: Infinity,
+        });
+      });
+  }, [selectedIntegration]);
 
   const refreshApp = useCallback(async (app: 'premiere' | 'aftereffects', connected: boolean) => {
     if (!connected) return;
@@ -109,7 +135,7 @@ export function AdobeProvider({ children }: { children: React.ReactNode }) {
         [targetApp]: isAppConnected
       }));
 
-      const hostName = targetApp === 'aftereffects' ? 'After Effects' : 'Premiere Pro';
+      const hostName = HOST_NAMES[targetApp];
       if (isAppConnected) {
         toast.success(i18n.t("adobe.connected", { app: hostName }));
         // Senior pattern: pass status explicitly instead of relying on async state update
