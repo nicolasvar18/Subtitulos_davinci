@@ -42,7 +42,13 @@ export function LanguageList({
   const { t, i18n } = useTranslation();
   const field = React.useRef<HTMLInputElement>(null);
   React.useImperativeHandle(inputRef, () => field.current as HTMLInputElement);
-  const options = React.useMemo(() => languageOptions(i18n.language, codes), [i18n.language, codes]);
+  // What was chosen when the list opened goes first, and nothing moves while it is open.
+  const [chosen] = React.useState(selected);
+  const options = React.useMemo(() => {
+    const isChosen = (option: { value: string }) => chosen.includes(option.value);
+    const every = languageOptions(i18n.language, codes);
+    return [...every.filter(isChosen), ...every.filter((option) => !isChosen(option))];
+  }, [i18n.language, codes, chosen]);
   const all = withAuto
     ? [{ value: "auto", label: t("actionBar.common.auto"), keywords: ["auto"] }, ...options]
     : options;

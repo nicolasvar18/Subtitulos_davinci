@@ -24,10 +24,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcTauri = path.join(__dirname, '..', 'src-tauri');
 const outDir = path.join(srcTauri, 'gen-resolve-linux');
 
-// Fixed locations used by the deb/rpm packages (see the `files` map in
-// tauri.conf.json and the binary name in Cargo.toml).
+// Where the deb/rpm packages put things: Tauri's folder for the resources (the
+// productName of tauri.conf.json) and the binary name of Cargo.toml.
 const REPLACEMENTS = {
-  '[[__AUTOSUBS_RESOURCES_FOLDER__]]': '[[/usr/lib/autosubs/resources]]',
+  '[[__AUTOSUBS_RESOURCES_FOLDER__]]': '[[/usr/lib/AutoSubs/resources]]',
   '[[__AUTOSUBS_APP_EXECUTABLE__]]': '[[/usr/bin/autosubs]]',
 };
 

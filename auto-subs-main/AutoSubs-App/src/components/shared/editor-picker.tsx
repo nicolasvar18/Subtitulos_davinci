@@ -1,4 +1,5 @@
 import * as React from "react";
+import { platform } from "@tauri-apps/plugin-os";
 import { ChevronDown, ChevronUp, Check, MonitorIcon, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PillButton, Slab } from "@/components/kit";
@@ -147,6 +148,8 @@ interface EditorMenuContentProps {
  */
 function EditorMenuContent({ editors, active, selected, onSelect, onRefresh, side = "top", align = "start", className }: EditorMenuContentProps) {
   const { t } = useTranslation();
+  // Adobe has no Premiere Pro or After Effects for Linux.
+  const offered = (Object.keys(editors) as Editor[]).filter((key) => key === "davinci" || platform() !== "linux");
   return (
     <MenuContent side={side} align={align} className={cn("w-80", className)}>
       {active && (
@@ -165,7 +168,7 @@ function EditorMenuContent({ editors, active, selected, onSelect, onRefresh, sid
           <MenuSeparator />
         </>
       )}
-      {(Object.keys(editors) as Editor[]).map((key) => {
+      {offered.map((key) => {
         const item = editors[key];
         return (
           <MenuItem key={key} onSelect={() => onSelect(key)} className="gap-3 py-1.5 pl-1.5 pr-3">

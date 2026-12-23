@@ -15,6 +15,7 @@ import type { BackendSegment } from "@/types";
  *   new                               first start, with the welcome screens
  *   settings={"language":"es"}        a returning user with these stored settings
  *   lang=es   theme=dark              how the app looks
+ *   system=linux | windows            the computer it believes it runs on
  *   files=3                           how many files the file picker returns
  *   pace=10                           runs, exports and downloads ten times as fast
  *   fail=AddSubtitles:insert_failed   that command, or request to Resolve, fails with that code
@@ -442,8 +443,9 @@ export function installMockBackend() {
     command.startsWith("plugin:event|") ? events(command, args) : answer(command, args, options?.headers ?? {});
   let audio: string | undefined;
   internals.convertFileSrc = () => (audio ??= sampleAudio());
+  const system = (query.get("system") ?? "macos") as "macos" | "linux" | "windows";
   window.__TAURI_OS_PLUGIN_INTERNALS__ = {
-    platform: "macos", version: "15.0", arch: "aarch64", os_type: "macos", family: "unix", eol: "\n", exe_extension: "",
+    platform: system, version: "15.0", arch: "aarch64", os_type: system, family: "unix", eol: "\n", exe_extension: "",
   };
 
   const theme = query.get("theme");

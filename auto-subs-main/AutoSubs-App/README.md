@@ -107,7 +107,12 @@ Spacing *between* things usually lives on the region itself (its `gap` or paddin
 
 **Controls and sizes.** Build with the kit (`@/components/kit`) and size controls with their `size` prop (`sm` 28px, `md` 32px, `lg` 40px, and `xl` 48px for a pane's main action) rather than height classes, so a row of controls lines up. The heights are the `--control-*` variables in `kit/styles/tokens.css`. Transitions use the `--motion-*` durations and easing in the same file, never a hard-coded `ms` value, so every popup opens at the same pace. Popover triggers open on press, like menus. `#kit` in `npm run dev:frontend` shows every control at every size.
 
-**Checking UI changes.** In a plain browser the app itself doesn't render, because it needs Tauri's APIs. `/#kit` (`src/dev/kit-preview.tsx`) does: it shows the kit controls, the control size chart and the format and source sections with sample data, in light and dark. Anything that needs the backend (dialogs, menus, panes) needs `npm run dev`. When you add or change a kit control, add it to `#kit`.
+**Checking UI changes.** The app needs Tauri, so a plain browser shows nothing. With `npm run dev:frontend` two addresses do:
+
+- `/?mock` is the whole app against a pretend backend (`src/dev/mock-backend.ts`): Resolve with a timeline, models, a transcription, inserting. Its first lines say what to add to the address, such as `&lang=es`, `&theme=dark` or `&fail=transcribe_audio:models_missing`.
+- `/#kit` (`src/dev/kit-preview.tsx`) shows the kit's controls at every size, in light and dark. When you add or change a kit control, add it there.
+
+What the pretend backend can't tell (the window, files, the engine, Resolve) needs `npm run dev`.
 
 **Building kit controls.** Kit controls wrap ui-sdk parts imported from their entries (`@ui-sdk/react/menu`, docs in `node_modules/@ui-sdk/react/docs/`) and are styled in `kit/styles/` by class and `data-slot` attributes. A new control gets its own CSS file there, imported from `kit.css`. Turn a button into a trigger with `render={<PillButton />}` (there's no `asChild`), use `onSelect` on menu items, and `toast` from `@ui-sdk/react/toast`. Don't add a second component library or a `components/ui` folder.
 

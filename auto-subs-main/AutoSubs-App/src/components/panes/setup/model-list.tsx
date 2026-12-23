@@ -230,7 +230,7 @@ export function ModelList({
           aria-disabled={!compatible || undefined}
           className="flex min-w-0 flex-1 flex-col gap-1 rounded-[10px] text-left after:absolute after:inset-0 after:z-[1] after:cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[hsl(var(--signal))] aria-disabled:after:cursor-not-allowed [&>span]:relative"
         >
-          <span className="flex min-w-0 items-center gap-2">
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <span className="min-w-0 truncate text-[15px] leading-none font-medium">{modelLabel(model, t)}</span>
             {isBest && <ModelTag featured>{t("models.bestPick")}</ModelTag>}
             {model.languageSupport.kind === "single_language" && (
