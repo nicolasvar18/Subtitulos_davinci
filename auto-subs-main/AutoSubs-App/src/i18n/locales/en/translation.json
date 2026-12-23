@@ -1149,7 +1149,8 @@
     "insertSelected": "Insert Selected Subtitles to...",
     "usingTimecode": "Timeline Using Timecode",
     "namesInEnglish": "The menu names are those of Resolve in English.",
-    "inEnglish": "In English: {{path}}"
+    "inEnglish": "In English: {{path}}",
+    "missing": "If AutoSubs is not there, go to another page of Resolve, such as Fusion, and look again."
   },
   "adobe": {
     "connected": "{{app}} is connected",

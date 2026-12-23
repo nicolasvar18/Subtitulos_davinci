@@ -1129,7 +1129,8 @@
     "insertSelected": "Insert Selected Subtitles to...",
     "usingTimecode": "Timeline Using Timecode",
     "namesInEnglish": "メニュー名は英語版 Resolve のものです。",
-    "inEnglish": "英語：{{path}}"
+    "inEnglish": "英語：{{path}}",
+    "missing": "AutoSubs が表示されない場合は、Resolve で別のページ（Fusion など）に切り替えてから、もう一度確認してください。"
   },
   "adobe": {
     "connected": "{{app}} に接続しました",
