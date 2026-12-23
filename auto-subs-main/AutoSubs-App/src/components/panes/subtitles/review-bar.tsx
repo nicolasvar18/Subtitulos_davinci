@@ -223,11 +223,12 @@ const parakeet = models.find((model) => model.value === "parakeet");
 /** Says when the small Whisper model wrote a language, because it makes more mistakes there. */
 export function LanguageHint() {
   const { t, i18n } = useTranslation();
-  const { detectedLanguages } = useSubtitleDocument();
+  const { detectedLanguages, warnings } = useSubtitleDocument();
   const languages = fallbackLanguages(detectedLanguages, (code) =>
     parakeet ? modelSupportsLanguage(parakeet, code) : true,
   );
-  if (languages.length === 0) return null;
+  // A warning says more, and two notices leave the captions no room.
+  if (languages.length === 0 || warnings.length > 0) return null;
 
   const openModels = () => {
     // The output settings share the left pane, and would stay on top of the list.
