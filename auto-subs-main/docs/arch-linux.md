@@ -4,14 +4,14 @@ AutoSubs has `.deb` and `.rpm` packages and an AppImage, but no Arch package. Th
 AppImage runs on Arch as it is. To build the app yourself you only need the
 dependency list below. One setting inside Resolve matters in both cases.
 
-This page covers what differs on Arch. Everything else — the Lua bridge, the
-Resolve integration, the models — is the same code the other Linux builds run,
+This page covers what differs on Arch. Everything else (the Lua bridge, the
+Resolve integration, the models) is the same code the other Linux builds run,
 and is documented in [`Resolve-Integration/README.md`](../Resolve-Integration/README.md).
 
 - [System dependencies](#system-dependencies)
 - [Running under Wayland](#running-under-wayland)
 - [DaVinci Resolve integration paths](#davinci-resolve-integration-paths)
-- [Media Storage: the export hang](#media-storage-the-export-hang)
+- [Media Storage: the export that never starts](#media-storage-the-export-that-never-starts)
 - [Fonts](#fonts)
 - [Troubleshooting](#troubleshooting)
 
@@ -57,28 +57,21 @@ npm run dev
 
 ## Running under Wayland
 
-WebKitGTK 2.42+ composites the webview through `zwp_linux_dmabuf`. On some
-Wayland sessions — most often with the NVIDIA proprietary driver, where the
-EGL/DMA-BUF export path is incomplete — the window comes up blank, tears, or
-the process dies on the first paint. Setting both variables is the standard
-Tauri workaround:
+WebKitGTK shares its drawing with the desktop through DMA-BUF. On some Wayland
+sessions, most often with NVIDIA's own driver, the window comes up blank, tears,
+or the process dies on the first paint. The app turns that path off when it
+starts (`WEBKIT_DISABLE_DMABUF_RENDERER=1`), so nothing has to be set. To try it
+with DMA-BUF, start it with `WEBKIT_DISABLE_DMABUF_RENDERER=0`: a value of your
+own is respected.
+
+If the window is still blank, make GTK use XWayland:
 
 ```bash
-GDK_BACKEND=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1 npm run dev
+GDK_BACKEND=x11 autosubs
 ```
 
-- `WEBKIT_DISABLE_DMABUF_RENDERER=1` makes WebKitGTK fall back to software
-  compositing instead of sharing DMA-BUF buffers.
-- `GDK_BACKEND=x11` forces the GTK window onto XWayland, because the
-  software-composited path is more reliable there than under a native Wayland
-  surface.
-
-This is environment-dependent, not an Arch requirement — plenty of Wayland
-sessions run the app with neither variable set. If the window renders fine
-without them, don't set them: you give up hardware-accelerated webview
-compositing for nothing. If you set them permanently, put them in the
-`.desktop` `Exec=` line or your compositor's app-specific environment, not in a
-shell profile that affects everything else.
+To set it for good, put it in the `Exec=` line of a copy of the `.desktop` file,
+not in a shell profile that affects everything else.
 
 ## DaVinci Resolve integration paths
 
@@ -90,9 +83,8 @@ app and Resolve agree without any configuration.
 | What | Path |
 |---|---|
 | Launcher (Workspace ▸ Scripts) | `~/.local/share/DaVinciResolve/Fusion/Scripts/Utility/AutoSubs.lua` |
-| Mailbox (Rust ⇄ Lua) | `~/.local/share/com.autosubs/resolve-bridge/request.lua` |
-| Response channel (21.1.2) | `ack.txt` / `response.txt` next to `request.lua` |
-| Response channel (before 21.1.2) | `Global.AutoSubsBridge.Ack` / `.Response` in `~/.local/share/DaVinciResolve/Fusion/Profiles/Default/Fusion.prefs` |
+| Mailbox (app and script) | `~/.local/share/com.autosubs/resolve-bridge/`: `request.json`, `ack.json`, `response.json` |
+| The same messages when the script can't write there | `Global.AutoSubsBridge` in `~/.local/share/DaVinciResolve/Fusion/Profiles/Default/Fusion.prefs` |
 
 The launcher is a template file with
 `[[__AUTOSUBS_RESOURCES_FOLDER__]]` placeholders that get substituted at
@@ -109,29 +101,33 @@ is why first use creates an **AutoSubs** bin.
 
 ### Verifying the bridge
 
-With Resolve open and the bridge started from the Scripts menu, running a request by hand should
-produce a `response.txt` in the mailbox (a `Response` key in `Fusion.prefs` before 21.1.2):
+With Resolve open and the bridge started from the Scripts menu, the app shows
+the open timeline. If it doesn't:
 
-1. **Workspace ▸ Console**, switch to the **Lua** tab.
-2. Look for `[AutoSubs]` lines. `Export started with PID: …` is the audio
-   export; a path error or encoder failure prints here too.
+1. **Workspace ▸ Console**, switch to the **Lua** tab, and look for `[AutoSubs]`
+   lines. A path error prints here.
+2. `ls -l ~/.local/share/com.autosubs/resolve-bridge` while the app is open: it
+   writes `request.json`, and the script answers with `response.json`.
 
 If the Scripts menu has no AutoSubs entry, the launcher is in the wrong tree —
 check both `~/.local/share/...` and `/opt/resolve/Fusion/Scripts/Utility/`.
 
-## Media Storage: the export hang
+## Media Storage: the export that never starts
 
 **This is the one that bites on Linux.** Before transcribing a timeline,
 AutoSubs asks Resolve to render an audio-only WAV, then transcribes that file.
-On Linux, Resolve refuses to render into any directory that is not registered
-as a Media Storage location — and the refusal is silent. The render job is
-accepted and never starts, so the app sits at *"Exporting audio from
-timeline…"* forever with no error on either side.
+On Linux, Resolve refuses to render into a directory that is not registered as a
+Media Storage location, and says nothing: the render job is accepted and never
+starts.
+
+The app notices. When an export doesn't move for three minutes (or for 2 % of
+the length of the audio, if that is longer), it stops it, puts everything back
+as it was and says *"Resolve did not start the export"*.
 
 AutoSubs exports to `~/Videos/AutoSubs`
-([`file-utils.ts`](../AutoSubs-App/src/utils/file-utils.ts)), on the assumption
+([`file-utils.ts`](../AutoSubs-App/src/lib/file-utils.ts)), on the assumption
 that `~/Videos` is registered by default. On a fresh Arch install it is often
-not, because the home directory Resolve auto-registers depends on XDG user
+not, because the home directory Resolve registers on its own depends on XDG user
 dirs being present.
 
 Fix:
@@ -141,27 +137,24 @@ Fix:
 3. **Save**, restart Resolve.
 
 While you are in the Deliver page, also clear the **Render Queue**: a job left
-stalled by an earlier failure blocks later ones from starting, which looks
-identical from the app's side. The **⋯** menu in the Render Queue panel has
-**Clear All**.
+stalled by an earlier failure can keep later ones from starting. The **⋯** menu
+in the Render Queue panel has **Clear All**.
 
-Relevant only if you are debugging the export path in code: progress is read
-from the playhead against `MarkIn`/`MarkOut` rather than from the job record,
-and completion is confirmed by `GetRenderJobStatus` because
-`IsRenderingInProgress()` going false does not mean the job succeeded — see
-`ExportAudio` and `GetExportProgress` in
-[`modules/autosubs_core.lua`](../AutoSubs-App/src-tauri/resources/modules/autosubs_core.lua).
+To debug the export, read
+[`modules/audio_export.lua`](../AutoSubs-App/src-tauri/resources/modules/audio_export.lua):
+the progress comes from `GetRenderJobStatus`, and `IsRenderingInProgress()`
+turning false doesn't mean that the job went well.
 
 ## Fonts
 
-Caption presets reference fonts that ship on macOS and Windows — *Arial Rounded
-MT Bold* is the macro default, and presets use Futura, Chalkboard, Menlo and
-others. Arch ships none of them, so AutoSubs logs:
+The caption styles use fonts that come with macOS and Windows: the bundled
+template uses *Arial Rounded MT Bold*, and the presets use Futura, Chalkboard,
+Menlo and others. Arch has none of them, so Resolve draws the captions with
+another font. For scripts that Latin fonts don't have (Cyrillic, Greek, Arabic,
+Chinese, Japanese and others) the app looks for an installed font that does, and
+tells you when there is none.
 
-> No installed font found for en captions
-
-and captions render in whatever Resolve substitutes, usually with wrong metrics.
-Install a broad font set before trying to match a preset visually:
+Install a broad set before trying to match a style:
 
 ```bash
 sudo pacman -S noto-fonts noto-fonts-cjk noto-fonts-emoji \
@@ -171,26 +164,18 @@ sudo pacman -S noto-fonts noto-fonts-cjk noto-fonts-emoji \
 yay -S ttf-ms-fonts
 ```
 
-Restart Resolve afterwards so it rescans the font cache. `fontconfig` lists what
-it found with `fc-list | grep -i arial`.
-
-The warning is advisory — it names a font-family substitution, and the export
-still completes. It just means the on-screen look will not match the preset.
+Restart Resolve afterwards so it reads the fonts again. `fc-list | grep -i arial`
+lists what is installed.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Stuck at *"Exporting audio…"* | `~/Videos` not a Media Storage location | Add it in Preferences ▸ System ▸ Media Storage |
-| Stuck at *"Exporting audio…"* | Stalled job in the Render Queue | Deliver page → Render Queue → ⋯ → Clear All |
-| Blank / crashing window on Wayland | WebKitGTK DMA-BUF compositing | `GDK_BACKEND=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1` |
-| *"No installed font found for…"* | Preset font absent on Arch | Install `noto-fonts` + `ttf-ms-fonts` |
-| No **AutoSubs** entry under Workspace ▸ Scripts | Launcher missing from both Scripts trees | Re-run `npm run setup-resolve`; verify the paths above |
-| Transcription succeeds but a crash notification appears | The GPU worker's process teardown can raise a coredump after the result is already returned | Harmless — the transcript is complete. Inspect with `coredumpctl info autosubs` |
+| *"Resolve did not start the export"* | `~/Videos` is not a Media Storage location | Add it in Preferences ▸ System ▸ Media Storage |
+| *"Resolve did not start the export"* | A stalled job in the Render Queue | Deliver page → Render Queue → ⋯ → Clear All |
+| Blank window on Wayland | WebKitGTK and the graphics driver | `GDK_BACKEND=x11 autosubs` |
+| Captions in another font, or as empty boxes | The font of the style is not installed | Install `noto-fonts` and `ttf-ms-fonts` |
+| No **AutoSubs** entry under Workspace ▸ Scripts | The launcher is in neither Scripts tree | Open the app once (`npm run setup-resolve` in a dev build) and restart Resolve |
 
-## Upstream status
-
-None of the above is Arch-specific in a way that needs a separate build. The
-remaining thing worth fixing upstream is the Media Storage requirement being
-silent: the app could check that the export directory is registered before
-rendering, and report an error instead of hanging.
+None of this was tried on a real Arch system with DaVinci Resolve for version
+4.0.0: the AppImage is tested in an Arch container, without Resolve.
