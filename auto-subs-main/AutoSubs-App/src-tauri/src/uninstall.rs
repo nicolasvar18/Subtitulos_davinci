@@ -12,8 +12,9 @@ use tauri::{AppHandle, Manager, Runtime};
 use crate::{adobe_extension, cli, installation, resolve_launcher, resolve_scripts};
 
 /// What the user may want to keep, inside the app's data folder. The rest of it is
-/// remade when needed.
-const KEPT: [&str; 3] = ["Transcripts", "autosubs-store.json", "autosubs-presets.json"];
+/// remade when needed. The clips of the subtitles in Resolve's media pool point to
+/// files in `Subtitles`.
+const KEPT: [&str; 4] = ["Transcripts", "Subtitles", "autosubs-store.json", "autosubs-presets.json"];
 
 /// Whether removing it is up to the app on this computer.
 #[tauri::command]
@@ -138,6 +139,7 @@ mod tests {
         let data = dir.path().join("data");
         let transcript = write(data.join("Transcripts/one.json"));
         let settings = write(data.join("autosubs-store.json"));
+        let subtitles = write(data.join("Subtitles/interview.srt"));
         let audio = write(data.join("Audio/session-1.wav"));
         let model = write(dir.path().join("cache/models/ggml-base.bin"));
         let folders = Folders { data: vec![data.clone()], other: vec![dir.path().join("cache"), dir.path().join("logs")] };
@@ -145,7 +147,7 @@ mod tests {
         for path in folders.to_remove(false) {
             remove(&path).unwrap();
         }
-        assert!(transcript.exists() && settings.exists());
+        assert!(transcript.exists() && settings.exists() && subtitles.exists());
         assert!(!audio.exists() && !model.exists());
 
         for path in folders.to_remove(true) {

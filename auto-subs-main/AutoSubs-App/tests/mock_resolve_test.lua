@@ -384,6 +384,28 @@ do
 end
 mock.uninstall()
 
+do
+    section("A plain Text+ clip keeps its text")
+    local style = module("caption_style")
+    -- A clip that answers with `answer(text)` when it is asked for its text.
+    local function apply(text, answer)
+        local stored
+        local tool = { StyledText = { GetConnectedOutput = function() end, GetExpression = function() end } }
+        function tool:SetInput(name, value) if name == "StyledText" then stored = value end end
+        function tool:GetInput() return answer(stored) end
+        local comp = { FindTool = function() end, FindToolByID = function() return tool end }
+        return (pcall(style.apply, comp, { templateName = "Text+", text = text }))
+    end
+    local text = "\194\191Qu\195\169 tal?\nMuy bien" -- "¿Qué tal?" in UTF-8
+    check(apply(text, function(kept) return kept end), "the same text")
+    check(apply(text, function(kept) return (kept:gsub("\n", "\r\n")) end), "with other line ends")
+    check(apply(text, function() return "\191Qu\233 tal?\nMuy bien" end), "in the code of the system")
+    check(apply("\228\187\138", function() return "?" end), "not a letter of it in ASCII")
+    check(apply(text, function() return nil end), "without an answer")
+    check(not apply(text, function() return "" end), "an empty clip is noticed")
+    check(not apply(text, function() return "Sample text" end), "so is another text")
+end
+
 -- ---------------------------------------------------------------------------
 -- The server
 -- ---------------------------------------------------------------------------

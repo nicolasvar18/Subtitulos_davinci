@@ -70,6 +70,15 @@ function caption_style.read_plain(tool, name)
     return value
 end
 
+--- Whether a clip that answers `kept` has the text it was given. Only what is the same
+--- in every system counts: Resolve may answer with other line ends, and on Windows with
+--- the letters outside ASCII in the system's own code.
+local function has_text(kept, text)
+    if type(kept) ~= "string" then return true end -- nothing to compare
+    local function plain(value) return (value:gsub("[^A-Za-z0-9]", "")) end
+    return plain(kept) == plain(text) and (kept ~= "" or text == "")
+end
+
 --- The Text+ tool that draws a caption, in both kinds.
 function caption_style.text_tool(comp)
     return comp:FindTool("Template") or comp:FindToolByID("TextPlus")
@@ -408,8 +417,7 @@ function caption_style.apply(comp, opts)
         end
         if opts.text ~= nil then
             tool:SetInput("StyledText", opts.text)
-            local kept = caption_style.read_plain(tool, "StyledText")
-            if kept ~= nil and kept ~= opts.text then
+            if not has_text(caption_style.read_plain(tool, "StyledText"), opts.text) then
                 error("Resolve kept a different text in the clip")
             end
         end
