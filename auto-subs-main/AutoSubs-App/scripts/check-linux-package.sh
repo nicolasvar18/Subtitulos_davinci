@@ -52,7 +52,11 @@ case $file in
     ;;
   *.AppImage)
     # What every desktop has: the graphics drivers and a font.
-    as_root 'dnf install -y -q mesa-dri-drivers mesa-libEGL mesa-libGL dejavu-sans-fonts' >/dev/null
+    as_root 'if command -v dnf; then
+        dnf install -y -q mesa-dri-drivers mesa-libEGL mesa-libGL dejavu-sans-fonts
+      else
+        pacman -Sy --noconfirm mesa ttf-dejavu
+      fi' >/dev/null
     as_user "cp /package/$file AutoSubs.AppImage && chmod +x AutoSubs.AppImage"
     # A container has no FUSE.
     program='env APPIMAGE_EXTRACT_AND_RUN=1 ./AutoSubs.AppImage'

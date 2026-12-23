@@ -1,9 +1,8 @@
 # Arch Linux
 
-AutoSubs publishes `.deb` and `.rpm` packages but no Arch package. Nothing in
-the build is distro-specific, so Arch works — it just needs the dependency list
-mapped by hand, and one setting inside Resolve that the packaged installs happen
-to get right for you.
+AutoSubs has `.deb` and `.rpm` packages and an AppImage, but no Arch package. The
+AppImage runs on Arch as it is. To build the app yourself you only need the
+dependency list below. One setting inside Resolve matters in both cases.
 
 This page covers what differs on Arch. Everything else — the Lua bridge, the
 Resolve integration, the models — is the same code the other Linux builds run,
@@ -18,29 +17,20 @@ and is documented in [`Resolve-Integration/README.md`](../Resolve-Integration/RE
 
 ## System dependencies
 
-The rpm package declares its dependencies as `webkit2gtk4.1`, `openssl`,
-`libappindicator-gtk3`, `librsvg2` and `ffmpeg` (see the `linux.rpm.depends`
-array in [`AutoSubs-App/src-tauri/tauri.conf.json`](../AutoSubs-App/src-tauri/tauri.conf.json)).
-Those map onto Arch like this:
-
 ```bash
-sudo pacman -S webkit2gtk-4.1 openssl libayatana-appindicator librsvg ffmpeg
+sudo pacman -S webkit2gtk-4.1 gtk3 librsvg vulkan-icd-loader
 ```
 
-`ffmpeg` is a real dependency, not a bundled one: on macOS and Windows AutoSubs
-ships ffmpeg as a Tauri sidecar, but on Linux it falls back to the binary on
-`PATH` ([`audio_preprocess.rs`](../AutoSubs-App/src-tauri/src/audio_preprocess.rs)).
+FFmpeg isn't one of them: the app reads audio and video files by itself.
 
 ### GPU acceleration
 
-The Linux build enables `vulkan`, which in
-[`transcription-engine/Cargo.toml`](../AutoSubs-App/src-tauri/crates/transcription-engine/Cargo.toml)
-expands to `whisper-rs/vulkan` — so Vulkan accelerates the **Whisper** models
-and nothing else:
+The app uses the processor unless you turn the graphics card on in the
+transcription settings, or pass `--gpu`. On Linux it goes through Vulkan and
+speeds up the **Whisper** models and nothing else. Install the driver of your
+card:
 
 ```bash
-sudo pacman -S vulkan-icd-loader
-# then the driver matching your GPU:
 sudo pacman -S vulkan-radeon    # AMD
 sudo pacman -S vulkan-intel     # Intel
 sudo pacman -S nvidia-utils     # NVIDIA (proprietary driver)
@@ -49,14 +39,10 @@ sudo pacman -S nvidia-utils     # NVIDIA (proprietary driver)
 `vulkaninfo | head` should list at least one device. Without a working ICD,
 Whisper falls back to CPU and is considerably slower on long files.
 
-The ONNX Runtime models — Moonshine, Parakeet, SenseVoice, Canary, Cohere,
-GigaAM and Omni-ASR — and speaker diarization both go through `ort`, and the
-Linux preset enables no execution provider for it, so **they run on CPU
-regardless of your GPU**. This is a property of the presets rather than an
-oversight: ONNX Runtime has no Vulkan execution provider to enable, so the
-other presets pair Vulkan with a separate ONNX backend — `windows` adds
-`directml` and `mac-aarch` adds `coreml`. Picking a Whisper model is therefore
-how you get GPU acceleration on Linux; picking an ONNX model will not use it.
+The other models (Parakeet, Moonshine, SenseVoice, Canary, Cohere, GigaAM,
+Omni-ASR) and the speaker models use ONNX Runtime, which has no Vulkan: **they
+run on the processor whatever the card is**. The default model, Automatic, is one
+of them, and it is fast enough there: about 25 times real time on an Apple M1 Pro.
 
 ### Building from source
 
@@ -65,11 +51,9 @@ sudo pacman -S base-devel clang cmake nodejs npm rustup vulkan-headers shaderc
 
 cd AutoSubs-App
 npm install
-npm run dev:linux     # passes --features linux for you
+node scripts/runtime-libraries.mjs   # ONNX Runtime, once
+npm run dev
 ```
-
-`npm run dev` auto-detects the platform, so it works too — `dev:linux` just
-skips the detection.
 
 ## Running under Wayland
 
