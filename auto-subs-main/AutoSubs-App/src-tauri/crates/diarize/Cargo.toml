@@ -26,7 +26,7 @@ libloading = { version = "0.9", optional = true }
 default = ["built-in"]
 # ONNX Runtime comes from one of these two: it is part of the program (the build downloads
 # it), or it is a separate file that `runtime` looks for.
-built-in = ["ort/download-binaries", "ort/tls-native", "ort/copy-dylibs"]
+built-in = ["ort/download-binaries", "ort/tls-native"]
 load-dynamic = ["ort/load-dynamic", "dep:libloading"]
 coreml = ["ort/coreml"]
 directml = ["ort/directml"]

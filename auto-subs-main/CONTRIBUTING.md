@@ -37,8 +37,9 @@ npm run dev            # the app, for this computer
 npm run dev:frontend   # only the interface, in a browser
 ```
 
-On Linux and on Intel Macs, run `node scripts/runtime-libraries.mjs` once before: it
-downloads Microsoft's ONNX Runtime, checks its SHA-256 and leaves it in `src-tauri/runtime`.
+The first time, `npm run dev` leaves in `src-tauri/runtime` what the installed app has next
+to it, after checking its SHA-256: Microsoft's ONNX Runtime on Linux and on Intel Macs, and
+DirectML on Windows.
 
 Each system has its Cargo features, which these scripts choose: `mac-aarch` (Metal),
 `mac-x86_64` (Metal, ONNX Runtime from a file), `windows` (Vulkan and DirectML) and `linux`
@@ -62,6 +63,10 @@ npm test                               # the interface's logic
 npm run test:lua                       # the script for Resolve, against a model of Resolve
 cd src-tauri && cargo test --workspace # engine, audio reader, bridge and app
 ```
+
+The engine's tests need the files of `src-tauri/runtime` too, except on Apple Silicon:
+`node scripts/runtime-libraries.mjs` brings them. Point `ORT_DYLIB_PATH` to
+`libonnxruntime.so` or `.dylib`, or on Windows add the folder to `PATH`.
 
 `npm run test:lua` needs [LuaJIT](https://luajit.org), the Lua that Resolve has inside. What
 only a real Resolve can tell is in the

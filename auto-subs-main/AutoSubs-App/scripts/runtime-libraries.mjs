@@ -6,7 +6,7 @@
 //   Linux        libonnxruntime.so     from Microsoft; needs glibc 2.27, while the one
 //                                      that `ort` would build in needs glibc 2.38
 //   Intel Macs   libonnxruntime.dylib  from Microsoft; there is none to build in
-//   Windows      DirectML.dll          the version ONNX Runtime was made with
+//   Windows      DirectML.dll          from Microsoft; Windows brings an older one
 //                msvcp140.dll, ...     Visual C++, so that nobody has to install it
 //
 // Apple Silicon needs nothing: everything is built in.
@@ -37,6 +37,14 @@ const ONNX_RUNTIME = {
     member: 'onnxruntime-osx-x86_64-1.23.2/lib/libonnxruntime.1.23.2.dylib',
     name: 'libonnxruntime.dylib',
   },
+};
+
+// The version ONNX Runtime 1.24.2 was made with.
+const DIRECTML = {
+  url: 'https://www.nuget.org/api/v2/package/Microsoft.AI.DirectML/1.15.4',
+  sha256: '4e7cb7ddce8cf837a7a75dc029209b520ca0101470fcdf275c1f49736a3615b9',
+  member: 'bin/x64-win/DirectML.dll',
+  name: 'DirectML.dll',
 };
 
 const VISUAL_CPP = ['msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'];
@@ -71,31 +79,16 @@ async function download({ url, sha256 }) {
   throw lastError;
 }
 
-async function fetchOnnxRuntime(library) {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'onnxruntime-'));
+async function fetchLibrary(library, tar = 'tar') {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-'));
   try {
-    fs.writeFileSync(path.join(work, 'archive.tgz'), await download(library));
-    run('tar', ['-xzf', 'archive.tgz', library.member], { cwd: work });
+    fs.writeFileSync(path.join(work, 'archive'), await download(library));
+    run(tar, ['-xf', 'archive', library.member], { cwd: work });
     fs.copyFileSync(path.join(work, library.member), path.join(runtimeDir, library.name));
     fs.chmodSync(path.join(runtimeDir, library.name), 0o755);
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }
-}
-
-/** Building ONNX Runtime in downloads it together with its DirectML. */
-function copyDirectMl() {
-  run('cargo', ['build', '--release', '-p', 'diarize', '--no-default-features', '--features', 'built-in,directml'], {
-    cwd: srcTauri,
-    stdio: ['ignore', 'inherit', 'inherit'],
-  });
-  const downloads = path.join(process.env.LOCALAPPDATA, 'ort.pyke.io', 'dfbin', 'x86_64-pc-windows-msvc');
-  const found = fs
-    .readdirSync(downloads)
-    .map((version) => path.join(downloads, version, 'DirectML.dll'))
-    .filter((file) => fs.existsSync(file));
-  if (found.length !== 1) throw new Error(`Expected one DirectML.dll in ${downloads}, found ${found.length}`);
-  fs.copyFileSync(found[0], path.join(runtimeDir, 'DirectML.dll'));
 }
 
 function copyVisualCpp() {
@@ -116,9 +109,10 @@ export async function prepareRuntime(target = hostTriple()) {
   fs.rmSync(runtimeDir, { recursive: true, force: true });
   fs.mkdirSync(runtimeDir, { recursive: true });
   if (ONNX_RUNTIME[target]) {
-    await fetchOnnxRuntime(ONNX_RUNTIME[target]);
+    await fetchLibrary(ONNX_RUNTIME[target]);
   } else if (target === 'x86_64-pc-windows-msvc') {
-    copyDirectMl();
+    // Windows' own tar: the one that Git brings can't read a zip file, which this is.
+    await fetchLibrary(DIRECTML, path.join(process.env.SystemRoot, 'System32', 'tar.exe'));
     copyVisualCpp();
   } else if (target !== 'aarch64-apple-darwin') {
     throw new Error(`AutoSubs has no installer for ${target}`);
