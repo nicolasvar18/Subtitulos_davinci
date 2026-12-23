@@ -214,7 +214,7 @@ async function transcribe({ options }: Args) {
     language: "es",
     processing_time_sec: 3.4,
     mediaEnd: options.offset + DURATION,
-    segments: shift(layOut(spoken, { ...options, customMaxCharsPerLine: options.customMaxCharsPerLine ?? 38 }), options.offset),
+    segments: shift(layOut(spoken, options), options.offset),
     originalSegments: shift(spoken, options.offset),
     speakers: options.enableDiarize ? ["1", "2"].map((id) => ({ name: `Speaker ${id}`, style: "Fill", color: id === "1" ? "#3b82f6" : "#f59e0b", sample: { start: 0.8, end: 3.1 } })) : [],
     detectedLanguages: automatic ? heard : [],
@@ -296,7 +296,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     await countUp(1500, () => {});
     const again = sayAgain(start, end, options.lang);
     return {
-      segments: layOut(again, { ...options, customMaxCharsPerLine: options.customMaxCharsPerLine ?? 38 }),
+      segments: layOut(again, options),
       originalSegments: again,
       detectedLanguages: [{ language: again[0].asr?.language, confidence: 0.96, seconds: end - start }],
       reviewSpans: [],
@@ -306,7 +306,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   cancel_transcription: () => void (isCancelled = true),
   find_saved_audio: ({ path }) => files.has(path),
   delete_session_audio: () => [...files.keys()].filter((path) => path.includes("/Audio/")).forEach((path) => files.delete(path)),
-  reformat_subtitles: ({ segments, options }) => layOut(segments, { ...options, customMaxCharsPerLine: options.customMaxCharsPerLine ?? 38 }),
+  reformat_subtitles: ({ segments, options }) => layOut(segments, options),
   caption_styles: () => STYLES,
   density_char_limits: () => ({ less: 24, standard: 38, more: 50 }),
   extract_audio_peaks: ({ count }) => Array.from({ length: count }, (_, index) => 0.25 + 0.6 * Math.abs(Math.sin(index * 0.7) * Math.cos(index * 0.21))),

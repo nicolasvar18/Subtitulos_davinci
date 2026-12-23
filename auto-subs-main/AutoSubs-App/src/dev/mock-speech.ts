@@ -107,9 +107,14 @@ type LayoutOptions = Pick<FormattingOptions, "maxLines" | "customMaxCharsPerLine
 /** Fill lines in order. The real formatter is in Rust; this one only has to make captions of a believable size. */
 export function layOut(segments: BackendSegment[], options: LayoutOptions): BackendSegment[] {
   const style = options.captionStyle ? STYLES[options.captionStyle] : undefined;
-  const maxLines = style?.maxLinesPerSubtitle ?? options.maxLines ?? 1;
-  const maxWords = (style?.customDensityUnit === "words" ? style.amount : options.customMaxWordsPerLine) ?? Infinity;
-  const maxChars = (style?.customDensityUnit === "chars" ? style.amount : options.customMaxCharsPerLine) ?? 42;
+  // What is sent along with a style replaces the style's own.
+  const maxLines = options.maxLines ?? style?.maxLinesPerSubtitle ?? 1;
+  const ownLimit = options.customMaxWordsPerLine === undefined && options.customMaxCharsPerLine === undefined;
+  const limit = style && ownLimit
+    ? { [style.customDensityUnit]: style.amount }
+    : { words: options.customMaxWordsPerLine, chars: options.customMaxCharsPerLine };
+  const maxWords = limit.words ?? Infinity;
+  const maxChars = limit.chars ?? (limit.words ? Infinity : 38);
 
   return segments.flatMap((segment) => {
     const captions: NonNullable<BackendSegment["words"]>[][] = [];
