@@ -539,7 +539,10 @@ if not ok then
     return abort(err)
 end
 print("Caption template updated successfully → " .. VERSIONED_CAPTION)
+print("Template runs at " .. tostring(newTemplate:GetClipProperty("FPS")) .. " fps")
 print("Next steps:")
-print("  1. Commit updated caption-bin.drb to git")
-print("  2. Push to remote")
-print("  3. Build new AutoSubs release with updated template")
+print("  1. Make sure it runs at 60 fps, or captions on faster timelines end a frame early:")
+print("     python3 -I \"" .. join_path(REPO_PATH, "Resolve-Integration", "scripts", "set_template_rate.py")
+    .. "\" \"" .. PATHS.captionBin .. "\"")
+print("  2. Commit caption-bin.drb and caption_template_version.lua")
+print("  3. Build a new AutoSubs release with the updated template")

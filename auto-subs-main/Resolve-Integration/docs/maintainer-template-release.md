@@ -8,6 +8,25 @@ When the macro changes, the caption bin must be regenerated before release. This
 
 Run `npm run setup-resolve` from `AutoSubs-App/`, then in Resolve open **Workspace → Scripts → AutoSubs - Update Caption Template** with any project and timeline open. The script imports (or finds) the AutoSubs bin, appends the caption template to a temporary video track, replaces its `AutoSubs` tool with the current `autosubs-macro.setting`, and waits. Drag that clip from the temporary track into the new **AutoSubs** bin and the script versions it, exports `caption-bin.drb`, updates `modules/caption_template_version.lua`, and cleans up.
 
+Then make sure that both titles in the bin run at 60 fps:
+
+```bash
+python3 -I Resolve-Integration/scripts/set_template_rate.py AutoSubs-App/src-tauri/resources/caption-bin.drb
+```
+
+`AppendToTimeline` counts the length of a title in the title's own frames. One at 60 fps reaches every length on every timeline; one at 24 or 30 fps makes some captions end a frame early on a faster timeline. The tool changes the rate inside the exported bin, does nothing to a title that already has it, and stops without touching the file when it finds something it doesn't know. Stills of both titles before and after the change were identical, byte for byte (32 of 32, at 24 and 30 fps).
+
+The bin in the repository was made that way from the one of AutoSubs 3.11.0, only changing the rate and the date in the name:
+
+```bash
+git show f3dce0f:auto-subs-main/AutoSubs-App/src-tauri/resources/caption-bin.drb > old.drb
+python3 -I Resolve-Integration/scripts/set_template_rate.py old.drb --output new.drb --version 2026-12-22
+```
+
+So the macro in it is the one of 3.11.0, which is older than `autosubs-macro.setting`. The newer source finds the curve of the word animation in a translated Resolve; with the older one the script does that ([caption styles](caption-styles.md#words-that-follow-the-voice)). Nobody has to update the bin for it.
+
+Update the date in the name with every change of the bin: the app replaces the captions of projects that have an older one, and only those.
+
 The clip name (**"AutoSubs Caption"**, optionally suffixed with a date) comes from `caption_style.DISPLAY_NAME` in `modules/caption_style.lua`, so let the script do the naming.
 
 #### Two Resolve/Fusion quirks the script has to work around
