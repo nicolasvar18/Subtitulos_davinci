@@ -37,6 +37,9 @@ local STATE_FILE = "export-state.json"
 local SAMPLE_RATE = 48000
 -- A WAV can't be larger than 4 GB, which 24-bit stereo reaches after 4 hours.
 local MAX_24_BIT_SECONDS = 3.5 * 3600
+-- How long the percentage may stand still. Resolve on Linux takes a job for a folder
+-- outside its storage locations, never begins it and says nothing.
+local STALL_SECONDS = 180
 
 local running = nil  -- the export in progress
 local last_result = nil -- how the last one ended, for the app's next question
@@ -587,11 +590,32 @@ function M.start(ctx, request)
     }
 end
 
+local function stop_render(project)
+    call(project, "StopRendering")
+    for _ = 1, 50 do
+        if not call(project, "IsRenderingInProgress") then break end
+        bmd.wait(0.1)
+    end
+end
+
+local function stalled(job, detail)
+    return failure({
+        code = "render_stalled",
+        message = "Resolve did not go on with the audio export",
+        detail = detail .. ". It may have no access to the folder of " .. job.audio.path,
+    })
+end
+
 -- Look at the render once. nil while it runs, else how it ended.
 local function outcome(job)
     if job.project:IsRenderingInProgress() then
-        job.progress = math.max(job.progress or 0, job_percentage(job.project, job.id) or 0)
-        return nil
+        local percentage, now = job_percentage(job.project, job.id) or 0, os.time()
+        if percentage > (job.progress or 0) then job.progress, job.moved = percentage, now end
+        -- One percent of a very long timeline takes its time, too.
+        local patience = math.max(STALL_SECONDS, 0.02 * job.audio.duration)
+        if now - (job.moved or job.started) <= patience then return nil end
+        stop_render(job.project)
+        return stalled(job, string.format("the render stood at %d%% for %d seconds", percentage, patience))
     end
     -- No longer rendering doesn't mean it worked: a full disk or a refused folder
     -- ends the job too.
@@ -608,6 +632,7 @@ local function outcome(job)
             job.restarted, job.started = true, os.time()
             if call(job.project, "StartRendering", job.id) then return nil end
         end
+        return stalled(job, "the render never began (" .. tostring(status.JobStatus) .. ")")
     end
     if detail == "" and percentage and percentage < 100 then
         detail = string.format("the render stopped at %d%% (%s)", percentage, tostring(status.JobStatus))
@@ -666,11 +691,7 @@ function M.cancel(ctx)
     if not job then
         return { success = false, message = "No export in progress to cancel" }
     end
-    call(job.project, "StopRendering")
-    for _ = 1, 50 do
-        if not call(job.project, "IsRenderingInProgress") then break end
-        bmd.wait(0.1)
-    end
+    stop_render(job.project)
     local result = with_restore({
         success = true,
         active = false,

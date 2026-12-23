@@ -9,6 +9,7 @@ export const ERROR_CODES = [
     'no_audio_track',
     'track_toggle_failed',
     'render_failed',
+    'render_stalled',
     'render_busy',
     'render_cancelled',
     'locked_timeline',

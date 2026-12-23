@@ -26,6 +26,10 @@ export function InsertReportText({ report, frameRate }: { report: InsertReport; 
       {report.extra > 0 && (
         <p className="text-xs text-muted-foreground">{t("captions.result.extra", { count: report.extra })}</p>
       )}
+      {report.untimed > 0 && (
+        <p className="text-xs text-muted-foreground">{t("captions.result.untimed", { count: report.untimed })}</p>
+      )}
+      {report.isFitted && <p className="text-xs text-muted-foreground">{t("captions.result.fitted")}</p>}
       {lines.length > 0 && (
         <ul className="list-disc ps-4 text-xs text-muted-foreground">
           {lines.map((line) => (
@@ -48,7 +52,7 @@ export function InsertResult({
   onDismiss: () => void;
 }) {
   const { t } = useTranslation();
-  const isClean = report.ok && report.skipped === 0;
+  const isClean = report.ok && report.skipped === 0 && report.untimed === 0;
   return (
     <Notice
       data-region="output-result"

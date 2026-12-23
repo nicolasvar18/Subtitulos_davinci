@@ -1262,15 +1262,7 @@ local handlers = {
         return { message = "Jumped to time" }
     end,
 
-    -- Captions always go to a track of their own, so they can't run into
-    -- anything. The app still asks before it adds them.
-    CheckTrackConflicts = function() return { hasConflicts = false, conflictingClips = {} } end,
-
-    AddSubtitles = function(req)
-        -- Kept nested under `result` for backwards compatibility with the
-        -- frontend wrapper, which unwraps both levels when checking for errors.
-        return { message = "Job completed", result = AddSubtitles(req) }
-    end,
+    AddSubtitles = function(req) return AddSubtitles(req) end,
 
     CheckNativeSubtitles = function(req)
         refresh_project()

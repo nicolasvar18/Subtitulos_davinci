@@ -23,7 +23,6 @@
       "install": "Installieren",
       "remove": "Entfernen",
       "available": "Verfügbar",
-      "notFound": "Nicht gefunden",
       "errorTitle": "Befehlszeilentool"
     },
     "openFromResolve": {
@@ -39,6 +38,20 @@
       "button": "Einstellungen zurücksetzen",
       "confirmTitle": "Einstellungen zurücksetzen",
       "confirm": "Möchtest du wirklich alle Einstellungen auf Standard zurücksetzen? Das kann nicht rückgängig gemacht werden."
+    },
+    "licenses": "Lizenzen und Credits",
+    "remove": {
+      "button": "AutoSubs entfernen",
+      "title": "AutoSubs entfernen",
+      "description": "Löscht die geladenen Modelle, das Skript in DaVinci Resolve, die Erweiterung für Adobe-Programme und alles andere, was AutoSubs auf diesem Computer angelegt hat.",
+      "documents": "Auch meine Transkripte und Einstellungen löschen",
+      "confirm": "Entfernen",
+      "running": "Wird entfernt",
+      "doneTitle": "Noch ein Schritt",
+      "done": "Schließe AutoSubs und lösche dann die App selbst.",
+      "left": "Das konnte nicht entfernt werden:",
+      "close": "AutoSubs schließen",
+      "failed": "AutoSubs konnte nicht entfernt werden"
     }
   },
   "common": {
@@ -183,7 +196,7 @@
       "ready_other": "{{count}} Dateien bereit"
     },
     "fileDialog": {
-      "mediaFiles": "Mediendateien (ffmpeg-unterstützt)"
+      "mediaFiles": "Audio und Video"
     },
     "language": {
       "title": "Sprache",
@@ -981,6 +994,9 @@
       "skipped_other": "{{count}} Untertitel wurden ausgelassen: Sie sind leer oder liegen außerhalb der Timeline.",
       "extra_one": "Auf der Spur ist {{count}} Untertitel zu viel.",
       "extra_other": "Auf der Spur sind {{count}} Untertitel zu viel.",
+      "untimed_one": "Die Wörter von {{count}} Untertitel folgen nicht der Stimme.",
+      "untimed_other": "Die Wörter von {{count}} Untertiteln folgen nicht der Stimme.",
+      "fitted": "Der Text ist kleiner als im Stil, damit er ins Bild passt.",
       "missing": "Untertitel {{number}} fehlt bei {{at}}.",
       "moved": "Untertitel {{number}} beginnt bei {{got}} statt bei {{want}}.",
       "resized": "Untertitel {{number}} dauert {{got}} statt {{want}} Frames.",
@@ -1135,7 +1151,17 @@
     "disconnected": "{{app}} ist getrennt",
     "noAnswer": "Der Editor hat nicht geantwortet. Prüfe, ob das Projekt geöffnet ist und die AutoSubs-Erweiterung läuft, und versuche es erneut.",
     "trackCreated": "Die Untertitel sind auf einer neuen Spur",
-    "srtImported": "Die Untertitel sind als SRT-Datei in deinem Projekt"
+    "srtImported": "Die Untertitel sind als SRT-Datei in deinem Projekt",
+    "extension": {
+      "installed": {
+        "title": "Die Erweiterung ist installiert",
+        "message": "Falls {{app}} geöffnet ist, starte es neu, damit es sich verbindet."
+      },
+      "failed": {
+        "title": "Die Erweiterung wurde nicht installiert",
+        "message": "Ohne sie kann sich {{app}} nicht verbinden. Starte AutoSubs neu, um es noch einmal zu versuchen."
+      }
+    }
   },
   "player": {
     "audio": "Audioplayer",
@@ -1178,6 +1204,10 @@
     "render_failed": {
       "title": "Resolve konnte das Audio nicht exportieren",
       "message": "Prüfe, ob auf dem Datenträger Platz frei ist und die Timeline abspielt, und versuche es erneut."
+    },
+    "render_stalled": {
+      "title": "Resolve hat den Export nicht begonnen",
+      "message": "Resolve hat eventuell keinen Zugriff auf deinen Videoordner. Füge ihn in den Einstellungen von Resolve zu den Speicherorten hinzu, leere die Render-Warteschlange und versuche es erneut."
     },
     "render_busy": {
       "title": "Resolve exportiert bereits",
@@ -1274,6 +1304,12 @@
     "bridge_failed": {
       "title": "Der gemeinsame Ordner ist nicht nutzbar",
       "message": "Über diesen Ordner spricht die App mit Resolve. Prüfe, ob der Datenträger voll ist und ob du in deinem Benutzerordner speichern kannst, und versuche es dann erneut."
+    }
+  },
+  "installation": {
+    "move": {
+      "title": "AutoSubs in „Programme“ bewegen",
+      "message": "Schließe die App, ziehe sie in den Ordner „Programme“ und öffne sie dort. Vorher kann Resolve sie nicht öffnen."
     }
   }
 }

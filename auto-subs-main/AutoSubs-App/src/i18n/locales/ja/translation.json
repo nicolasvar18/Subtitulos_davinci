@@ -80,7 +80,7 @@
       }
     },
     "fileDialog": {
-      "mediaFiles": "メディアファイル (ffmpeg 対応)"
+      "mediaFiles": "音声と動画"
     },
     "mode": {
       "fileInput": "ファイル",
@@ -568,7 +568,6 @@
       "install": "インストール",
       "remove": "削除",
       "available": "利用可能",
-      "notFound": "未検出",
       "errorTitle": "コマンドラインツール"
     },
     "openFromResolve": {
@@ -591,6 +590,20 @@
     "speechDetection": {
       "title": "音声検出",
       "description": "音声を検出します。聞き取りが不安定ならオフに"
+    },
+    "licenses": "ライセンスとクレジット",
+    "remove": {
+      "button": "このコンピュータから削除",
+      "title": "AutoSubsを削除",
+      "description": "ダウンロードしたモデル、DaVinci Resolveのスクリプト、Adobe用の拡張機能など、AutoSubsがこのコンピュータに追加したものをすべて削除します。",
+      "documents": "文字起こしと設定も削除する",
+      "confirm": "削除",
+      "running": "削除中",
+      "doneTitle": "あと少しです",
+      "done": "AutoSubsを閉じてから、アプリ本体を削除してください。",
+      "left": "次の項目は削除できませんでした:",
+      "close": "AutoSubsを閉じる",
+      "failed": "AutoSubsを削除できませんでした"
     }
   },
   "speakerEditor": {
@@ -963,6 +976,8 @@
       "track": "新しいトラック：{{track}}",
       "skipped_other": "{{count}} 件の字幕を除外しました。空か、タイムラインの範囲外です。",
       "extra_other": "トラックに余分な字幕が {{count}} 件あります。",
+      "untimed_other": "{{count}} 件の字幕で、単語が音声に合っていません。",
+      "fitted": "画面に収まるように、スタイルより文字を小さくしました。",
       "missing": "字幕 {{number}} が {{at}} にありません。",
       "moved": "字幕 {{number}} の開始が {{want}} ではなく {{got}} です。",
       "resized": "字幕 {{number}} の長さが {{want}} フレームではなく {{got}} フレームです。",
@@ -1116,7 +1131,17 @@
     "disconnected": "{{app}} との接続が切れました",
     "noAnswer": "編集ソフトが応答しませんでした。プロジェクトが開いていて、AutoSubs 拡張機能が動いているか確認してから、もう一度お試しください。",
     "trackCreated": "字幕を新しいトラックに追加しました",
-    "srtImported": "字幕を SRT ファイルとしてプロジェクトに読み込みました"
+    "srtImported": "字幕を SRT ファイルとしてプロジェクトに読み込みました",
+    "extension": {
+      "installed": {
+        "title": "拡張機能をインストールしました",
+        "message": "{{app}}が開いている場合は、再起動すると接続します。"
+      },
+      "failed": {
+        "title": "拡張機能をインストールできませんでした",
+        "message": "拡張機能がないと{{app}}は接続できません。AutoSubsを再起動してもう一度お試しください。"
+      }
+    }
   },
   "player": {
     "audio": "音声プレーヤー",
@@ -1159,6 +1184,10 @@
     "render_failed": {
       "title": "Resolve が音声を書き出せませんでした",
       "message": "ディスクの空き容量と、タイムラインが再生できるかを確認してから、もう一度お試しください。"
+    },
+    "render_stalled": {
+      "title": "Resolve が書き出しを始めませんでした",
+      "message": "Resolve がビデオフォルダにアクセスできない可能性があります。Resolve の環境設定でメディアの保存場所に追加し、レンダーキューを空にしてから、もう一度お試しください。"
     },
     "render_busy": {
       "title": "Resolve はすでに書き出し中です",
@@ -1255,6 +1284,12 @@
     "bridge_failed": {
       "title": "共有フォルダを使えません",
       "message": "アプリはこのフォルダを通して Resolve とやり取りします。ディスクに空きがあるか、ユーザーフォルダに保存できるかを確認して、もう一度お試しください。"
+    }
+  },
+  "installation": {
+    "move": {
+      "title": "AutoSubsを「アプリケーション」に移動",
+      "message": "いったん閉じて「アプリケーション」フォルダにドラッグし、そこから開いてください。それまではResolveから開けません。"
     }
   }
 }

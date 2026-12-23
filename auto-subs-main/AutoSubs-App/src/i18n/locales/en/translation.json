@@ -23,7 +23,6 @@
       "install": "Install",
       "remove": "Remove",
       "available": "Available",
-      "notFound": "Not found",
       "errorTitle": "Command-line tool"
     },
     "openFromResolve": {
@@ -39,6 +38,20 @@
     "speechDetection": {
       "title": "Speech Detection",
       "description": "Skips silence; turn off if words are missed"
+    },
+    "licenses": "Licenses and credits",
+    "remove": {
+      "button": "Remove from this computer",
+      "title": "Remove AutoSubs",
+      "description": "This deletes the downloaded models, the script in DaVinci Resolve, the extension for Adobe apps and everything else AutoSubs added to this computer.",
+      "documents": "Delete my transcripts and settings too",
+      "confirm": "Remove",
+      "running": "Removing",
+      "doneTitle": "One step left",
+      "done": "Close AutoSubs and then delete the app itself.",
+      "left": "This could not be removed:",
+      "close": "Close AutoSubs",
+      "failed": "AutoSubs could not be removed"
     }
   },
   "common": {
@@ -183,7 +196,7 @@
       "ready_other": "{{count}} files ready"
     },
     "fileDialog": {
-      "mediaFiles": "Media Files (ffmpeg-supported)"
+      "mediaFiles": "Audio and video"
     },
     "language": {
       "title": "Language",
@@ -981,6 +994,9 @@
       "skipped_other": "{{count}} captions were left out: they are empty or outside the timeline.",
       "extra_one": "There is {{count}} subtitle more than expected on the track.",
       "extra_other": "There are {{count}} subtitles more than expected on the track.",
+      "untimed_one": "The words of {{count}} caption don’t follow the voice.",
+      "untimed_other": "The words of {{count}} captions don’t follow the voice.",
+      "fitted": "The text is smaller than in the style, so that it fits in the picture.",
       "missing": "Caption {{number}} is missing at {{at}}.",
       "moved": "Caption {{number}} starts at {{got}} instead of {{want}}.",
       "resized": "Caption {{number}} lasts {{got}} frames instead of {{want}}.",
@@ -1135,7 +1151,17 @@
     "disconnected": "{{app}} is disconnected",
     "noAnswer": "The editor did not answer. Check that the project is open and the AutoSubs extension is running, then try again.",
     "trackCreated": "The captions are on a new track",
-    "srtImported": "The captions are in your project as an SRT file"
+    "srtImported": "The captions are in your project as an SRT file",
+    "extension": {
+      "installed": {
+        "title": "The extension is installed",
+        "message": "If {{app}} is open, restart it so that it connects."
+      },
+      "failed": {
+        "title": "The extension was not installed",
+        "message": "{{app}} can't connect without it. Restart AutoSubs to try again."
+      }
+    }
   },
   "player": {
     "audio": "Audio player",
@@ -1178,6 +1204,10 @@
     "render_failed": {
       "title": "Resolve could not export the audio",
       "message": "Check that the disk has free space and that the timeline plays, then try again."
+    },
+    "render_stalled": {
+      "title": "Resolve did not start the export",
+      "message": "Resolve may have no access to your Videos folder. Add it to the storage locations in Resolve’s preferences, empty the render queue and try again."
     },
     "render_busy": {
       "title": "Resolve is already exporting",
@@ -1274,6 +1304,12 @@
     "bridge_failed": {
       "title": "The app can't use its shared folder",
       "message": "It talks to Resolve through that folder. Check that the disk isn't full and that you can save files in your user folder, then try again."
+    }
+  },
+  "installation": {
+    "move": {
+      "title": "Move AutoSubs to Applications",
+      "message": "Close it, drag it to the Applications folder and open it from there. Until then, Resolve can't open it."
     }
   }
 }

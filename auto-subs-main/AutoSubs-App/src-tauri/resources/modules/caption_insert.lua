@@ -491,12 +491,6 @@ local function add_textplus(ctx, request)
         fontSwap = fonts:swap(),
         textFit = caption_fit.report(fit),
         untimed = untimed,
-        -- What the app's partial result warning has always read.
-        total = #segments,
-        failed = #plan.skipped,
-        skipped = #plan.skipped,
-        detail = #plan.skipped > 0
-            and (#plan.skipped .. " caption(s) are outside the timeline or empty") or nil,
     }
 end
 
