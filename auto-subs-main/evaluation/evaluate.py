@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measures AutoSubs with public recordings: language, text, times and silence.
 
-    python3 evaluate.py fetch  data                    FLEURS clips, about 550 MB
+    python3 evaluate.py fetch  data                    FLEURS and OpenSLR clips, about 630 MB
     python3 evaluate.py make   data work [music]       the recordings to transcribe
     python3 evaluate.py run    work program [set...]   transcribes them with the app
     python3 evaluate.py report work                    the tables, in Markdown
@@ -11,18 +11,25 @@
 downloaded. `music` is a folder with recordings without voices (WAV, 16 kHz, mono,
 16 bits). Needs Python 3.9 and nothing else. README.md explains every set.
 """
-import array, csv, json, math, multiprocessing, os, random, re, subprocess, sys, tarfile, time
-import unicodedata, urllib.request, wave
+import array, csv, io, itertools, json, math, multiprocessing, operator, os, random, re, subprocess, sys, tarfile, time
+import unicodedata, urllib.request, wave, zipfile
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 
 RATE = 16000
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLIPS = json.load(open(f"{HERE}/clips.json"))
+ACCENTS = json.load(open(f"{HERE}/accents.json"))
 FLEURS = "https://huggingface.co/datasets/google/fleurs/resolve/main/data"
+OPENSLR = "https://openslr.trmal.net/resources"
+COUNTRIES = {"ar": "Argentina", "cl": "Chile", "co": "Colombia", "pe": "Peru", "pr": "Puerto Rico", "ve": "Venezuela"}
 CODES = {"cmn_hans_cn": "zh"}
 # Written without spaces: counted by character.
 BY_CHARACTER = {"cmn_hans_cn", "ja_jp"}
-SETS = {"clean": [], "mixed": ["--multi-language"], "short": [], "noise": [], "silent": [], "long": []}
+# Names of six languages, all of them for every recording: most are not said in it.
+TERMS = sorted({term for clips in CLIPS.values() for term in clips.get("terms", [])})
+SETS = {"clean": [], "terms": ["--prompt", ", ".join(TERMS)], "accents": [], "mixed": ["--multi-language"], "talk": [],
+        "short": [], "noise": [], "silent": [], "long": []}
 
 
 def code(language):
@@ -32,7 +39,8 @@ def code(language):
 # --- Sound -----------------------------------------------------------------------
 
 def read_wav(path):
-    """16 kHz mono samples of a WAV file, as 16-bit numbers. FLEURS has 32-bit floats."""
+    """16 kHz mono samples of a WAV file, as 16-bit numbers. FLEURS has 32-bit floats and
+    OpenSLR has 48 kHz."""
     data = open(path, "rb").read()
     at, kind = 12, None
     while at + 8 <= len(data):
@@ -45,9 +53,21 @@ def read_wav(path):
                 return array.array("h", (max(-32768, min(32767, round(v * 32767))) for v in array.array("f", body)))
             if kind == (1, 1, RATE, 16):
                 return array.array("h", body)
+            if kind == (1, 1, 3 * RATE, 16):
+                return one_in_three(array.array("h", body))
             raise SystemExit(f"{path}: not 16 kHz mono with 16 bits or 32-bit floats: {kind}")
         at += 8 + size + size % 2
     raise SystemExit(f"{path}: no sound in it")
+
+
+def one_in_three(samples):
+    """48 kHz to 16 kHz, without what is over 7.5 kHz (a filter of 97 points)."""
+    middle, cut = 48, 7500 / (3 * RATE)
+    taps = [2 * cut * (math.sin(2 * math.pi * cut * n) / (2 * math.pi * cut * n) if n else 1)
+            * (.54 + .46 * math.cos(math.pi * n / middle)) for n in range(-middle, middle + 1)]
+    padded = array.array("h", bytes(2 * middle)) + samples + array.array("h", bytes(2 * middle))
+    return array.array("h", (max(-32768, min(32767, round(sum(map(operator.mul, padded[i:i + len(taps)], taps)))))
+                             for i in range(0, len(samples), 3)))
 
 
 def write_recording(folder, name, samples, clips):
@@ -141,7 +161,54 @@ def over(samples, marks, background, ratio):
 
 # --- The recordings --------------------------------------------------------------
 
+class Remote(io.RawIOBase):
+    """A file on a web server, of which only the parts that are read are downloaded."""
+    def __init__(self, url):
+        self.url, self.at = url, 0
+        with urllib.request.urlopen(urllib.request.Request(url, method="HEAD")) as answer:
+            self.size = int(answer.headers["Content-Length"])
+
+    def readable(self): return True
+    def seekable(self): return True
+    def tell(self): return self.at
+
+    def seek(self, to, whence=0):
+        self.at = to + (0, self.at, self.size)[whence]
+        return self.at
+
+    def readinto(self, into):
+        last = min(self.at + len(into), self.size) - 1
+        if last < self.at:
+            return 0
+        request = urllib.request.Request(self.url, headers={"Range": f"bytes={self.at}-{last}"})
+        with urllib.request.urlopen(request) as answer:
+            if answer.status != 206:
+                raise OSError(f"{self.url} can only be downloaded whole")
+            body = answer.read()
+        into[:len(body)] = body
+        self.at += len(body)
+        return len(body)
+
+
+def fetch_accent(args):
+    """The sentences of one country and gender, out of an archive of a gigabyte."""
+    folder, country, gender = args
+    wanted = [n for n in ACCENTS[country][gender] if not os.path.exists(f"{folder}/{n}.wav")]
+    source = f"{OPENSLR}/{ACCENTS[country]['resource']}"
+    with urllib.request.urlopen(f"{source}/line_index_{gender}.tsv") as answer:
+        open(f"{folder}/{country}_{gender}.tsv", "wb").write(answer.read())
+    if wanted:
+        with zipfile.ZipFile(io.BufferedReader(Remote(f"{source}/es_{country}_{gender}.zip"), 1 << 20)) as archive:
+            places = {os.path.basename(n)[:-4]: n for n in archive.namelist()}
+            for name in wanted:
+                open(f"{folder}/{name}.wav", "wb").write(archive.read(places[name]))
+    print(f"es_{country} {gender}", "ready", flush=True)
+
+
 def fetch(data):
+    os.makedirs(f"{data}/accents", exist_ok=True)
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(fetch_accent, [(f"{data}/accents", c, g) for c in ACCENTS for g in ACCENTS[c] if g != "resource"]))
     for language, clips in CLIPS.items():
         folder = f"{data}/{language}"
         os.makedirs(folder, exist_ok=True)
@@ -162,6 +229,20 @@ def fetch(data):
         print(language, "ready" if not missing else f"{len(missing)} clips not found", flush=True)
 
 
+def make_accents(data, out):
+    for country, names in ACCENTS.items():
+        said, order = {}, []
+        for gender in ("female", "male"):
+            if gender in names:
+                rows = (line.rstrip("\n").split("\t") for line in open(f"{data}/accents/{country}_{gender}.tsv", encoding="utf-8"))
+                said.update((row[0].strip(), row[-1].strip()) for row in rows)
+                order += names[gender]
+        with multiprocessing.Pool(max(1, (os.cpu_count() or 2) // 2)) as pool:
+            spoken = pool.map(load_clip, [(data, "accents", name) for name in order], chunksize=4)
+        spoken = [dict(clip, language="es_419", text=said[clip["file"]]) for clip in spoken]
+        write_recording(f"{out}/accents", country, *join(spoken, lambda: 1.0))
+
+
 def make(data, work, music=None):
     texts = {}
     for language in CLIPS:
@@ -176,7 +257,12 @@ def make(data, work, music=None):
     out, second = f"{work}/recordings", lambda: 1.0
 
     for language in CLIPS:
-        write_recording(f"{out}/clean", language, *join(of(language)[:16], second))
+        recording = join(of(language)[:16], second)
+        write_recording(f"{out}/clean", language, *recording)
+        if "terms" in CLIPS[language]:
+            write_recording(f"{out}/terms", language, *recording)
+
+    make_accents(data, out)
 
     rnd = random.Random(1)
     left = [only_speech(c) for c in clips if c["offset"] - c["onset"] >= 10]
@@ -189,6 +275,13 @@ def make(data, work, music=None):
                 n["language"] != clip["language"] for n in order[max(0, i - 1):i + 1])]
             order.insert(fits[-1], clip) if fits else None
         write_recording(f"{out}/mixed", f"part{part + 1}", *join(order, lambda: rnd.uniform(.4, 1.2)))
+
+    apart = random.Random(2)
+    for language in CLIPS:
+        turns, sentences = [], [only_speech(c) for c in of(language)[:8]]
+        for pair in zip(sentences[::2], sentences[1::2]):
+            turns += filter(None, itertools.chain(*itertools.zip_longest(*map(pieces, pair))))
+        write_recording(f"{out}/talk", language, *join(turns, lambda: apart.uniform(.2, .4)))
 
     for language in ("es_419", "en_us"):
         write_recording(f"{out}/short", language, *join(phrases(of(language), 40), lambda: 1.2))
@@ -222,6 +315,37 @@ def sounds(folder):
     return [(name[:-4], read_wav(f"{folder}/{name}")) for name in names]
 
 
+def pieces(clip):
+    """A sentence cut in the middle of its pauses of 0.2 s, into pieces of 1.5 s or more."""
+    x, hop = clip["samples"], RATE // 100
+    energy = [level(x[i:i + hop]) for i in range(0, len(x) - hop, hop)]
+    quiet, edges, run = at(energy, .95) * .05, [0], 0
+    for i, value in enumerate(energy):
+        if value < quiet:
+            run += 1
+            continue
+        middle = (i - run // 2) * hop
+        if run >= 20 and min(middle - edges[-1], len(x) - middle) >= 1.5 * RATE:
+            edges.append(middle)
+        run = 0
+    return [dict(clip, samples=x[a:b], onset=0, offset=(b - a) / RATE) for a, b in zip(edges, edges[1:] + [len(x)])]
+
+
+def is_voice(samples):
+    """Whether a tenth of it repeats like a voice does, 70 to 400 times a second. Some
+    clips have a breath or a knock between two sentences."""
+    # The differences leave out the hum of a room.
+    x, size, periodic, frames = [b - a for a, b in zip(samples[::2], samples[2::2])], 240, 0, 0
+    for at in range(0, len(x) - 2 * size, size):
+        a = x[at:at + size]
+        strength = sum(v * v for v in a) or 1
+        frames += 1
+        periodic += any(
+            sum(map(operator.mul, a, b)) > .4 * math.sqrt(strength * (sum(v * v for v in b) or 1))
+            for b in (x[at + lag:at + lag + size] for lag in range(20, 115)))
+    return periodic >= frames / 10
+
+
 def phrases(clips, wanted):
     """Phrases of 0.5 to 2 s between the pauses of longer sentences."""
     hop, found = RATE // 100, []
@@ -237,7 +361,7 @@ def phrases(clips, wanted):
             end = i - 14
             while start < end and quiet[start]:
                 start += 1
-            if 50 <= end - start <= 200 and taken < 3 and len(found) < wanted:
+            if 50 <= end - start <= 200 and taken < 3 and len(found) < wanted and is_voice(x[start * hop:end * hop]):
                 a, b = max(0, (start - 5) * hop), min(len(x), (end + 5) * hop)
                 gain = 23000 / max(1, max(map(abs, x)))
                 found.append(dict(clip, samples=array.array("h", (int(v * gain) for v in x[a:b])),
@@ -342,7 +466,21 @@ def report(work):
               f"{seconds / answer['took']:.0f}x |")
     if starts:
         print(f"\nStart of the subtitle in all of them: median {at(starts, .5):.0f} ms, 90 % within {at(starts, .9):.0f} ms, "
-              f"worst {max(starts):.0f} ms ({len(starts)} starts read by eye).")
+              f"worst {max(starts):.0f} ms ({len(starts)} starts read on spectrograms).")
+
+    print("\n## With names as key terms\n\n| Language | Wrong words without them | With them |\n| --- | --- | --- |")
+    before, both = {name: text_errors(words_of(answer), marks) for name, answer, marks, _ in results(work, "clean")}, []
+    for language, answer, marks, _ in results(work, "terms"):
+        both.append((before[language], text_errors(words_of(answer), marks)))
+        print(f"| {code(language)} | {percent(*both[-1][0])} | {percent(*both[-1][1])} |")
+    if both:
+        print("| all | " + " | ".join(percent(sum(b[i][0] for b in both), sum(b[i][1] for b in both)) for i in (0, 1)) + " |")
+
+    print("\n## Spanish of several countries\n\n| Country | Sentences | Speakers | Wrong words | Right language |\n| --- | --- | --- | --- | --- |")
+    for country, answer, marks, _ in results(work, "accents"):
+        words, speakers = words_of(answer), {m["file"].rsplit("_", 1)[0] for m in marks}
+        print(f"| {COUNTRIES[country]} | {len(marks)} | {len(speakers)} | {percent(*text_errors(words, marks))} | "
+              f"{100 * language_share(words, 'es_419'):.1f} % |")
 
     print("\n## Languages one after another, 10 s or more of each\n\n| Language | Right | Wrong words |\n| --- | --- | --- |")
     right, count, wrong, total, missed = Counter(), Counter(), Counter(), Counter(), []
@@ -362,6 +500,16 @@ def report(work):
     print(f"| all | {sum(right.values())} of {sum(count.values())} ({percent(sum(right.values()), sum(count.values()))}) | |")
     if missed:
         print("\nWrong language: " + ", ".join(missed))
+
+    print("\n## Two people who interrupt each other\n\n| Language | Turns | Without text | Wrong words |\n| --- | --- | --- | --- |")
+    for language, answer, marks, _ in results(work, "talk"):
+        words, empty, sentences = words_of(answer), 0, {}
+        for mark in marks:
+            heard = "".join(w["word"] for w in inside(words, mark, .1))
+            empty += not tokens(heard, language)
+            sentences.setdefault(mark["file"], [mark["text"], ""])[1] += heard + " "
+        both = [(tokens(said, language), tokens(heard, language)) for said, heard in sentences.values()]
+        print(f"| {code(language)} | {len(marks)} | {empty} | {percent(sum(edits(*b) for b in both), sum(len(b[0]) for b in both))} |")
 
     print("\n## Phrases of 0.5 to 2 s\n\n| Language | Phrases | Without text | In another alphabet | Words that are in the sentence |\n| --- | --- | --- | --- | --- |")
     for language, answer, marks, _ in results(work, "short"):

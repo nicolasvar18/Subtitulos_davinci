@@ -73,11 +73,12 @@ only a real Resolve can tell is in the
 [manual checklist](Resolve-Integration/docs/manual-checklist.md): run it after changing the
 Lua or the bridge.
 
-After changing the engine, measure: [`evaluation/`](evaluation/README.md) takes about 20
-minutes and prints the tables of [docs/measurements.md](docs/measurements.md).
+After changing the engine, measure: [`evaluation/`](evaluation/README.md) takes about 25
+minutes on a Mac with an M1 Pro and prints the tables of [docs/measurements.md](docs/measurements.md).
 
 GitHub runs the tests on Linux, Windows and macOS for every pull request
-([tests.yml](../.github/workflows/tests.yml)).
+([tests.yml](../.github/workflows/tests.yml)). While the repository is private, macOS is left
+for `main`, since each of its minutes counts as ten.
 
 ## Installers
 

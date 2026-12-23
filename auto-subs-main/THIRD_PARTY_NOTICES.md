@@ -75,6 +75,10 @@ with `--appimage-extract` to see it), and their sources in the
   [FLEURS](https://huggingface.co/datasets/google/fleurs) by Google (Conneau et al.,
   2022), under CC BY 4.0. [Details](AutoSubs-App/src-tauri/tests/speech/README.md)
 - `AutoSubs-App/src-tauri/crates/audio-input/tests/data`: tones made for the tests.
+- [`evaluation`](evaluation/README.md) downloads more, which are neither here nor in the app:
+  other clips of FLEURS, and sentences of the Latin American Spanish recordings by Google
+  (Guevara-Rukoz et al., 2020; [OpenSLR](https://openslr.org/resources.php) 61 and 71 to
+  75), under CC BY-SA 4.0.
 
 DaVinci Resolve is a trademark of Blackmagic Design, and Premiere Pro and After Effects
 are trademarks of Adobe. This project has nothing to do with either company.
