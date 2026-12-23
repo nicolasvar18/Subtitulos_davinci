@@ -204,7 +204,7 @@ Both scripts are thin **launchers** — they run `modules/bootstrap.lua`, which 
 - **Template**: `src-tauri/resources/SubtitulosDaVinci.lua` contains `[[__SDV_RESOURCES_FOLDER__]]` / `[[__SDV_APP_EXECUTABLE__]]` placeholders, plus two bare expressions: `__SDV_MAILBOX_DIR__`, which the app substitutes with a `[[...]]` path (ANSI-safe on Windows so file APIs see the mailbox), and `__SDV_MODULE_BUNDLE__`, which the build substitutes with the modules. Unsubstituted they read as nil globals: bootstrap then derives the mailbox from the environment, and the launcher falls back to the resources folder, which needs a Resolve with `loadfile`.
 - **Bundle**: `npm run build:tauri-prep` runs `scripts/gen-resolve-linux.js`, which writes `src-tauri/resources/SubtitulosDaVinci.bundled.lua` (gitignored): the template with every file in `modules/` inlined as a long string (`scripts/resolve-bundle.js`). Modules stay separate chunks, so Lua's per-function limits on locals and upvalues still apply to each module alone. All installers below start from this one file.
 - **App startup**: release builds run `resolve_scripts.rs`, which substitutes the real paths and writes `Utility/SubtitulosDaVinci.lua` into the user's Resolve Scripts folder, but only when the content differs, and deletes a 3.10.0 `AutoSubs.scriptlib` from the Scripts root. This means a Tauri app update refreshes the launcher without a reinstall. Dev builds skip it entirely so the dev launcher wins.
-- **Installers** also drop the launcher before the app first runs: the NSIS hook runs `SubtitulosDaVinci.exe --install-resolve-scripts` (the same Rust path, but pre-seeding the Scripts tree), and after installing the deb/rpm `linux/postinst.sh` copies the one that `scripts/gen-resolve-linux.js` generated into the Scripts tree of each user who has opened Resolve. The macOS disk image and the AppImage install nothing: there the app writes the launcher when it opens.
+- **Installers** also drop the launcher before the app first runs: the NSIS hook runs `subtitulos-davinci.exe --install-resolve-scripts` (the same Rust path, but pre-seeding the Scripts tree), and after installing the deb/rpm `linux/postinst.sh` copies the one that `scripts/gen-resolve-linux.js` generated into the Scripts tree of each user who has opened Resolve. The macOS disk image and the AppImage install nothing: there the app writes the launcher when it opens.
 - **Hot reload**: `ReloadServer` drops the bundle and reads the updated modules from the resources folder through `SDV_loadfile`. If that fails the running code restarts from the bundle.
 - **Windows**: Lua's `loadfile` and `io` read narrow `fopen` paths, so the baked bytes are ANSI code page (falling back to the 8.3 short path, then UTF-8) rather than UTF-8. Paths in a request that the code page can't express are sent as 8.3 names and changed back in the answer. How `fu:OpenFile` treats these bytes has not been measured on Windows; if the reply file can't be written, the Lua side falls back to `Fusion.prefs`.
 
@@ -280,8 +280,8 @@ What has to be checked in a real Resolve, and what was, is in
 ### Windows
 
 - Windows paths from `os.getenv` are ANSI-codepage bytes, which is what `loadfile` expects — do not convert them
-- App: `%LOCALAPPDATA%\AutoSubs\SubtitulosDaVinci.exe`
-- Resources: `%LOCALAPPDATA%\AutoSubs\resources`
+- App: `%LOCALAPPDATA%\SubtitulosDaVinci\subtitulos-davinci.exe`
+- Resources: `%LOCALAPPDATA%\SubtitulosDaVinci\resources`
 - Scripts: `%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\Fusion\Scripts\Utility\`
 
 ### macOS

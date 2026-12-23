@@ -2,13 +2,13 @@
   ; Stop the Open from Resolve watcher (resolve_launcher.rs) before the
   ; "SubtitulosDaVinci is running" check, which would otherwise ask the user to close an
   ; app they never see. Versions without the flag just exit.
-  IfFileExists "$INSTDIR\SubtitulosDaVinci.exe" 0 +2
-    ExecWait '"$INSTDIR\SubtitulosDaVinci.exe" --stop-resolve-watcher' $0
+  IfFileExists "$INSTDIR\subtitulos-davinci.exe" 0 +2
+    ExecWait '"$INSTDIR\subtitulos-davinci.exe" --stop-resolve-watcher' $0
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  IfFileExists "$INSTDIR\SubtitulosDaVinci.exe" 0 +2
-    ExecWait '"$INSTDIR\SubtitulosDaVinci.exe" --stop-resolve-watcher' $0
+  IfFileExists "$INSTDIR\subtitulos-davinci.exe" 0 +2
+    ExecWait '"$INSTDIR\subtitulos-davinci.exe" --stop-resolve-watcher' $0
   ; Updates run the old uninstaller with /UPDATE; keep all this then, the new
   ; version's postinstall rewrites it.
   ${If} $UpdateMode <> 1
@@ -26,7 +26,7 @@
   ; ANSI/8.3 path handling). The app also does this on startup (resolve_scripts.rs),
   ; so a failure here is recoverable - don't check $0. It also adds and starts
   ; the Open from Resolve watcher, so the script opens the app right away.
-  ExecWait '"$INSTDIR\SubtitulosDaVinci.exe" --install-resolve-scripts' $0
+  ExecWait '"$INSTDIR\subtitulos-davinci.exe" --install-resolve-scripts' $0
 
   ; Adobe Extension Installation
   CreateDirectory "$APPDATA\Adobe\CEP\extensions"

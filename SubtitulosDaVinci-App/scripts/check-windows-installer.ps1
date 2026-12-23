@@ -53,7 +53,7 @@ $entry = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Unins
   'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
   Where-Object DisplayName -eq 'SubtitulosDaVinci'
 $folder = $entry.InstallLocation.Trim('"')
-$program = Join-Path $folder 'SubtitulosDaVinci.exe'
+$program = Join-Path $folder 'subtitulos-davinci.exe'
 $script = Join-Path $env:APPDATA 'Blackmagic Design\DaVinci Resolve\Support\Fusion\Scripts\Utility\SubtitulosDaVinci.lua'
 Assert-Exists $program
 Assert-Exists $script

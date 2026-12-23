@@ -433,8 +433,8 @@ mod tests {
     fn substitute_replaces_both_placeholders() {
         let template =
             b"a = [[__SDV_RESOURCES_FOLDER__]]\nb = [[__SDV_APP_EXECUTABLE__]]\n".to_vec();
-        let out = substitute(template, b"/res", b"C:\\app\\SubtitulosDaVinci.exe");
-        assert_eq!(out, b"a = [[/res]]\nb = [[C:\\app\\SubtitulosDaVinci.exe]]\n".to_vec());
+        let out = substitute(template, b"/res", b"C:\\app\\subtitulos-davinci.exe");
+        assert_eq!(out, b"a = [[/res]]\nb = [[C:\\app\\subtitulos-davinci.exe]]\n".to_vec());
     }
 
     #[test]
