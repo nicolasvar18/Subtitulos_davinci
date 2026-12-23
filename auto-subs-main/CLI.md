@@ -88,7 +88,7 @@ autosubs --import-models /media/usb/models
 | `--no-vad` | Doesn't look for the voices first. For other models than `auto`, if words are missed |
 | `--no-dtw` | Doesn't refine the word times of Whisper |
 | `--forced-alignment` | Refines word times with the optional MMS model, for noncommercial use only |
-| `--prompt` | A text that guides the transcription |
+| `--prompt` | Names and terms separated by commas, written the way they should come out: `"DaVinci Resolve, Usaquén"` |
 
 ## Formats
 

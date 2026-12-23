@@ -1,7 +1,8 @@
 //! Runs the automatic model on 16 kHz mono WAV files and writes one JSON file
 //! with everything it decided. For measuring the engine; the app uses `cli`.
 //!
-//! auto <models dir> <output.json> [--multi] [--lang xx] [--allow a,b] [--engine parakeet|whisper] <wav>...
+//! auto <models dir> <output.json> [--multi] [--lang xx] [--allow a,b] [--terms "a, b"]
+//!      [--engine parakeet|whisper] <wav>...
 
 use eyre::{eyre, Result};
 use std::path::PathBuf;
@@ -38,6 +39,11 @@ fn main() -> Result<()> {
             "--lang" => options.language = Some(value()?),
             "--allow" => options.allowed = value()?.split(',').map(String::from).collect(),
             "--gpu" => options.use_gpu = true,
+            "--terms" => {
+                let terms = value()?;
+                options.keywords = transcription_engine::keyword_boost::parse_keywords(&terms);
+                options.prompt = Some(terms);
+            }
             "--engine" => {
                 options.forced = Some(match value()?.as_str() {
                     "parakeet" => Forced::Parakeet,

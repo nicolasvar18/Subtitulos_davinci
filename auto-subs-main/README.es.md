@@ -128,6 +128,7 @@ palabras para que quepan.
 | La app dice "Sin conexión" | Ejecuta el script otra vez desde el menú: hay que hacerlo cada vez que se abre Resolve. |
 | "Resolve no empezó a exportar" (sobre todo en Linux) | En Resolve, **Preferencias > Sistema > Almacenamiento de medios**, añade tu carpeta `Videos`. Vacía la cola de renderizado y reinicia Resolve. |
 | Faltan palabras | Vuelve a transcribir ese tramo desde el menú del subtítulo. Mira también si elegiste la pista de diálogo correcta. |
+| Un nombre sale mal escrito | Añádelo a **Términos clave** antes de transcribir, escrito como quieres verlo. |
 | El idioma no es el que hablan | Elige **Idioma fijo**, o **Solo estos idiomas**, y repite. También puedes corregir solo un tramo. |
 | Los subtítulos salen como cuadros vacíos | La fuente no tiene esas letras. La app cambia la fuente sola si puede; si no, instala una [Noto](https://fonts.google.com/noto) de ese idioma. |
 | Al insertar en la pista nativa no aparece nada | Usa la opción **con código de tiempo** del menú y no borres la pista vacía que crea la app. |

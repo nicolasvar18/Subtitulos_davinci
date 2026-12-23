@@ -4,9 +4,10 @@
 //! loading still come from transcribe-rs. Both decoders follow the durations
 //! the TDT joint network predicts, which is what makes the word times usable,
 //! and report the log-probability of every token.
-//! [`decode_sequence_boosted`] adds a beam search fused with a
-//! [`crate::keyword_boost::KeywordGraph`] in the style of NeMo's GPU-PB
-//! (arXiv 2508.07014) `malsd_batch` decoder.
+//! With key terms, [`ParakeetModel::decode_sequence_boosted`] listens again with a
+//! beam search fused with a [`crate::keyword_boost::KeywordGraph`], in the style of
+//! NeMo's GPU-PB (arXiv 2508.07014) `malsd_batch` decoder, and [`super::terms`]
+//! takes the terms from it.
 
 use ndarray::{Array, Array1, Array2, Array3, ArrayD, ArrayViewD, IxDyn};
 use once_cell::sync::Lazy;
@@ -20,6 +21,7 @@ use crate::vendor::decode::tokens::load_vocab;
 use crate::vendor::onnx::{session, Quantization};
 use crate::vendor::{TranscribeError, TranscriptionResult, TranscriptionSegment};
 
+use super::terms;
 use crate::keyword_boost::{KeywordGraph, DEFAULT_BEAM_SIZE};
 
 type DecoderState = (Array3<f32>, Array3<f32>);
@@ -27,6 +29,9 @@ type DecoderState = (Array3<f32>, Array3<f32>);
 const SUBSAMPLING_FACTOR: usize = 8;
 const WINDOW_SIZE: f32 = 0.01;
 const MAX_TOKENS_PER_STEP: usize = 10;
+/// How much the search favours the key terms. Strong, since a term is only written where
+/// it sounds like what was heard.
+const SEARCH_ALPHA: f32 = 4.0;
 
 static DECODE_SPACE_RE: Lazy<Result<Regex, regex::Error>> =
     Lazy::new(|| Regex::new(r"\A\s|\s\B|(\s)\b"));
@@ -45,11 +50,11 @@ struct Emission {
 
 /// An emission with its text and times in seconds.
 #[derive(Debug, Clone, PartialEq)]
-struct Token {
-    text: String,
-    t_start: f32,
-    t_end: f32,
-    logp: f64,
+pub(super) struct Token {
+    pub text: String,
+    pub t_start: f32,
+    pub t_end: f32,
+    pub logp: f64,
 }
 
 /// The joint network's answer for one frame.
@@ -102,8 +107,8 @@ pub struct ParakeetModel {
     vocab: Vec<String>,
     blank_idx: i32,
     vocab_size: usize,
-    /// Keyword boosting tree; `None` keeps the exact greedy path.
-    boost: Option<KeywordGraph>,
+    /// Keyword boosting tree and its terms; `None` keeps the exact greedy path.
+    boost: Option<(KeywordGraph, Vec<String>)>,
     /// Decode-time boost multiplier (NeMo `boosting_tree_alpha`).
     boost_alpha: f32,
     /// Cancellation probe polled inside the (slower) boosted decode loop.
@@ -139,7 +144,7 @@ impl ParakeetModel {
             blank_idx,
             vocab_size,
             boost: None,
-            boost_alpha: crate::keyword_boost::DEFAULT_BOOST_ALPHA,
+            boost_alpha: SEARCH_ALPHA,
             abort: None,
         })
     }
@@ -155,8 +160,8 @@ impl ParakeetModel {
     /// Keywords that cannot be tokenized are skipped; if none survive, decoding
     /// stays on the greedy path.
     pub fn set_keywords(&mut self, keywords: &[String], alpha: Option<f32>) {
-        self.boost = KeywordGraph::from_keywords(&self.vocab, keywords);
-        self.boost_alpha = alpha.unwrap_or(crate::keyword_boost::DEFAULT_BOOST_ALPHA);
+        self.boost = KeywordGraph::from_keywords(&self.vocab, keywords).map(|graph| (graph, keywords.to_vec()));
+        self.boost_alpha = alpha.unwrap_or(SEARCH_ALPHA);
         if keywords.is_empty() {
             self.boost = None;
         }
@@ -349,15 +354,16 @@ impl ParakeetModel {
         let boost = self.boost.take();
         let mut results = Vec::new();
         for (encodings, &encodings_len) in encoder_out.outer_iter().zip(encoder_out_lens.iter()) {
-            let emissions = match &boost {
-                Some(graph) => self.decode_sequence_boosted(
-                    &encodings.view(),
-                    encodings_len as usize,
-                    graph,
-                ),
-                None => self.decode_sequence(&encodings.view(), encodings_len as usize),
-            };
-            results.push(emissions.map(|e| self.decode_tokens(&e)));
+            let encodings = &encodings.view();
+            let heard = self.decode_sequence(encodings, encodings_len as usize).map(|e| self.tokens(&e));
+            let tokens = heard.and_then(|heard| match &boost {
+                Some((graph, terms)) => terms::apply(heard, terms, || {
+                    let found = self.decode_sequence_boosted(encodings, encodings_len as usize, graph)?;
+                    Ok(self.tokens(&found))
+                }),
+                None => Ok(heard),
+            });
+            results.push(tokens.map(TimestampedResult::new));
         }
         self.boost = boost;
 
@@ -649,9 +655,9 @@ impl ParakeetModel {
             .ok_or_else(|| TranscribeError::Inference("No decoding hypothesis left".to_string()))
     }
 
-    fn decode_tokens(&self, emissions: &[Emission]) -> TimestampedResult {
+    fn tokens(&self, emissions: &[Emission]) -> Vec<Token> {
         const FRAME_SECS: f32 = WINDOW_SIZE * SUBSAMPLING_FACTOR as f32;
-        let tokens: Vec<Token> = emissions
+        emissions
             .iter()
             .filter_map(|e| {
                 Some(Token {
@@ -661,8 +667,12 @@ impl ParakeetModel {
                     logp: e.logp,
                 })
             })
-            .collect();
+            .collect()
+    }
+}
 
+impl TimestampedResult {
+    fn new(tokens: Vec<Token>) -> Self {
         let joined: String = tokens.iter().map(|t| t.text.as_str()).collect();
         let text = match &*DECODE_SPACE_RE {
             Ok(regex) => regex
@@ -673,7 +683,7 @@ impl ParakeetModel {
             Err(_) => joined,
         };
 
-        TimestampedResult { text, tokens }
+        Self { text, tokens }
     }
 }
 
@@ -695,22 +705,31 @@ fn log_softmax(logits: &[f32]) -> Vec<f64> {
 /// Shortest word the times may describe, one feature frame.
 const MIN_WORD_SECS: f32 = WINDOW_SIZE;
 
-/// Group word pieces into words. A piece starts a word when it carries the
+/// The pieces of every word. A piece starts a word when it carries the
 /// word-start marker (a leading space once the vocabulary is loaded).
-fn words_from_tokens(tokens: &[Token]) -> Vec<TranscriptionSegment> {
-    let mut groups: Vec<Vec<&Token>> = Vec::new();
+pub(super) fn word_groups(tokens: &[Token]) -> Vec<&[Token]> {
+    let mut starts = Vec::new();
     // Numbers come as a space on its own followed by the digits.
     let mut after_space = false;
-    for token in tokens {
+    for (i, token) in tokens.iter().enumerate() {
         let starts_word = token.text.starts_with([' ', '\u{2581}']);
-        match groups.last_mut() {
-            Some(group) if after_space || !starts_word => group.push(token),
-            _ => groups.push(vec![token]),
+        if i == 0 || (starts_word && !after_space) {
+            starts.push(i);
         }
         after_space = token.text.trim_matches([' ', '\u{2581}']).is_empty();
     }
+    let ends = starts.iter().skip(1).copied().chain([tokens.len()]);
+    starts.iter().zip(ends).map(|(&a, b)| &tokens[a..b]).collect()
+}
 
-    groups
+/// Punctuation is written after the word was spoken, often well into the pause, so it
+/// does not count for the end of a word or its confidence.
+pub(super) fn is_spoken(token: &Token) -> bool {
+    token.text.chars().any(char::is_alphanumeric)
+}
+
+fn words_from_tokens(tokens: &[Token]) -> Vec<TranscriptionSegment> {
+    word_groups(tokens)
         .iter()
         .filter_map(|group| {
             let text: String = group
@@ -721,12 +740,9 @@ fn words_from_tokens(tokens: &[Token]) -> Vec<TranscriptionSegment> {
             if text.is_empty() {
                 return None;
             }
-            // Punctuation is written after the word was spoken, often well into
-            // the pause, so it does not count for the end or the confidence.
-            let is_spoken = |t: &&&Token| t.text.chars().any(char::is_alphanumeric);
-            let last = group.iter().rfind(is_spoken).or(group.last())?;
+            let last = group.iter().rfind(|t| is_spoken(t)).or(group.last())?;
             let start = group.first()?.t_start;
-            let spoken: Vec<f64> = group.iter().filter(is_spoken).map(|t| t.logp).collect();
+            let spoken: Vec<f64> = group.iter().filter(|t| is_spoken(t)).map(|t| t.logp).collect();
             let confidence = if spoken.is_empty() {
                 group.iter().map(|t| t.logp).sum::<f64>() / group.len() as f64
             } else {

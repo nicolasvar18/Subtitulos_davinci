@@ -1,6 +1,7 @@
 //! Parakeet (NeMo) speech recognition backend.
 
 mod model;
+mod terms;
 
 use crate::engines::onnx::{run_onnx_pipeline, OnnxEngine, WordTiming};
 use crate::types::{LabeledProgressFn, NewSegmentFn, ProgressType, Segment, SpeechSegment, TranscribeOptions, WordTimestamp};

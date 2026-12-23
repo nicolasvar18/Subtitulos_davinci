@@ -129,6 +129,7 @@ fit.
 | The app says "Not connected" | Run the script again from the menu: it has to be done each time Resolve is opened. |
 | "Resolve did not start the export" (above all on Linux) | In Resolve, **Preferences > System > Media Storage**, add your `Videos` folder. Empty the render queue and restart Resolve. |
 | Words are missing | Transcribe that part again from the subtitle's menu. Check too that you chose the right dialogue track. |
+| A name comes out wrong | Add it to **Key terms** before transcribing, written the way you want to see it. |
 | The language is not the one they speak | Choose **Fixed language** or **Only these languages** and run it again. You can also correct only a part. |
 | The subtitles come out as empty boxes | The font doesn't have those letters. The app changes the font on its own if it can; if not, install a [Noto](https://fonts.google.com/noto) for that language. |
 | Nothing shows up when inserting in the native track | Use the menu's **Using Timecode** option, and don't delete the empty track that the app creates. |

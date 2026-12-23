@@ -38,9 +38,16 @@ Options, camelCase in the Tauri command:
 3. **Recogniser**: Parakeet for its 25 languages, Whisper base with the language forced for the rest.
 4. **Second chance** for a phrase whose text does not fit (alphabet, language, confidence, speed, repetition, voice without text): Parakeet again with up to 8 s more on each side, then Whisper; or, in Whisper's languages, Whisper again with the phrase alone. The best one stays. Where Parakeet heard no words, Whisper needs a confidence of 0.75: it tends to fill silence with sentences such as "Thank you for watching!".
    When a stretch was taken for another language but Parakeet's text is clearly in the one spoken before or after it, the text decides.
-5. **Times**: the start and end of each word come from the recogniser and are then moved to where the sound starts and ends.
+5. **What was skipped.** When people interrupt each other a recogniser may write one of them only. A voice of a second or more without a word is heard again alone, up to the words around it, first by Parakeet and then by Whisper. What comes back is only written with a confidence of 0.75, and never when it repeats the words next to it.
+6. **Times**: the start and end of each word come from the recogniser and are then moved to where the sound starts and ends.
 
 Whisper runs on four threads at most and the ONNX models on six, without spinning, so a busy computer (Resolve rendering) does not stop them. On a Mac the ONNX models always run on the processor: with CoreML, Parakeet was five times slower and took 5.5 GB instead of 1.7.
+
+### Key terms
+
+`customPrompt` is a list of names and terms separated by commas. Whisper takes it as its initial prompt. Parakeet cannot be prompted, so its transcription is corrected (`engines/parakeet/terms.rs`): a term takes the place of the words that sound like it, spelled the way it was typed, with their times and punctuation. Sounding like it is not enough, since many names are a letter away from a common word: a second pass that favours the terms (a beam search with NeMo's phrase boosting) has to have heard it at that moment too. Only a term that sounds the same, or one of several words that is 80 % the same, does without it.
+
+That second pass was the whole transcription in 3.11.0. Over 80 sentences with 153 names it corrected none of the 31 that were wrong, and with other voices in the background it skipped sentences. Now 8 of the 31 are left.
 
 ### Per segment metadata
 
