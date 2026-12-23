@@ -1149,8 +1149,7 @@
     "insertSelected": "Insertar subtítulos seleccionados en…",
     "usingTimecode": "Línea de tiempo con código de tiempo",
     "namesInEnglish": "Los nombres del menú son los de Resolve en inglés.",
-    "inEnglish": "En inglés: {{path}}",
-    "missing": "Si AutoSubs no aparece, cambia de página en Resolve, por ejemplo a Fusion, y vuelve a mirar."
+    "inEnglish": "En inglés: {{path}}"
   },
   "adobe": {
     "connected": "{{app}} está conectado",

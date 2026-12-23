@@ -42,21 +42,15 @@ function ResolveMenuPath({ steps, english, className }: { steps: string[]; engli
   );
 }
 
-/**
- * Where Resolve keeps the script that connects it to the app. Resolve looks for new
- * scripts when the user goes to another page, so one that was open while the app was
- * installed doesn't show it yet.
- */
+/** Where Resolve keeps the script that connects it to the app. */
 export function ScriptMenuPath({ className }: { className?: string }) {
   const { t } = useTranslation();
   return (
-    <span className={cn("flex flex-col gap-1", className)}>
-      <ResolveMenuPath
-        steps={[t("resolveMenu.workspace"), t("resolveMenu.scripts"), "AutoSubs"]}
-        english={["Workspace", "Scripts", "AutoSubs"]}
-      />
-      <span className="text-xs text-muted-foreground">{t("resolveMenu.missing")}</span>
-    </span>
+    <ResolveMenuPath
+      steps={[t("resolveMenu.workspace"), t("resolveMenu.scripts"), "AutoSubs"]}
+      english={["Workspace", "Scripts", "AutoSubs"]}
+      className={className}
+    />
   );
 }
 

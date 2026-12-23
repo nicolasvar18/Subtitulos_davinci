@@ -1129,8 +1129,7 @@
     "insertSelected": "Insert Selected Subtitles to...",
     "usingTimecode": "Timeline Using Timecode",
     "namesInEnglish": "菜单名称为 Resolve 英文界面中的名称。",
-    "inEnglish": "英文：{{path}}",
-    "missing": "如果没有看到 AutoSubs，请在 Resolve 中切换到其他页面（例如 Fusion），然后再看一次。"
+    "inEnglish": "英文：{{path}}"
   },
   "adobe": {
     "connected": "{{app}} 已连接",

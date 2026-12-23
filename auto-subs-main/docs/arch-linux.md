@@ -109,10 +109,11 @@ the open timeline. If it doesn't:
 2. `ls -l ~/.local/share/com.autosubs/resolve-bridge` while the app is open: it
    writes `request.json`, and the script answers with `response.json`.
 
-If the Scripts menu has no AutoSubs entry, look for the file above, and go to
-another page of Resolve and back: that is when it reads the folder again. Two
-entries mean that there is another copy in `/opt/resolve/Fusion/Scripts/Utility/`,
-where versions before 4.0.0 had it. Delete that one.
+If the Scripts menu has no AutoSubs entry, look for the file above. Resolve lists
+a new script by itself within seconds, but only shows the menu with a project
+open. Two entries mean that there is another copy in
+`/opt/resolve/Fusion/Scripts/Utility/`, where versions before 4.0.0 had it. Delete
+that one.
 
 ## Media Storage: the export that never starts
 

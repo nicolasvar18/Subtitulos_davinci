@@ -15,6 +15,9 @@
 - Improved how text is split: whole phrases, balanced lines, and rules of their own for Chinese, Japanese, Korean and Thai.
 - Improved the work with Resolve: captions always go on a new track, your tracks, marks, page and render settings are put back, and stopping halfway removes only what the app added.
 - Improved long captions, which are made smaller so they stay inside the frame, and captions in alphabets that the default font doesn't have.
+- Improved captions of vertical videos: they go higher, clear of the description and the buttons of TikTok, Reels and Shorts.
+- Improved key terms: the names you list come out spelled your way when somebody says them, and nowhere else.
+- Improved conversations: when people interrupt each other, whoever was left without text is heard again alone.
 - Improved downloads: the app asks first, carries on where it was and checks every file.
 - Improved error messages: what happened, what to do, and a button that copies the details without your files' names.
 
@@ -44,6 +47,9 @@
 - El texto se parte en frases enteras y líneas parejas, con reglas propias para chino, japonés, coreano y tailandés.
 - Los subtítulos van siempre a una pista nueva; tus pistas, marcas, página y ajustes de exportación vuelven a su sitio, y si lo detienes a medias se quita solo lo que añadió la app.
 - Los subtítulos largos se achican para caber en el cuadro, y los alfabetos que la fuente no tiene se escriben con otra que sí.
+- En los videos verticales los subtítulos van más arriba, para que no los tapen la descripción y los botones de TikTok, Reels y Shorts.
+- Los términos clave que escribes salen escritos así cuando alguien los dice, y en ningún otro sitio.
+- Cuando dos personas se interrumpen, a la que se quedaba sin texto se la escucha aparte.
 - Las descargas piden permiso, siguen donde iban y se comprueban.
 - Los errores dicen qué pasó y qué hacer, con un botón que copia los detalles sin los nombres de tus archivos.
 
